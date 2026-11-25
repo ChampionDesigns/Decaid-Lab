@@ -132,6 +132,23 @@ void main() {
       },
     );
 
+    test(
+      'an unreadable old folder reports a failure and changes nothing',
+      () async {
+        await writeMarker(oldRoaming());
+        await Process.run('chmod', ['000', oldRoaming()]);
+        addTearDown(() => Process.run('chmod', ['755', oldRoaming()]));
+
+        final report = await moveDataFolders(moves);
+
+        expect(report.failed, isTrue);
+        expect(report.failedMove?.from, oldRoaming());
+        expect(Directory(newRoaming()).existsSync(), isFalse);
+        expect(Directory(oldRoaming()).existsSync(), isTrue);
+      },
+      skip: Platform.isWindows,
+    );
+
     test('a second start changes nothing', () async {
       await writeMarker(oldRoaming());
       await moveDataFolders(moves);

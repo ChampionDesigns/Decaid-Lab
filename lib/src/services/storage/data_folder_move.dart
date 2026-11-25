@@ -30,11 +30,11 @@ class DataFolderMove {
 
   Future<DataFolderMoveOutcome> run() async {
     final source = Directory(from);
-    if (!await source.exists() || await _isEmpty(source)) {
-      return DataFolderMoveOutcome.nothingToMove;
-    }
     final target = Directory(to);
     try {
+      if (!await source.exists() || await _isEmpty(source)) {
+        return DataFolderMoveOutcome.nothingToMove;
+      }
       if (await target.exists()) {
         if (!await _isEmpty(target)) return DataFolderMoveOutcome.keptBoth;
         await target.delete();
