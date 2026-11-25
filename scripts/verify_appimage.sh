@@ -18,6 +18,20 @@ file "$APPIMAGE" | grep -q "$ARCH_PATTERN"
 
 APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a "$APPIMAGE" --print-storage-paths
 
+MOVE_DATA_HOME="${WORK}/xdg-data"
+mkdir -p "${MOVE_DATA_HOME}/decaid-canary"
+echo decaid-canary > "${MOVE_DATA_HOME}/decaid-canary/move-marker.txt"
+XDG_DATA_HOME="${MOVE_DATA_HOME}" APPIMAGE_EXTRACT_AND_RUN=1 \
+  xvfb-run -a "$APPIMAGE" --print-storage-paths
+test -f "${MOVE_DATA_HOME}/com.decentespresso.decaid-canary/move-marker.txt" || {
+  echo "FAIL: legacy decaid-canary data folder did not move to the app id folder" >&2
+  exit 1
+}
+test ! -e "${MOVE_DATA_HOME}/decaid-canary" || {
+  echo "FAIL: legacy decaid-canary data folder still exists" >&2
+  exit 1
+}
+
 cd "$WORK"
 "$APPIMAGE" --appimage-extract >/dev/null
 

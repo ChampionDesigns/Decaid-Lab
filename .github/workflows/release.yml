@@ -410,6 +410,28 @@ jobs:
         run: |
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip
 
+      - name: Verify the Decide data folder moves to Decaid Lab
+        shell: pwsh
+        run: |
+          $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'decaid-lab-move-check'
+          Expand-Archive -Path $zip -DestinationPath $extract
+          $old = Join-Path $env:APPDATA 'net.tadel\Decide'
+          $new = Join-Path $env:APPDATA 'net.tadel\Decaid Lab'
+          if (Test-Path $new) { throw "$new exists before the check" }
+          New-Item -ItemType Directory -Path $old -Force | Out-Null
+          Set-Content -Path (Join-Path $old 'move-marker.txt') -Value 'decide'
+          $exe = Join-Path $extract 'Decaid-Lab.exe'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--print-storage-paths' -NoNewWindow -PassThru
+          if (-not $proc.WaitForExit(60000)) {
+            $proc.Kill()
+            throw 'Decaid-Lab.exe did not exit within 60s'
+          }
+          if ($proc.ExitCode -ne 0) { throw "Decaid-Lab.exe exited with code $($proc.ExitCode)" }
+          if (-not (Test-Path (Join-Path $new 'move-marker.txt'))) { throw "marker not in $new" }
+          if (Test-Path $old) { throw "$old still exists" }
+          Remove-Item -Recurse -Force $new
+
       - name: Verify ZIP clean extraction and launch
         shell: pwsh
         run: |
