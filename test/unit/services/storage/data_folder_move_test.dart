@@ -352,4 +352,45 @@ void main() {
       },
     );
   });
+
+  group('windowsKnownFolderRoots', () {
+    const roaming = '{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}';
+    const local = '{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}';
+
+    test(
+      'reads RoamingAppData and LocalAppData from the Known Folders',
+      () async {
+        final asked = <String>[];
+        final roots = await windowsKnownFolderRoots(
+          getPath: (folderId) async {
+            asked.add(folderId);
+            return switch (folderId) {
+              roaming => r'C:\Users\u\AppData\Roaming',
+              local => r'C:\Users\u\AppData\Local',
+              _ => null,
+            };
+          },
+        );
+
+        expect(asked, [roaming, local]);
+        expect(roots, {
+          'APPDATA': r'C:\Users\u\AppData\Roaming',
+          'LOCALAPPDATA': r'C:\Users\u\AppData\Local',
+        });
+        expect(windowsDataFolderMoves(roots).map((m) => m.from), [
+          p.join(r'C:\Users\u\AppData\Roaming', 'net.tadel', 'Decide'),
+          p.join(r'C:\Users\u\AppData\Local', 'net.tadel', 'Decide'),
+        ]);
+      },
+    );
+
+    test('skips a Known Folder that has no path or fails', () async {
+      final roots = await windowsKnownFolderRoots(
+        getPath: (folderId) async =>
+            folderId == roaming ? throw Exception('no known folder') : null,
+      );
+
+      expect(roots, isEmpty);
+    });
+  });
 }

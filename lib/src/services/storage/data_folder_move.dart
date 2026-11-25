@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:path_provider_windows/path_provider_windows.dart';
 
 const windowsCompanyName = 'net.tadel';
 const windowsLegacyProductName = 'Decide';
@@ -8,6 +9,8 @@ const windowsProductName = 'Decaid Lab';
 const linuxApplicationId = 'com.decentespresso.decaid-canary';
 const linuxLegacyBinaryName = 'decaid-canary';
 const linuxBinaryName = 'decaid-lab';
+const windowsRoamingAppDataFolderId = '{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}';
+const windowsLocalAppDataFolderId = '{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}';
 
 typedef RenameDirectory = Future<void> Function(Directory source, String to);
 
@@ -121,8 +124,29 @@ String? _xdgDataHome(Map<String, String> environment) {
   return p.join(home, '.local', 'share');
 }
 
-List<DataFolderMove> dataFolderMovesForThisPlatform() {
-  if (Platform.isWindows) return windowsDataFolderMoves(Platform.environment);
+typedef KnownFolderPath = Future<String?> Function(String folderId);
+
+Future<Map<String, String>> windowsKnownFolderRoots({
+  KnownFolderPath? getPath,
+}) async {
+  final path = getPath ?? PathProviderWindows().getPath;
+  Future<String?> read(String folderId) async {
+    try {
+      return await path(folderId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  final roaming = await read(windowsRoamingAppDataFolderId);
+  final local = await read(windowsLocalAppDataFolderId);
+  return {'APPDATA': ?roaming, 'LOCALAPPDATA': ?local};
+}
+
+Future<List<DataFolderMove>> dataFolderMovesForThisPlatform() async {
+  if (Platform.isWindows) {
+    return windowsDataFolderMoves(await windowsKnownFolderRoots());
+  }
   if (Platform.isLinux) return linuxDataFolderMoves(Platform.environment);
   return const [];
 }

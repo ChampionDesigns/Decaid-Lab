@@ -269,7 +269,7 @@ void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final cliArgs = parseCliArgs(args, environment: Platform.environment);
   final dataFolderMoves = await prepareStartupStorage(
-    moves: dataFolderMovesForThisPlatform(),
+    moves: await dataFolderMovesForThisPlatform(),
     printStoragePaths: cliArgs.printStoragePaths,
     initializePreferences: () async {
       if (Platform.isWindows) await initializeWindowsPreferences();
