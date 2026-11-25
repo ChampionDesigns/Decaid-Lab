@@ -204,7 +204,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$XDG_CONFIG_HOME"
           printf 'XDG_DOCUMENTS_DIR="$HOME"\n' > "$XDG_CONFIG_HOME/user-dirs.dirs"
-          APP=./build/linux/x64/release/bundle/decaid-canary
+          APP=./build/linux/x64/release/bundle/decaid-lab
           PATHS=$(xvfb-run -a "$APP" --print-storage-paths)
           echo "$PATHS"
           echo "$PATHS" | grep -q '^support:' || {
