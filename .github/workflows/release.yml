@@ -410,7 +410,7 @@ jobs:
         run: |
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip
 
-      - name: Verify the Decide data folder moves to Decaid Lab
+      - name: Verify the Decide data and WebView2 folders move to Decaid Lab
         shell: pwsh
         run: |
           $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip'
@@ -421,6 +421,9 @@ jobs:
           if (Test-Path $new) { throw "$new exists before the check" }
           New-Item -ItemType Directory -Path $old -Force | Out-Null
           Set-Content -Path (Join-Path $old 'move-marker.txt') -Value 'decide'
+          $oldWebView2 = Join-Path $extract 'Decide.exe.WebView2'
+          New-Item -ItemType Directory -Path $oldWebView2 -Force | Out-Null
+          Set-Content -Path (Join-Path $oldWebView2 'webview2-marker.txt') -Value 'decide'
           $exe = Join-Path $extract 'Decaid-Lab.exe'
           $proc = Start-Process -FilePath $exe -ArgumentList '--print-storage-paths' -NoNewWindow -PassThru
           if (-not $proc.WaitForExit(60000)) {
@@ -430,6 +433,10 @@ jobs:
           if ($proc.ExitCode -ne 0) { throw "Decaid-Lab.exe exited with code $($proc.ExitCode)" }
           if (-not (Test-Path (Join-Path $new 'move-marker.txt'))) { throw "marker not in $new" }
           if (Test-Path $old) { throw "$old still exists" }
+          $newWebView2 = Join-Path $new 'WebView2'
+          if (-not (Test-Path (Join-Path $newWebView2 'webview2-marker.txt'))) { throw "WebView2 marker not in $newWebView2" }
+          if (Test-Path $oldWebView2) { throw "$oldWebView2 still exists" }
+          if (Test-Path (Join-Path $extract 'Decaid-Lab.exe.WebView2')) { throw 'Decaid-Lab.exe.WebView2 was created' }
           Remove-Item -Recurse -Force $new
 
       - name: Verify ZIP clean extraction and launch
