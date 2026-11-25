@@ -40,6 +40,8 @@ Gotchas:
 - Log readers (feedback, export, import report, discovery views) read `<logs>/log.txt` via `AppDirectories.logs`.
 - `AppDirectories.logs` is the whole support/Documents root on mobile, so it is **not** a log-only directory: it also holds the database, the Hive store, plugins, and web-ui. Never walk it. Read `log.txt` and `webview_console.log` by literal name (`lib/src/services/export/support_package.dart`).
 - CI (`pr-checks.yml` Linux build smoke) runs the app with controlled `XDG_DATA_HOME`/`XDG_CONFIG_HOME`, asserts resolved paths, then fresh-starts the app and requires `log.txt` under `XDG_DATA_HOME`.
+- The desktop `<support>` folder name comes from the platform build files, not from Dart: Windows `path_provider_windows` and `flutter_secure_storage_windows` build `%APPDATA%\<CompanyName>\<ProductName>` from `windows/runner/Runner.rc`; Linux `path_provider_linux` uses `$XDG_DATA_HOME/<APPLICATION_ID>` and falls back to a folder named after the executable when only that one exists. Changing `ProductName`, `CompanyName` or the Linux `BINARY_NAME` moves user data.
+- `data_folder_move.dart` renames the old support folder once at startup (Windows `net.tadel\Decide` to `net.tadel\Decaid Lab` under `%APPDATA%` and `%LOCALAPPDATA%`; Linux `decaid-canary` to the app id folder). It runs before `initializeWindowsPreferences()` and `--print-storage-paths`, because `path_provider` creates the new folder when it is first read. It never merges two non-empty folders and never deletes the old one; a failed rename shows `DataFolderMoveFailedApp` and stops. `release.yml` (Windows) and `scripts/verify_appimage.sh` (Linux) seed an old folder and assert the move on the real platforms.
 
 ## Storage Ownership
 

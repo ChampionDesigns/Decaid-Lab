@@ -44,7 +44,7 @@ Each tagged release attaches these files:
 | Windows x64 | `decaid-lab-windows-x64-<version>.zip` | Extract the whole ZIP and run `Decaid-Lab.exe`. Portable and unsigned; the VC++ runtime is bundled. |
 | Linux x86_64 | `decaid-lab-linux-x86_64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
 | Linux ARM64 | `decaid-lab-linux-aarch64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
-| Linux portable | `decaid-lab-linux-x64-<version>.tar.gz`, `decaid-lab-linux-arm64-<version>.tar.gz` | Extract and run `decaid-canary` from the bundle directory. |
+| Linux portable | `decaid-lab-linux-x64-<version>.tar.gz`, `decaid-lab-linux-arm64-<version>.tar.gz` | Extract and run `decaid-lab` from the bundle directory. |
 | Android | `decaid-lab-android-<version>.apk` | Install directly; it is signed with the canary key. |
 | iOS | `decaid-lab-ios-unsigned-<version>.ipa` | Sign with your own provisioning profile before installing. |
 
@@ -77,10 +77,11 @@ Get-FileHash decaid-lab-windows-x64-<version>.zip -Algorithm SHA256
 - Optional desktop integration (menu entry, icon) is handled by AppImageLauncher or `appimaged` when installed; the AppImage itself always runs standalone.
 - On systems without FUSE, run `./decaid-lab-linux-<arch>-<version>.AppImage --appimage-extract-and-run` instead.
 - Removal is deleting the file; the app stores its data under `~/.local/share` (or `$XDG_DATA_HOME`).
+- The program file is `decaid-lab`. At its first start, it moves data from an old `~/.local/share/decaid-canary` folder to `~/.local/share/com.decentespresso.decaid-canary` when only the old folder holds data.
 
 ### Windows notes
 
-The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decide`, not in the extraction folder, so deleting the extracted folder does not remove them.
+The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decaid Lab`, not in the extraction folder, so deleting the extracted folder does not remove them. At its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide` to that folder; close Decide before you start Decaid Lab, and delete the old folder that holds `Decide.exe` after the move.
 
 ### macOS notes
 
