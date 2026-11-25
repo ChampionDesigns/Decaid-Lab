@@ -81,7 +81,7 @@ Get-FileHash decaid-lab-windows-x64-<version>.zip -Algorithm SHA256
 
 ### Windows notes
 
-The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decaid Lab`, not in the extraction folder, so deleting the extracted folder does not remove them. At its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide` to that folder; close Decide before you start Decaid Lab, and delete the old folder that holds `Decide.exe` after the move.
+The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decaid Lab`, not in the extraction folder, so deleting the extracted folder does not remove them. At its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide` to that folder; close Decide before you start Decaid Lab. The skin keeps its web storage (WebView2 user data folder) in `%APPDATA%\net.tadel\Decaid Lab\WebView2`. At the first start, Decaid Lab moves a `Decide.exe.WebView2` folder that it finds next to `Decaid-Lab.exe` into it, so extract Decaid Lab into the folder that holds `Decide.exe`, or move `Decide.exe.WebView2` next to `Decaid-Lab.exe` first. Delete the old `Decide.exe` only after the first start.
 
 ### macOS notes
 

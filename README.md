@@ -303,7 +303,7 @@ The original name **REA** stood for "Reasonable Espresso App" — a tongue-in-ch
 - **Internal identifiers** remain unchanged where they do not identify the installed application (`reaprime` Dart package, `streamline_bridge` database, and `.reaplugin` extension) to avoid breaking integrations.
 - **Platform identifiers** are fork-owned so canary builds coexist with upstream Decaid: Android `com.decentespresso.decaid.canary`, Apple/Linux `com.decentespresso.decaid-canary`.
 - **Display name** is **Decaid Lab** on all platforms. On macOS, Finder displays the application bundle as **Decaid Lab.app**; on Windows the binary is **Decaid-Lab.exe**; use **Decaid Lab** in prose.
-- **Data folders** follow the platform identifiers. On Windows the data folder is `%APPDATA%\net.tadel\Decaid Lab`; at its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide`, so close Decide first, and delete the old `Decide.exe` folder after the move.
+- **Data folders** follow the platform identifiers. On Windows the data folder is `%APPDATA%\net.tadel\Decaid Lab`; at its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide`, so close Decide first. The skin keeps its web storage in `%APPDATA%\net.tadel\Decaid Lab\WebView2`; Decaid Lab moves the old `Decide.exe.WebView2` folder there only when it finds that folder next to `Decaid-Lab.exe`, so extract Decaid Lab into the folder that holds `Decide.exe`, or move `Decide.exe.WebView2` next to `Decaid-Lab.exe` before the first start.
 
 ## Credits
 
