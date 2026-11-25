@@ -79,9 +79,11 @@ check_alias_set() {
 check_alias_set "$MANIFEST" current "${ALIAS_PATHS[@]}"
 check_alias_set "$LEGACY_MANIFEST" legacy "${LEGACY_ALIAS_PATHS[@]}"
 
+awk '/^      - name: /{step=($0 ~ /name: Create Release$/)} step' \
+  .github/workflows/release.yml > "$TMP/create-release-step.yml"
 for manifest in decaid-lab-latest-SHA256SUMS.txt decaid-canary-latest-SHA256SUMS.txt; do
-  grep -qxF "            $manifest" .github/workflows/release.yml \
-    || { echo "FAIL: release.yml does not publish $manifest"; exit 1; }
+  grep -qE "^[[:space:]]+${manifest//./\\.}[[:space:]]*$" "$TMP/create-release-step.yml" \
+    || { echo "FAIL: the Create Release step does not publish $manifest"; exit 1; }
 done
 
 EMPTY="$TMP/empty/release-artifacts"

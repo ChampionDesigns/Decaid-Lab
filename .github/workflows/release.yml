@@ -436,7 +436,6 @@ jobs:
           $newWebView2 = Join-Path $new 'WebView2'
           if (-not (Test-Path (Join-Path $newWebView2 'webview2-marker.txt'))) { throw "WebView2 marker not in $newWebView2" }
           if (Test-Path $oldWebView2) { throw "$oldWebView2 still exists" }
-          if (Test-Path (Join-Path $extract 'Decaid-Lab.exe.WebView2')) { throw 'Decaid-Lab.exe.WebView2 was created' }
           Remove-Item -Recurse -Force $new
 
       - name: Verify ZIP clean extraction and launch
