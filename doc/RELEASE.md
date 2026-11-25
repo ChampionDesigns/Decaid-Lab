@@ -56,6 +56,15 @@ Every file also ships as a `-latest` alias (`decaid-lab-android-latest.apk`,
 always points at the newest stable release. The aliases are covered by
 `decaid-lab-latest-SHA256SUMS.txt`.
 
+For the move from the old name, every alias also ships under the old
+`decaid-canary-` prefix (`decaid-canary-macos-latest.zip`, ...), covered by
+`decaid-canary-latest-SHA256SUMS.txt`, so the `/releases/latest/download/decaid-canary-*-latest.*`
+links of the 0.8.31 README keep working. Keep the old names up to and including
+the first stable release that `release.yml` publishes as Latest after v0.8.31.
+A release after that one may stop them: remove `LEGACY_PREFIX` from
+`scripts/create_release_aliases.sh`, the old manifest from `release.yml`, and
+the old set from `scripts/test_release_aliases.sh`.
+
 ### Verifying checksums
 
 ```bash
