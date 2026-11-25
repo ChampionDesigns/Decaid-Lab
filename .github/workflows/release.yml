@@ -414,7 +414,11 @@ jobs:
         shell: pwsh
         run: |
           $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip'
-          $extract = Join-Path $env:RUNNER_TEMP 'decaid-lab-move-check'
+          $extract = Join-Path $env:LOCALAPPDATA 'decaid-lab-move-check'
+          if (Test-Path $extract) { throw "$extract exists before the check" }
+          if ([IO.Path]::GetPathRoot($extract) -ne [IO.Path]::GetPathRoot($env:APPDATA)) {
+            throw "$extract is not on the APPDATA volume"
+          }
           Expand-Archive -Path $zip -DestinationPath $extract
           $old = Join-Path $env:APPDATA 'net.tadel\Decide'
           $new = Join-Path $env:APPDATA 'net.tadel\Decaid Lab'
@@ -437,6 +441,7 @@ jobs:
           if (-not (Test-Path (Join-Path $newWebView2 'webview2-marker.txt'))) { throw "WebView2 marker not in $newWebView2" }
           if (Test-Path $oldWebView2) { throw "$oldWebView2 still exists" }
           Remove-Item -Recurse -Force $new
+          Remove-Item -Recurse -Force $extract
 
       - name: Verify ZIP clean extraction and launch
         shell: pwsh
