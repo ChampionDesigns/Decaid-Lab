@@ -56,6 +56,7 @@ import 'package:reaprime/src/services/database/mappers/bean_mapper.dart';
 import 'package:reaprime/src/services/database/mappers/grinder_mapper.dart';
 import 'package:reaprime/src/services/storage/app_directories.dart';
 import 'package:reaprime/src/services/storage/windows_preferences.dart';
+import 'package:reaprime/src/services/storage/data_folder_move.dart';
 import 'package:reaprime/src/services/storage/drift_bean_storage.dart';
 import 'package:reaprime/src/services/storage/drift_grinder_storage.dart';
 import 'package:reaprime/src/services/storage/drift_profile_storage.dart';
@@ -84,6 +85,7 @@ import 'package:reaprime/src/services/simulated_device_service.dart';
 import 'package:reaprime/src/services/webserver/data_export/backup_data_sources.dart';
 import 'package:reaprime/src/services/webserver_service.dart';
 import 'package:reaprime/src/services/webserver/port_binding.dart';
+import 'package:reaprime/src/ui/data_folder_move_failed_app.dart';
 import 'package:reaprime/src/ui/webserver_port_conflict_app.dart';
 import 'package:reaprime/src/services/macos_updater.dart';
 import 'package:reaprime/src/services/update_check_service.dart';
@@ -259,10 +261,26 @@ Future<void> prepareShotUploadStartup(
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (Platform.isWindows) await initializeWindowsPreferences();
   final cliArgs = parseCliArgs(args, environment: Platform.environment);
-  if (cliArgs.printStoragePaths) {
-    await _printStoragePaths();
+  final dataFolderMoves = await prepareStartupStorage(
+    moves: dataFolderMovesForThisPlatform(),
+    printStoragePaths: cliArgs.printStoragePaths,
+    initializePreferences: () async {
+      if (Platform.isWindows) await initializeWindowsPreferences();
+    },
+    printPaths: _printStoragePaths,
+  );
+  if (dataFolderMoves.failedMove case final failedMove?) {
+    if (cliArgs.printStoragePaths) {
+      stderr.writeln(
+        'could not move data folder ${failedMove.from} to ${failedMove.to}; '
+        'close Decide and start Decaid Lab again',
+      );
+      await stderr.flush();
+      exit(1);
+    }
+    runApp(DataFolderMoveFailedApp(from: failedMove.from));
+    return;
   }
   SemanticsBinding.instance.ensureSemantics();
   SystemChrome.setEnabledSystemUIMode(
@@ -304,6 +322,7 @@ void main(List<String> args) async {
   await webViewLogService.initialize();
 
   Logger.root.info("==== Decaid Lab starting ====");
+  dataFolderMoves.logLines.forEach(log.info);
   BootTiming.start();
 
   unawaited(MulticastLockService().acquire());
