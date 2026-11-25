@@ -20,6 +20,8 @@ void main() {
     await File(p.join(folder, name)).writeAsString(name);
   }
 
+  Future<List<String>> noProcesses() async => const [];
+
   bool hasMarker(String folder, [String name = 'marker.txt']) =>
       File(p.join(folder, name)).existsSync();
 
@@ -191,7 +193,9 @@ void main() {
 
     setUp(() {
       dataHome = p.join(root.path, 'xdg-data');
-      moves = linuxDataFolderMoves({'XDG_DATA_HOME': dataHome});
+      moves = linuxDataFolderMoves({
+        'XDG_DATA_HOME': dataHome,
+      }, processExecutables: noProcesses);
     });
 
     test('uses XDG_DATA_HOME, else HOME/.local/share', () {
@@ -257,6 +261,7 @@ void main() {
         await writeMarker(legacy());
         final failing = linuxDataFolderMoves(
           {'XDG_DATA_HOME': dataHome},
+          processExecutables: noProcesses,
           renameDirectory: (_, _) async =>
               throw const FileSystemException('busy'),
         );
@@ -277,6 +282,75 @@ void main() {
 
       expect(second.logLines, isEmpty);
       expect(hasMarker(appId()), isTrue);
+    });
+
+    for (final running in [
+      '/opt/decaid/decaid-canary',
+      '/tmp/.mount_x/usr/lib/decaid-canary/decaid-canary (deleted)',
+    ]) {
+      test('old program running ($running): fails, moves nothing', () async {
+        await writeMarker(legacy());
+        final guarded = linuxDataFolderMoves({
+          'XDG_DATA_HOME': dataHome,
+        }, processExecutables: () async => ['/usr/bin/bash', running]);
+
+        final report = await moveDataFolders(guarded);
+
+        expect(report.failedMove?.from, legacy());
+        expect(hasMarker(legacy()), isTrue);
+        expect(Directory(appId()).existsSync(), isFalse);
+      });
+    }
+
+    test('other programs running: the legacy folder moves', () async {
+      await writeMarker(legacy());
+      final guarded = linuxDataFolderMoves(
+        {'XDG_DATA_HOME': dataHome},
+        processExecutables: () async => [
+          '/usr/bin/bash',
+          '/opt/decaid-lab/decaid-lab',
+          '/opt/decaid-canary-tools/helper',
+        ],
+      );
+
+      final report = await moveDataFolders(guarded);
+
+      expect(report.failed, isFalse);
+      expect(hasMarker(appId()), isTrue);
+    });
+
+    test('no legacy folder: the process list is not read', () async {
+      var reads = 0;
+      final guarded = linuxDataFolderMoves(
+        {'XDG_DATA_HOME': dataHome},
+        processExecutables: () async {
+          reads++;
+          return ['/opt/decaid/decaid-canary'];
+        },
+      );
+
+      final report = await moveDataFolders(guarded);
+
+      expect(report.failed, isFalse);
+      expect(reads, 0);
+    });
+
+    test('linuxProcessExecutables reads every numeric exe link', () async {
+      final proc = p.join(root.path, 'proc');
+      await Directory(p.join(proc, '123')).create(recursive: true);
+      await Link(p.join(proc, '123', 'exe'))
+          .create('/opt/decaid/decaid-canary');
+      await Directory(p.join(proc, '456')).create(recursive: true);
+      await Directory(p.join(proc, 'self')).create(recursive: true);
+      await Link(p.join(proc, 'self', 'exe')).create('/usr/bin/other');
+
+      expect(await linuxProcessExecutables(procRoot: proc), [
+        '/opt/decaid/decaid-canary',
+      ]);
+      expect(
+        await linuxProcessExecutables(procRoot: p.join(root.path, 'none')),
+        isEmpty,
+      );
     });
   });
 

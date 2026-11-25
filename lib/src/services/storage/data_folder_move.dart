@@ -13,6 +13,8 @@ const windowsRoamingAppDataFolderId = '{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}';
 const windowsLocalAppDataFolderId = '{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}';
 
 typedef RenameDirectory = Future<void> Function(Directory source, String to);
+typedef SourceInUse = Future<bool> Function();
+typedef ProcessExecutables = Future<List<String>> Function();
 
 Future<void> defaultRenameDirectory(Directory source, String to) async {
   await source.rename(to);
@@ -25,11 +27,13 @@ class DataFolderMove {
     required this.from,
     required this.to,
     this.renameDirectory = defaultRenameDirectory,
+    this.sourceInUse,
   });
 
   final String from;
   final String to;
   final RenameDirectory renameDirectory;
+  final SourceInUse? sourceInUse;
 
   Future<DataFolderMoveOutcome> run() async {
     final source = Directory(from);
@@ -37,6 +41,9 @@ class DataFolderMove {
     try {
       if (!await source.exists() || await _isEmpty(source)) {
         return DataFolderMoveOutcome.nothingToMove;
+      }
+      if (await sourceInUse?.call() ?? false) {
+        return DataFolderMoveOutcome.failed;
       }
       if (await target.exists()) {
         if (!await _isEmpty(target)) return DataFolderMoveOutcome.keptBoth;
@@ -101,9 +108,35 @@ List<DataFolderMove> windowsDataFolderMoves(
       ),
 ];
 
+Future<List<String>> linuxProcessExecutables({
+  String procRoot = '/proc',
+}) async {
+  final executables = <String>[];
+  try {
+    await for (final entry in Directory(procRoot).list(followLinks: false)) {
+      if (int.tryParse(p.basename(entry.path)) == null) continue;
+      try {
+        executables.add(await Link(p.join(entry.path, 'exe')).target());
+      } on FileSystemException {
+        continue;
+      }
+    }
+  } on FileSystemException {
+    return executables;
+  }
+  return executables;
+}
+
+bool isLinuxLegacyProcess(String executable) {
+  final name = p.basename(executable);
+  return name == linuxLegacyBinaryName ||
+      name == '$linuxLegacyBinaryName (deleted)';
+}
+
 List<DataFolderMove> linuxDataFolderMoves(
   Map<String, String> environment, {
   RenameDirectory renameDirectory = defaultRenameDirectory,
+  ProcessExecutables processExecutables = linuxProcessExecutables,
 }) {
   final dataHome = _xdgDataHome(environment);
   if (dataHome == null) return const [];
@@ -112,6 +145,8 @@ List<DataFolderMove> linuxDataFolderMoves(
       from: p.join(dataHome, linuxLegacyBinaryName),
       to: p.join(dataHome, linuxApplicationId),
       renameDirectory: renameDirectory,
+      sourceInUse: () async =>
+          (await processExecutables()).any(isLinuxLegacyProcess),
     ),
   ];
 }
