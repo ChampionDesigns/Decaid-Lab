@@ -600,6 +600,7 @@ jobs:
             release-artifacts/ios-ipa-unsigned/*
             decaid-lab-${{ needs.release-metadata.outputs.version }}-SHA256SUMS.txt
             decaid-lab-latest-SHA256SUMS.txt
+            decaid-canary-latest-SHA256SUMS.txt
           tag_name: ${{ needs.release-metadata.outputs.tag }}
           name: Decaid Lab ${{ needs.release-metadata.outputs.version }}
           draft: false
