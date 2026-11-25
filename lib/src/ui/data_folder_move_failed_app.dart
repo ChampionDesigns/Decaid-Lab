@@ -43,8 +43,7 @@ class DataFolderMoveFailedScreen extends StatelessWidget {
                         children: [
                           const Text(
                             'Decaid Lab could not move your data from the old '
-                            'Decide folder. Your data is safe and nothing was '
-                            'changed.',
+                            'Decide folder. Your data is safe.',
                           ),
                           const Text(
                             'Close Decide, then start Decaid Lab again.',

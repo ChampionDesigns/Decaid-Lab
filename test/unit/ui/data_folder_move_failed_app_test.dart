@@ -15,6 +15,14 @@ void main() {
     expect(find.byType(ShadApp), findsOneWidget);
     expect(find.text('Close Decide first'), findsOneWidget);
     expect(
+      find.text(
+        'Decaid Lab could not move your data from the old Decide folder. '
+        'Your data is safe.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('nothing was changed'), findsNothing);
+    expect(
       find.text('Close Decide, then start Decaid Lab again.'),
       findsOneWidget,
     );
