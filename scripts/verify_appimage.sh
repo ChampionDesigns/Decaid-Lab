@@ -21,8 +21,13 @@ APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a "$APPIMAGE" --print-storage-paths
 MOVE_DATA_HOME="${WORK}/xdg-data"
 mkdir -p "${MOVE_DATA_HOME}/decaid-canary"
 echo decaid-canary > "${MOVE_DATA_HOME}/decaid-canary/move-marker.txt"
-XDG_DATA_HOME="${MOVE_DATA_HOME}" APPIMAGE_EXTRACT_AND_RUN=1 \
-  xvfb-run -a "$APPIMAGE" --print-storage-paths
+MOVE_PATHS=$(XDG_DATA_HOME="${MOVE_DATA_HOME}" APPIMAGE_EXTRACT_AND_RUN=1 \
+  xvfb-run -a "$APPIMAGE" --print-storage-paths)
+echo "$MOVE_PATHS"
+grep -qxF "support: ${MOVE_DATA_HOME}/com.decentespresso.decaid-canary" <<<"$MOVE_PATHS" || {
+  echo "FAIL: support path is not the app id folder after the move" >&2
+  exit 1
+}
 test -f "${MOVE_DATA_HOME}/com.decentespresso.decaid-canary/move-marker.txt" || {
   echo "FAIL: legacy decaid-canary data folder did not move to the app id folder" >&2
   exit 1
