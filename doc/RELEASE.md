@@ -44,7 +44,7 @@ Each tagged release attaches these files:
 | Windows x64 | `decaid-lab-windows-x64-<version>.zip` | Extract the whole ZIP and run `Decaid-Lab.exe`. Portable and unsigned; the VC++ runtime is bundled. |
 | Linux x86_64 | `decaid-lab-linux-x86_64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
 | Linux ARM64 | `decaid-lab-linux-aarch64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
-| Linux portable | `decaid-lab-linux-x64-<version>.tar.gz`, `decaid-lab-linux-arm64-<version>.tar.gz` | Extract and run `decaid-canary` from the bundle directory. |
+| Linux portable | `decaid-lab-linux-x64-<version>.tar.gz`, `decaid-lab-linux-arm64-<version>.tar.gz` | Extract and run `decaid-lab` from the bundle directory. |
 | Android | `decaid-lab-android-<version>.apk` | Install directly; it is signed with the canary key. |
 | iOS | `decaid-lab-ios-unsigned-<version>.ipa` | Sign with your own provisioning profile before installing. |
 
@@ -55,6 +55,17 @@ Every file also ships as a `-latest` alias (`decaid-lab-android-latest.apk`,
 `https://github.com/ChampionDesigns/Decaid-Lab/releases/latest/download/decaid-lab-macos-latest.zip`
 always points at the newest stable release. The aliases are covered by
 `decaid-lab-latest-SHA256SUMS.txt`.
+
+For the move from the old name, every alias also ships under the old
+`decaid-canary-` prefix (`decaid-canary-macos-latest.zip`, ...), covered by
+`decaid-canary-latest-SHA256SUMS.txt`, so the `/releases/latest/download/decaid-canary-*-latest.*`
+links of the 0.8.31 README keep working. Keep the old names in every release up
+to and including the first stable release after v0.8.31 that `release.yml`
+publishes as Latest; that is the first such release to ship the old names
+again, so users of the old links reach it. The next release after it may stop
+them: remove `LEGACY_PREFIX` from
+`scripts/create_release_aliases.sh`, the old manifest from `release.yml`, and
+the old set from `scripts/test_release_aliases.sh`.
 
 ### Verifying checksums
 
@@ -77,10 +88,11 @@ Get-FileHash decaid-lab-windows-x64-<version>.zip -Algorithm SHA256
 - Optional desktop integration (menu entry, icon) is handled by AppImageLauncher or `appimaged` when installed; the AppImage itself always runs standalone.
 - On systems without FUSE, run `./decaid-lab-linux-<arch>-<version>.AppImage --appimage-extract-and-run` instead.
 - Removal is deleting the file; the app stores its data under `~/.local/share` (or `$XDG_DATA_HOME`).
+- The program file is `decaid-lab`. At its first start, it moves data from an old `~/.local/share/decaid-canary` folder to `~/.local/share/com.decentespresso.decaid-canary` when only the old folder holds data.
 
 ### Windows notes
 
-The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decide`, not in the extraction folder, so deleting the extracted folder does not remove them.
+The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decaid Lab`, not in the extraction folder, so deleting the extracted folder does not remove them. At its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide` to that folder; close Decide before you start Decaid Lab. The skin keeps its web storage (WebView2 user data folder) in `%APPDATA%\net.tadel\Decaid Lab\WebView2`. At the first start, Decaid Lab moves a `Decide.exe.WebView2` folder that it finds next to `Decaid-Lab.exe` into it, so extract Decaid Lab into the folder that holds `Decide.exe`, or move `Decide.exe.WebView2` next to `Decaid-Lab.exe` first. Delete the old `Decide.exe` only after the first start.
 
 ### macOS notes
 

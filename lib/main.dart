@@ -56,6 +56,7 @@ import 'package:reaprime/src/services/database/mappers/bean_mapper.dart';
 import 'package:reaprime/src/services/database/mappers/grinder_mapper.dart';
 import 'package:reaprime/src/services/storage/app_directories.dart';
 import 'package:reaprime/src/services/storage/windows_preferences.dart';
+import 'package:reaprime/src/services/storage/data_folder_move.dart';
 import 'package:reaprime/src/services/storage/drift_bean_storage.dart';
 import 'package:reaprime/src/services/storage/drift_grinder_storage.dart';
 import 'package:reaprime/src/services/storage/drift_profile_storage.dart';
@@ -84,6 +85,7 @@ import 'package:reaprime/src/services/simulated_device_service.dart';
 import 'package:reaprime/src/services/webserver/data_export/backup_data_sources.dart';
 import 'package:reaprime/src/services/webserver_service.dart';
 import 'package:reaprime/src/services/webserver/port_binding.dart';
+import 'package:reaprime/src/ui/data_folder_move_failed_app.dart';
 import 'package:reaprime/src/ui/webserver_port_conflict_app.dart';
 import 'package:reaprime/src/services/macos_updater.dart';
 import 'package:reaprime/src/services/update_check_service.dart';
@@ -111,6 +113,7 @@ import 'package:reaprime/src/services/telemetry/error_report_throttle.dart';
 import 'package:reaprime/src/services/telemetry/telemetry_forwarder_filter.dart';
 import 'package:reaprime/src/services/webview_log_service.dart';
 import 'package:reaprime/src/skin_feature/simulated_webview_device.dart';
+import 'package:reaprime/src/skin_feature/skin_webview_profile.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 
 Future<void> _setSystemInfoKeys(TelemetryService telemetryService) async {
@@ -191,6 +194,11 @@ Future<void> _printStoragePaths() async {
   stdout.writeln('plugins: ${await AppDirectories.plugins}');
   stdout.writeln('webUi: ${await AppDirectories.webUi}');
   stdout.writeln('temp: ${await AppDirectories.temp}');
+  final skinWebViewProfile = await prepareSkinWebViewProfile(
+    supportDirectory: () => AppDirectories.support,
+    log: stderr.writeln,
+  );
+  stdout.writeln('webView2: ${skinWebViewProfile.userDataFolder ?? 'default'}');
   await stdout.flush();
   exit(0);
 }
@@ -259,10 +267,26 @@ Future<void> prepareShotUploadStartup(
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (Platform.isWindows) await initializeWindowsPreferences();
   final cliArgs = parseCliArgs(args, environment: Platform.environment);
-  if (cliArgs.printStoragePaths) {
-    await _printStoragePaths();
+  final dataFolderMoves = await prepareStartupStorage(
+    moves: await dataFolderMovesForThisPlatform(),
+    printStoragePaths: cliArgs.printStoragePaths,
+    initializePreferences: () async {
+      if (Platform.isWindows) await initializeWindowsPreferences();
+    },
+    printPaths: _printStoragePaths,
+  );
+  if (dataFolderMoves.failedMove case final failedMove?) {
+    if (cliArgs.printStoragePaths) {
+      stderr.writeln(
+        'could not move data folder ${failedMove.from} to ${failedMove.to}; '
+        'close Decide and start Decaid Lab again',
+      );
+      await stderr.flush();
+      exit(1);
+    }
+    runApp(DataFolderMoveFailedApp(from: failedMove.from));
+    return;
   }
   SemanticsBinding.instance.ensureSemantics();
   SystemChrome.setEnabledSystemUIMode(
@@ -304,6 +328,11 @@ void main(List<String> args) async {
   await webViewLogService.initialize();
 
   Logger.root.info("==== Decaid Lab starting ====");
+  dataFolderMoves.logLines.forEach(log.info);
+  final skinWebViewProfile = await prepareSkinWebViewProfile(
+    supportDirectory: () => AppDirectories.support,
+    log: log.info,
+  );
   BootTiming.start();
 
   unawaited(MulticastLockService().acquire());
@@ -884,6 +913,7 @@ void main(List<String> args) async {
         updateCheckService: updateCheckService,
         macosUpdater: macosUpdater,
         webViewLogService: webViewLogService,
+        skinWebViewProfile: skinWebViewProfile,
         presenceController: presenceController,
         beanStorage: beanStorage,
         grinderStorage: grinderStorage,
@@ -990,6 +1020,7 @@ class AppRoot extends StatefulWidget {
   final UpdateCheckService? updateCheckService;
   final MacOSUpdater? macosUpdater;
   final WebViewLogService webViewLogService;
+  final SkinWebViewProfile? skinWebViewProfile;
   final PresenceController presenceController;
   final BeanStorageService? beanStorage;
   final GrinderStorageService? grinderStorage;
@@ -1018,6 +1049,7 @@ class AppRoot extends StatefulWidget {
     required this.webUIService,
     required this.webUIStorage,
     required this.webViewLogService,
+    this.skinWebViewProfile,
     required this.presenceController,
     required this.connectionManager,
     required this.scanStateGuardian,
@@ -1114,6 +1146,7 @@ class _AppRootState extends State<AppRoot> {
         updateCheckService: widget.updateCheckService,
         macosUpdater: widget.macosUpdater,
         webViewLogService: widget.webViewLogService,
+        skinWebViewProfile: widget.skinWebViewProfile,
         presenceController: widget.presenceController,
         beanStorage: widget.beanStorage,
         grinderStorage: widget.grinderStorage,

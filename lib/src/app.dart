@@ -34,6 +34,7 @@ import 'package:reaprime/src/realtime_shot_feature/realtime_shot_feature.dart';
 import 'package:reaprime/src/realtime_steam_feature/realtime_steam_feature.dart';
 import 'package:reaprime/src/skin_feature/skin_switch_coordinator.dart';
 import 'package:reaprime/src/skin_feature/skin_view.dart';
+import 'package:reaprime/src/skin_feature/skin_webview_profile.dart';
 import 'package:reaprime/src/skin_feature/skin_camera_permission.dart';
 import 'package:reaprime/src/theme/theme.dart';
 import 'package:reaprime/src/webui_support/webui_service.dart';
@@ -104,6 +105,7 @@ class MyApp extends StatefulWidget {
     required this.webUIService,
     required this.webUIStorage,
     required this.webViewLogService,
+    this.skinWebViewProfile,
     required this.presenceController,
     required this.displayController,
     required this.connectionManager,
@@ -133,6 +135,7 @@ class MyApp extends StatefulWidget {
   final WebUIService webUIService;
   final WebUIStorage webUIStorage;
   final WebViewLogService webViewLogService;
+  final SkinWebViewProfile? skinWebViewProfile;
   final PresenceController presenceController;
   final DisplayController displayController;
 
@@ -619,6 +622,8 @@ class _MyAppState extends State<MyApp> {
                           notificationActions: _notificationActions,
                           settingsController: widget.settingsController,
                           webViewLogService: widget.webViewLogService,
+                          webViewEnvironment:
+                              widget.skinWebViewProfile?.environment,
                           deviceIp: widget.webUIService.deviceIp(),
                           displayController: widget.displayController,
                           port: port,

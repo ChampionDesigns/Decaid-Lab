@@ -155,6 +155,7 @@ Future<void> _pumpSkin(
   Future<CompatibilityResult> Function()? checkCompatibility,
   Set<PlatformInAppWebViewControllerMethod> unsupported = const {},
   Widget Function(SkinView)? wrap,
+  Future<WebViewEnvironment?> Function()? webViewEnvironment,
 }) async {
   final previous = InAppWebViewPlatform.instance;
   InAppWebViewPlatform.instance = _WebViewPlatform(
@@ -191,6 +192,7 @@ Future<void> _pumpSkin(
     port: 24800,
     checkCompatibility:
         checkCompatibility ?? WebViewCompatibilityChecker.checkCompatibility,
+    webViewEnvironment: webViewEnvironment,
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -323,6 +325,51 @@ void main() {
     expect(find.textContaining('Unable to open browser'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: windows);
+
+  testWidgets('the skin web view uses the injected WebView2 environment', (
+    tester,
+  ) async {
+    final environment = WebViewEnvironment.fromPlatform(
+      platform: _Environment(Future.value('test')),
+    );
+    var calls = 0;
+    await _pumpSkin(
+      tester,
+      checkCompatibility: () async => const CompatibilityResult.compatible(),
+      webViewEnvironment: () async {
+        calls++;
+        return environment;
+      },
+    );
+
+    expect(_params(tester).webViewEnvironment, same(environment.platform));
+    expect(calls, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an incompatible WebView never creates the environment', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var calls = 0;
+    await _pumpSkin(
+      tester,
+      checkCompatibility: () async => CompatibilityResult.incompatible(
+        'missing',
+        CompatibilityIssue.webView2RuntimeMissing,
+      ),
+      webViewEnvironment: () async {
+        calls++;
+        return null;
+      },
+    );
+
+    expect(find.byType(InAppWebView), findsNothing);
+    expect(calls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final loaded in [false, true]) {
     testWidgets('replacement starts fresh after loaded=$loaded', (
