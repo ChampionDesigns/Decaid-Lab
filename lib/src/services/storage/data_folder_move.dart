@@ -11,7 +11,7 @@ const linuxBinaryName = 'decaid-lab';
 
 typedef RenameDirectory = Future<void> Function(Directory source, String to);
 
-Future<void> _renameDirectory(Directory source, String to) async {
+Future<void> defaultRenameDirectory(Directory source, String to) async {
   await source.rename(to);
 }
 
@@ -21,7 +21,7 @@ class DataFolderMove {
   const DataFolderMove({
     required this.from,
     required this.to,
-    this.renameDirectory = _renameDirectory,
+    this.renameDirectory = defaultRenameDirectory,
   });
 
   final String from;
@@ -38,6 +38,8 @@ class DataFolderMove {
       if (await target.exists()) {
         if (!await _isEmpty(target)) return DataFolderMoveOutcome.keptBoth;
         await target.delete();
+      } else {
+        await target.parent.create(recursive: true);
       }
       await renameDirectory(source, to);
       return DataFolderMoveOutcome.moved;
@@ -85,7 +87,7 @@ Future<DataFolderMoveReport> moveDataFolders(List<DataFolderMove> moves) async {
 
 List<DataFolderMove> windowsDataFolderMoves(
   Map<String, String> environment, {
-  RenameDirectory renameDirectory = _renameDirectory,
+  RenameDirectory renameDirectory = defaultRenameDirectory,
 }) => [
   for (final variable in const ['APPDATA', 'LOCALAPPDATA'])
     if (environment[variable] case final root? when root.isNotEmpty)
@@ -98,7 +100,7 @@ List<DataFolderMove> windowsDataFolderMoves(
 
 List<DataFolderMove> linuxDataFolderMoves(
   Map<String, String> environment, {
-  RenameDirectory renameDirectory = _renameDirectory,
+  RenameDirectory renameDirectory = defaultRenameDirectory,
 }) {
   final dataHome = _xdgDataHome(environment);
   if (dataHome == null) return const [];

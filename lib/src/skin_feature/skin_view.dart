@@ -239,6 +239,7 @@ class SkinView extends StatefulWidget {
     this.notificationCenter,
     this.notificationActions,
     this.checkCompatibility = WebViewCompatibilityChecker.checkCompatibility,
+    this.webViewEnvironment,
   });
 
   final SettingsController settingsController;
@@ -253,6 +254,7 @@ class SkinView extends StatefulWidget {
   final NotificationCenter? notificationCenter;
   final NotificationActions? notificationActions;
   final Future<CompatibilityResult> Function() checkCompatibility;
+  final Future<WebViewEnvironment?> Function()? webViewEnvironment;
 
   static const routeName = '/skin';
 
@@ -287,6 +289,7 @@ class _SkinViewState extends State<SkinView> with WidgetsBindingObserver {
   int _pendingTimerPauses = 0;
 
   InAppWebViewController? _webViewController;
+  WebViewEnvironment? _webViewEnvironment;
   Object _webViewAttempt = Object();
   final String _switchNonce = _generateSwitchNonce();
   final _skinExitCoordinator = SkinExitCoordinator();
@@ -398,6 +401,10 @@ class _SkinViewState extends State<SkinView> with WidgetsBindingObserver {
 
     final result = await widget.checkCompatibility();
     if (!mounted) return;
+    if (result.isCompatible) {
+      _webViewEnvironment = await widget.webViewEnvironment?.call();
+      if (!mounted) return;
+    }
 
     setState(() {
       _compatibilityResult = result;
@@ -783,6 +790,7 @@ class _SkinViewState extends State<SkinView> with WidgetsBindingObserver {
     bool isCurrentView() => mounted && identical(attempt, _webViewAttempt);
     return InAppWebView(
       key: ValueKey(simulatedDevice?.id ?? 'native-webview'),
+      webViewEnvironment: _webViewEnvironment,
       initialUrlRequest: URLRequest(url: WebUri(_skinUrl)),
       initialSettings: createSkinWebViewSettings(
         platform: defaultTargetPlatform,
