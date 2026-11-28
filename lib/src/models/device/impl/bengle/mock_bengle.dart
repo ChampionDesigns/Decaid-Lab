@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
+import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/firmware_wake_window.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/impl/simulated_shot_weight_model.dart';
@@ -15,9 +16,16 @@ import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:rxdart/rxdart.dart';
 
 class MockBengle extends MockDe1 implements BengleInterface, SimulatedDevice {
-  MockBengle({super.deviceId = 'MockBengle', bool probeAttached = true}) {
+  MockBengle({
+    super.deviceId = 'MockBengle',
+    super.simulationTickInterval,
+    bool probeAttached = true,
+    this.mainsVoltage = De1HeaterVoltage.v220,
+  }) : super(heaterVoltage: mainsVoltage) {
     _probeAttachedSubject = BehaviorSubject<bool>.seeded(probeAttached);
   }
+
+  final De1HeaterVoltage mainsVoltage;
 
   @override
   String get name => 'MockBengle';
@@ -366,6 +374,6 @@ class MockBengle extends MockDe1 implements BengleInterface, SimulatedDevice {
     model: 'Bengle',
     serialNumber: 'mock-bengle',
     groupHeadControllerPresent: true,
-    extra: {'voltage': 220, 'refillKit': false},
+    extra: {'voltage': mainsVoltage.voltage, 'refillKit': false},
   );
 }

@@ -3,6 +3,7 @@ import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
+import 'package:reaprime/src/models/device/machine.dart';
 
 void main() {
   group('MockBengle', () {
@@ -93,6 +94,78 @@ void main() {
       final m = MockBengle();
       await m.setCupWarmerTemperature(-10.0);
       expect(await m.getCupWarmerTemperature(), 0.0);
+    });
+  });
+
+  group('MockBengle values that the skin writes and reads', () {
+    test(
+      'keeps a written refill level and reports it on waterLevels',
+      () async {
+        final m = MockBengle();
+        await m.setRefillLevel(17);
+        final levels = await m.waterLevels.first;
+        expect(levels.refillLevel, 17.0);
+      },
+    );
+
+    test('keeps a written tank temperature threshold', () async {
+      final m = MockBengle();
+      await m.setTankTempThreshold(42);
+      expect(await m.getTankTempThreshold(), 42);
+      final settings = await m.getMachineSettingsSnapshot();
+      expect(settings.tankTempThreshold, 42);
+    });
+
+    test(
+      'heater voltage setting and measured voltage share one seed',
+      () async {
+        final m = MockBengle();
+        final setting = await m.getHeaterVoltage();
+        expect(setting, isNot(De1HeaterVoltage.unset));
+        expect(m.machineInfo.extra['voltage'], setting.voltage);
+        expect(
+          De1HeaterVoltage.fromInt(m.machineInfo.extra['voltage'] as int),
+          setting,
+        );
+      },
+    );
+
+    test('a chosen mains supply seeds both voltage values', () async {
+      final m = MockBengle(mainsVoltage: De1HeaterVoltage.v110);
+      expect(await m.getHeaterVoltage(), De1HeaterVoltage.v110);
+      expect(m.machineInfo.extra['voltage'], 120);
+    });
+
+    test(
+      'a changed voltage setting does not change the measured mains',
+      () async {
+        final m = MockBengle();
+        final measured = m.machineInfo.extra['voltage'];
+        await m.setHeaterVoltage(De1HeaterVoltage.v110);
+        expect(await m.getHeaterVoltage(), De1HeaterVoltage.v110);
+        expect(m.machineInfo.extra['voltage'], measured);
+      },
+    );
+
+    test('idle temperatures start steady at the idle target', () async {
+      final m = MockBengle(
+        simulationTickInterval: const Duration(milliseconds: 10),
+      );
+      final samples = <MachineSnapshot>[];
+      final sub = m.currentSnapshot.listen(samples.add);
+      await m.onConnect();
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await sub.cancel();
+      await m.onDisconnect();
+
+      expect(samples.length, greaterThanOrEqualTo(2));
+      for (final s in samples) {
+        expect(s.state.state, MachineState.idle);
+        expect(s.mixTemperature, s.targetMixTemperature);
+        expect(s.groupTemperature, s.targetGroupTemperature);
+        expect(s.groupTemperature, greaterThan(80));
+        expect(s.steamTemperature, 150);
+      }
     });
   });
 }
