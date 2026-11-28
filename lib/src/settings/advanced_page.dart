@@ -339,7 +339,7 @@ class AdvancedPage extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Reset onboarding?'),
         content: const Text(
-          'Setup screens will run on the next cold launch of Decaid. Your '
+          'Setup screens will run on the next cold launch of Decaid Lab. Your '
           'account, consent choices, plugins, devices, skins, profiles and data '
           'are kept, and this session keeps running until you close the app.',
         ),

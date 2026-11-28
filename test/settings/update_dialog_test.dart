@@ -152,6 +152,10 @@ void main() {
       find.textContaining('Installation is not authorized'),
       findsOneWidget,
     );
+    expect(
+      find.textContaining('Allow Decaid Lab to install apps'),
+      findsOneWidget,
+    );
     expect(service.downloadedPath, apk.path);
   });
 
@@ -530,6 +534,7 @@ void main() {
       final guidance = tester.widget<Text>(
         find.textContaining('Installation is not authorized'),
       );
+      expect(guidance.data, contains('Allow Decaid Lab to install apps'));
       expect(guidance.style?.color, isNull);
       expect(find.textContaining("Couldn't"), findsNothing);
       expect(service.currentState.error, isNull);

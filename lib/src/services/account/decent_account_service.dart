@@ -726,7 +726,7 @@ class DecentAccountService {
       subject:
           'My machine serial number #$serial is not associated with my login',
       body:
-          'I linked my Decaid app to my Decent account, and found that this '
+          'I linked my Decaid Lab app to my Decent account, and found that this '
           'account does not list the machine #$serial I am currently connected to.',
     );
   }

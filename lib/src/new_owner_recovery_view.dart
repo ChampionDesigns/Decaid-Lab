@@ -68,11 +68,11 @@ class NewOwnerRecoveryStartupErrorApp extends StatelessWidget {
                   spacing: 12,
                   children: [
                     Text(
-                      'Decaid could not start',
+                      'Decaid Lab could not start',
                       style: theme.textTheme.headlineSmall,
                     ),
                     Text(
-                      'Decaid stopped before starting its normal services and '
+                      'Decaid Lab stopped before starting its normal services and '
                       'did not fall back to a reduced start.',
                       style: theme.textTheme.bodyMedium,
                     ),
@@ -123,7 +123,7 @@ class _NewOwnerRecoveryView extends StatelessWidget {
                     style: theme.textTheme.headlineSmall,
                   ),
                   Text(
-                    'Decaid has not started its normal services.',
+                    'Decaid Lab has not started its normal services.',
                     style: theme.textTheme.bodyMedium,
                   ),
                   Text(
@@ -131,7 +131,7 @@ class _NewOwnerRecoveryView extends StatelessWidget {
                     style: theme.textTheme.bodyMedium,
                   ),
                   const Text(
-                    'Do not clear app data or reinstall Decaid while this '
+                    'Do not clear app data or reinstall Decaid Lab while this '
                     'message is shown. The recovery record is stored with the '
                     'app and clearing app data removes it.',
                   ),
@@ -158,16 +158,16 @@ class _NewOwnerRecoveryView extends StatelessWidget {
   String _title(NewOwnerRecoveryAdmission kind) {
     switch (kind) {
       case NewOwnerRecoveryAdmission.resetInProgress:
-        return 'Preparing this Decaid for a new owner';
+        return 'Preparing this Decaid Lab for a new owner';
       case NewOwnerRecoveryAdmission.readyForNewOwner:
       case NewOwnerRecoveryAdmission.handoffArmedThisProcess:
         return 'Prepared for a new owner';
       case NewOwnerRecoveryAdmission.handoffEligible:
         return 'Ready to start for its new owner';
       case NewOwnerRecoveryAdmission.uncertain:
-        return 'Decaid recovery state could not be read';
+        return 'Decaid Lab recovery state could not be read';
       case NewOwnerRecoveryAdmission.normalStartup:
-        return 'Decaid';
+        return 'Decaid Lab';
     }
   }
 
@@ -175,21 +175,21 @@ class _NewOwnerRecoveryView extends StatelessWidget {
     switch (kind) {
       case NewOwnerRecoveryAdmission.resetInProgress:
         return 'A reset to hand this device to a new owner started and did not '
-            'finish. Decaid only continues once that reset is resumed and '
+            'finish. Decaid Lab only continues once that reset is resumed and '
             'verified, so no mixed-owner state is shown.';
       case NewOwnerRecoveryAdmission.readyForNewOwner:
         return 'The reset finished. Normal startup stays blocked until the '
             'handoff is acknowledged.';
       case NewOwnerRecoveryAdmission.handoffArmedThisProcess:
-        return 'Close Decaid. This process must not consume its own handoff.';
+        return 'Close Decaid Lab. This process must not consume its own handoff.';
       case NewOwnerRecoveryAdmission.handoffEligible:
         return 'An earlier process prepared this device, so it is eligible for '
-            'guarded customer startup. Decaid will not start the customer '
+            'guarded customer startup. Decaid Lab will not start the customer '
             'setup by itself, because the marker alone does not prove the '
             'previous owner data was erased.';
       case NewOwnerRecoveryAdmission.uncertain:
         return 'The new-owner recovery record is unreadable or ambiguous. '
-            'Decaid fails closed rather than starting with unknown ownership.';
+            'Decaid Lab fails closed rather than starting with unknown ownership.';
       case NewOwnerRecoveryAdmission.normalStartup:
         return '';
     }

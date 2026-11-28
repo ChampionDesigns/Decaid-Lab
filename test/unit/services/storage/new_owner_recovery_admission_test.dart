@@ -281,7 +281,7 @@ void main() {
       final startup = await openAdmission();
 
       expect(startup.admission.kind, NewOwnerRecoveryAdmission.uncertain);
-      expect(startup.admission.detail, contains('another Decaid process'));
+      expect(startup.admission.detail, contains('another Decaid Lab process'));
       final result = await boot(startup);
       expect(result.initialised, ['recovery-view:uncertain']);
       expect(result.normalStarts, 0);

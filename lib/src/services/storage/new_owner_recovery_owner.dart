@@ -93,7 +93,7 @@ final class NewOwnerRecoveryStartup {
         admission: NewOwnerRecoveryAdmissionDecision(
           NewOwnerRecoveryAdmission.uncertain,
           detail: File(claimPath).existsSync()
-              ? 'another engine in this Decaid process owns new-owner recovery '
+              ? 'another engine in this Decaid Lab process owns new-owner recovery '
                     'state; this instance will not start normal services'
               : 'the new-owner recovery ownership claim could not be created',
         ),
@@ -125,7 +125,7 @@ final class NewOwnerRecoveryStartup {
         admission: const NewOwnerRecoveryAdmissionDecision(
           NewOwnerRecoveryAdmission.uncertain,
           detail:
-              'another Decaid process owns new-owner recovery state; this '
+              'another Decaid Lab process owns new-owner recovery state; this '
               'instance will not start normal services',
         ),
         journalPath: journalPath,

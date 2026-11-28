@@ -202,7 +202,7 @@ class _GithubTokenSectionState extends State<GithubTokenSection> {
               const SizedBox(height: 8),
               const Text(
                 'Optional. Stored securely on this device and used for all '
-                'Decaid GitHub API requests. Feedback issues and attachment '
+                'Decaid Lab GitHub API requests. Feedback issues and attachment '
                 'gists will be attributed to the token owner.',
               ),
               const SizedBox(height: 8),
@@ -272,10 +272,10 @@ class _GithubTokenSectionState extends State<GithubTokenSection> {
               ],
               const SizedBox(height: 8),
               Text(
-                'For Decaid feedback, create a personal access token (classic) '
+                'For Decaid Lab feedback, create a personal access token (classic) '
                 'with public_repo for public issues, plus gist only for '
                 'logs/screenshots. The broader repo scope also works but grants '
-                'private-repository access and is not needed for Decaid. '
+                'private-repository access and is not needed for Decaid Lab. '
                 'GitHub limits fine-grained token writes to public organization '
                 'repositories when you are not a member. Such tokens can '
                 'authenticate and read metadata, but are not generally suitable '

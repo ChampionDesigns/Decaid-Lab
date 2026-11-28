@@ -26,7 +26,7 @@ void main() {
       await pump(tester, NewOwnerRecoveryAdmission.resetInProgress);
 
       expect(
-        find.text('Preparing this Decaid for a new owner'),
+        find.text('Preparing this Decaid Lab for a new owner'),
         findsOneWidget,
       );
       expect(
@@ -57,7 +57,7 @@ void main() {
       await pump(tester, NewOwnerRecoveryAdmission.handoffArmedThisProcess);
 
       expect(find.text('Prepared for a new owner'), findsOneWidget);
-      expect(find.textContaining('Close Decaid'), findsOneWidget);
+      expect(find.textContaining('Close Decaid Lab'), findsOneWidget);
     });
 
     testWidgets('an eligible handoff is not presented as admitted', (
@@ -80,7 +80,7 @@ void main() {
       );
 
       expect(
-        find.text('Decaid recovery state could not be read'),
+        find.text('Decaid Lab recovery state could not be read'),
         findsOneWidget,
       );
       expect(find.textContaining('journal is unreadable'), findsOneWidget);
@@ -130,7 +130,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('Decaid could not start'), findsOneWidget);
+      expect(find.text('Decaid Lab could not start'), findsOneWidget);
       expect(
         find.textContaining('the recovery directory could not be resolved'),
         findsOneWidget,
