@@ -83,6 +83,18 @@ void main() {
     expect(read.groupTemp, 92);
   });
 
+  test('keeps a written flow calibration', () async {
+    await de1.writeCalibration(
+      const De1Calibration(
+        target: De1CalibrationTarget.flow,
+        de1ReportedValue: 1.0,
+        measuredValue: 1.1,
+      ),
+    );
+    final read = await de1.readCalibration(De1CalibrationTarget.flow);
+    expect(read.measuredValue, closeTo(1.1, 1e-9));
+  });
+
   test('keeps a written refill level', () async {
     await de1.setRefillLevel(12);
     final levels = await de1.waterLevels.first;
