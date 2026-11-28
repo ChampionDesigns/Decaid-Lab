@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
@@ -116,6 +117,15 @@ void main() {
       expect(settings.tankTempThreshold, 42);
     });
 
+    test('a sent profile sets the tank temperature threshold', () async {
+      final m = MockBengle();
+      await m.setTankTempThreshold(37);
+      await m.setProfile(_profileWithTankTemperature(12.6));
+      expect(await m.getTankTempThreshold(), 13);
+      final settings = await m.getMachineSettingsSnapshot();
+      expect(settings.tankTempThreshold, 13);
+    });
+
     test(
       'heater voltage setting and measured voltage share one seed',
       () async {
@@ -169,3 +179,24 @@ void main() {
     });
   });
 }
+
+Profile _profileWithTankTemperature(double tankTemperature) => Profile(
+  version: '2',
+  title: 'Tank',
+  notes: '',
+  author: 'test',
+  beverageType: BeverageType.espresso,
+  targetVolumeCountStart: 0,
+  tankTemperature: tankTemperature,
+  steps: [
+    ProfileStepPressure(
+      name: 'pour',
+      transition: TransitionType.fast,
+      volume: 0,
+      seconds: 30,
+      temperature: 93,
+      sensor: TemperatureSensor.coffee,
+      pressure: 9,
+    ),
+  ],
+);

@@ -642,6 +642,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
 
     _currentProfile = profile;
     _targetVolumeCountStart = profile.targetVolumeCountStart;
+    _tankTempThreshold = profile.tankTemperature.round();
 
     if (profile.steps.isNotEmpty) {
       _profileTargetTemperature = profile.steps.first.temperature;
