@@ -50,6 +50,7 @@ class ProfileExportSection implements DataExportSection {
                   ? null
                   : record.profile,
               metadata: record.metadata,
+              metadataPresent: json.containsKey('metadata'),
             );
             imported++;
           } else {
