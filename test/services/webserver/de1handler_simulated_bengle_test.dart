@@ -79,6 +79,19 @@ void main() {
     expect(settings['tankTemp'], 37);
   });
 
+  test('posted flush settings read back on GET settings', () async {
+    expect(
+      await post('/api/v1/machine/settings', {
+        'flushTemp': 88.0,
+        'flushTimeout': 6.0,
+      }),
+      202,
+    );
+    final settings = await getJson('/api/v1/machine/settings');
+    expect(settings['flushTemp'], 88.0);
+    expect(settings['flushTimeout'], 6.0);
+  });
+
   test('the measured voltage agrees with the heater voltage setting', () async {
     final info = await getJson('/api/v1/machine/info');
     final advanced = await getJson('/api/v1/machine/settings/advanced');

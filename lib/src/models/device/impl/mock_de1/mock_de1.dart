@@ -757,21 +757,27 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     _flushFlow = newFlow;
   }
 
+  double _flushTimeout = 10.0;
   @override
-  Future<void> setFlushTimeout(double newTimeout) async {}
+  Future<void> setFlushTimeout(double newTimeout) async {
+    _flushTimeout = newTimeout;
+  }
 
   @override
   Future<double> getFlushTimeout() async {
-    return 10.0;
+    return _flushTimeout;
   }
 
+  double _flushTemperature = 25.0;
   @override
   Future<double> getFlushTemperature() async {
-    return 25.0;
+    return _flushTemperature;
   }
 
   @override
-  Future<void> setFlushTemperature(double newTemp) async {}
+  Future<void> setFlushTemperature(double newTemp) async {
+    _flushTemperature = newTemp;
+  }
 
   int _tankTempThreshold = 20;
 
