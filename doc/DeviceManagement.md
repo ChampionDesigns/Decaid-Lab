@@ -9,6 +9,14 @@ explicit API client selects a discovered device and supplies the auxiliary
 connection role. Primary automatic selection excludes reserved auxiliary IDs.
 Disconnect releases only that auxiliary reservation after transport cleanup.
 
+A preferred plugin-driver scale found by the background watch receives a bounded,
+single-use handover claim while its watch advertisement is stopped for GATT. The
+claim remains bound to the physical BLE identity, plugin registry/runtime and
+adapter generations; foreground scan ownership changes, cancellation, plugin
+replacement or adapter shutdown invalidate it. Failed watch connections back off
+before re-arming, while native-driver reconnection and auxiliary reservations
+retain their existing paths.
+
 When a Bengle is primary, automatic external primary-scale selection remains
 disabled and the integrated Bengle scale remains the ScaleController scale.
 Explicit auxiliary discovery and connection still use the normal device scanner
@@ -34,6 +42,17 @@ Open the management page from Settings > Devices or from the dashboard.
 ## Architecture Overview
 
 Decaid uses a layered architecture for device management:
+
+`AppStartupCoordinator` owns app-lifetime core readiness before scanning. The onboarding controller invokes its permission-safe boundary when the resolved setup stages enter the initialization stage (or directly before a flow with no initialization stage); the loading widget only observes that shared future. The coordinator initializes the device controller and local WebUI, starts the Android foreground watcher once, and exposes degraded or failed reasons without owning scans. Plugin initialization and remote skin refresh are optional background tasks and do not gate discovery. The coordinator is retained by `AppRoot` while its keyed `MyApp` subtree is recreated.
+
+Startup sequence and recovery limits:
+
+1. OS permission UI resolves before the boundary can start the device controller. Omitted welcome, account, consent, or initialization stages do not move this boundary into `shouldShow` evaluation.
+2. Core device/WebUI work completes before the scan step is allowed to proceed. A missing or unreadable configured skin can fall back to the default skin; core failures remain observable and the initialization view offers explicit retry.
+3. Device discovery startup is classified from actual service outcomes and platform applicability, not from the configured service list. `DeviceController.startupOutcome` reports the failures of startup-relevant services and whether scanning is blocked. `main.dart` supplies the pure applicability predicate `isStartupRelevantDiscoveryService`: no-op serial placeholders, simulation with no enabled devices, and plugin device services with no registered adapters are not startup-relevant, while real serial/BLE, initialized Wi-Fi capability (even without current endpoints), enabled simulation, registered plugin adapters, and unknown/custom services are. A platform serial placeholder that initialized successfully therefore cannot rescue a failed real scanner. Only actual relevant failures with no relevant successful service block startup; a platform with zero relevant configured services is not a failure by itself.
+4. Blocking discovery failure keeps the pre-scan loading/error/Retry presentation and does not mount the scan step. Partial discovery failure advances with useful scanning available and keeps a persistent device recovery notice, with Retry, above the guarded import/scan presentation and above the native Launcher route. Both placements use the shared `StartupDiscoveryRecovery` presentation, so normal auto-completion through the scan stage into the launcher cannot drop the recovery action; the notice is presented beside the launcher content instead of gating it, and no notice is repeated inside the skin or Settings screens. The notice observes coordinator state and disables recovery while an attempt is pending, so a pending retry is shared rather than duplicated. Recovery re-initializes only failed services; successfully initialized services keep their single initialization, device stream, and attach subscriptions, and recovery never starts a scan or remounts the guarded step. Recovery clears only the device reason and retains optional plugin/remote-skin diagnostics.
+5. Android foreground start/watch belongs only to the coordinator. Desktop has no foreground-task branch. A foreground start or watch failure is a non-blocking degraded condition: the same shared recovery presentation shows a separate foreground notice whose action (`Retry foreground service`) re-attempts only foreground start and the one-time machine-connection watcher. It never re-runs successful device or WebUI initialization, starts a scan, or clears unrelated diagnostics, it coalesces with any other pending attempt through one shared in-flight future, and it reuses the existing grace-timer and token ownership. The watcher is registered once, and only after a foreground start succeeds. Optional plugin and remote-skin work starts after core readiness and may remain pending or fail without delaying scans.
+6. `AppRoot` owns the coordinator across keyed `MyApp` recreation. Disposal fences new side effects and removes only that coordinator's foreground watcher; native operations already dispatched cannot be cancelled. Retry re-attempts only failed core subsystems, not successful storage initialization or skin serving. Successful fallback remains degraded with its diagnostic reason, but is not replayed. Optional failures cannot mask a failed core or disable explicit recovery. Post-onboarding navigation also rechecks its owner, navigator and a route lease captured after the launcher push, so a Settings screen opened while serving was pending (including a notification View into the updater) is never replaced by the automatic skin. `StartupNavigationGuard` increments a navigation generation only on a genuine top-route change, so removing the onboarding route below the launcher during the launcher transition does not invalidate the lease, while an unchanged launcher still opens the skin once.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -218,10 +237,11 @@ Detach and unknown USB actions do not emit attach hints.
 `DeviceController` aggregates notifier streams without adding attach events to
 the required `DeviceScanner` interface. A scanner exposes attach hints only when
 it also implements `DeviceAttachNotifier`, so BLE, Wi-Fi, and simulated scanners
-remain unchanged. It subscribes to each service's attach stream before awaiting
-that service's `initialize()`, so an attach hint emitted from inside
-initialization (such as the serial service's startup enumeration hint) is not
-lost.
+remain unchanged. It subscribes to each service's attach stream for the
+initialization attempt so startup attach hints are not lost, but removes that
+attempt-owned subscription when initialization fails. A retry therefore does not
+accumulate duplicate listeners, while successful initialization keeps attach
+recovery active.
 
 `AttachReconnectCoordinator` owns the attach subscription, configurable 500 ms
 settle timer, burst coalescing, in-flight guard, and disposal. Disposal waits
@@ -339,6 +359,12 @@ The DeviceController is the central coordinator for all device discovery service
    - Exposes `scanningStream` for scan lifecycle tracking
    - Coordinates parallel scans across all discovery services
    - Suppresses disconnect/reconnect detection during active scans — intermediate device list changes are transient noise. Genuine disconnects outside of scans are still detected.
+
+4. **Startup Outcome:**
+   - Records each service's initialization success or failure
+   - `startupOutcome` reports startup-relevant failures and whether no relevant
+     service initialized, using the injected applicability predicate
+   - Recovery re-attempts only services that did not initialize
 
 **Note:** DeviceController does **not** handle connection policy. All connection decisions (which device to connect, when to connect) are handled by `ConnectionManager`.
 
@@ -699,6 +725,13 @@ GATT error 133 (`gattError`) is treated as transient — the queue is cleared
 and a `BleTimeoutException` is thrown so `UnifiedDe1Transport` can retry via
 `_handleBleTimeout`. The link is NOT declared dead for GATT-133.
 
+Successful machine timeout recovery keeps the logical connection and existing
+typed subscriptions alive. It retires callbacks and clears cached replay from
+the old physical link before reconnecting, then restores notification
+subscriptions, including Bengle samples when enabled. New snapshot subscribers
+wait for fresh samples instead of receiving the previous link's cached snapshot.
+If recovery fails, normal disconnection handling resumes.
+
 ### Crashlytics Error Filtering (telemetry)
 
 The `DeviceNotConnectedException` thrown from `_handleGattError` and the raw
@@ -726,9 +759,23 @@ This is the safety net. Device implementations should ALSO catch
 
 Device preferences are stored via `SettingsController`:
 - `preferredMachineId` — auto-set on successful machine connection
-- `preferredScaleId` — auto-set on successful scale connection; session-only USB IDs are not persisted
+- `preferredScaleId` — auto-set on successful scale connection; serial-less USB HDS uses the durable `usb-hds:any` family selector rather than an attachment ID
 - `preferredGrinderDeviceId` — auto-set on successful runtime grinder connection
 - Configurable in Settings → Device Management
+
+Serial-less USB Half Decent Scales keep their attachment-scoped runtime IDs for
+inventory, commands and role ownership. Their auto-connect preference is the
+family selector `usb-hds:any`, not a claim to identify the same physical scale
+across reattachment. Only a completed scan with exactly one matching,
+protocol-identified USB HDS not reserved as auxiliary may connect automatically.
+Multiple eligible matches enter the normal scale picker. Family selection waits
+for scan completion rather than connecting the first sighting, and uses the
+existing scale-only scan recovery and bounded retries rather than BLE watching.
+Stable serial-numbered USB scales and other transports keep exact preferences.
+The native device-management page shows one serial-less USB HDS preference;
+explicit connection pickers still list the individual physical attachments.
+Settings API readback presents a unique matching attachment ID for existing
+clients; durable settings and backups always retain the family selector.
 
 Identity remains per transport. BLE and USB IDs for the same physical machine
 are not aliased. If the BLE ID is preferred while Bluetooth is unavailable, a
@@ -769,7 +816,7 @@ Future<void> connectToDe1(De1Interface de1Interface) async {
 }
 ```
 
-On connect, the DE1 firmware calibration is read first, then a nullable saved flow override is applied during startup defaults; absent overrides leave firmware calibration untouched. The persisted value is the **requested** multiplier; after the transport acknowledges the write, the cache holds the **effective** value derived from Decaid's own register encoding (requested value clamped to the raw 130–2000 range, converted back through the read scale), with no post-write read-back. Only an explicit `getFlowEstimation()` returns a value actually **reported** by the machine. The override identity is captured from the raw serial, falling back to device ID, and is not recomputed after connection identity resolution.
+On each DE1 connection, the firmware flow estimation multiplier is read into the live session cache; legacy saved calibration overrides are inert and are never replayed during startup defaults. An explicit calibration write caches the **effective** multiplier derived from Decaid's register encoding (raw 130–2000, converted through the read scale) after acknowledgement when the session is unchanged. Successful transparent BLE recovery triggers a fresh, read-only firmware observation. An explicit write that spans recovery awaits a fresh observation after releasing the MMR gate. Failed or obsolete observations leave the session value unknown without blocking readiness or turning a successful write acknowledgement into a failure. Failed writes neither update the cache nor create a deferred write. Workflow provenance uses the current session cache, not a stored override.
 
 **Key Streams:**
 - `de1`: Current connected DE1 (or null)
@@ -1012,15 +1059,22 @@ never retain the disconnected instance beside its connected replacement.
 5. Create ConnectionManager(deviceController, de1Controller, scaleController,
    grinderController, auxiliaryScaleRegistry, settingsController, rememberedDevices)
    ↓
-6. runApp(MyApp(...))
+6. runApp(AppRoot(...)); AppRoot creates an inert AppStartupCoordinator
+   retained across keyed MyApp recreation
    ↓
-7. OnboardingView displayed (steps: android-warning → welcome → login →
-   permissions → initialization → scan)
+7. OnboardingView displayed (conditional steps: android-warning → welcome →
+   login → shot-upload → permissions → initialization → import → scan)
    ↓
-8. Permissions step grants permissions; initialization step runs
-   deviceController.initialize()
+8. After prior setup/permission stages resolve, the onboarding entry hook
+   starts the coordinator independently of the initialization widget.
+   DeviceController and local WebUI initialize concurrently; Android foreground
+   ownership follows core setup. Plugins and remote skins run in the background.
    ↓
-9. Scan step calls connectionManager.connect()
+9. Initialization observes the shared Future; import/scan retain a readiness
+   guard if the initialization stage is omitted. Blocking discovery failure
+   offers explicit retry without mounting the scan; partial discovery failure
+   advances with a persistent recovery notice in that guard.
+   ScanFlowView calls connectionManager.connect()
    ↓
 10. ConnectionManager: machine-only quick-connect (preferred machine)
      -> publish connectingMachine -> BLE/serial tryQuickConnect ->
@@ -1033,20 +1087,80 @@ never retain the disconnected instance beside its connected replacement.
      ↓
 12. On `ready`, onboarding completes -> navigates to LauncherView, then pushes
     SkinView on top when the platform supports an in-app WebView, the device
-    isn't a degraded Android (SDK < 31), and the skin server is serving.
+    isn't a degraded Android (SDK < 31), the skin server is serving, and the
+    launcher route captured at navigation is still the visible route.
     Degraded/unsupported devices stay on the launcher (browser hero card).
 ```
 
 If multiple machines or scales are found without a preferred device set, ConnectionManager emits `pendingAmbiguity: machinePicker` or `scalePicker`, and the UI shows a picker dialog.
 
+### Reset Onboarding (Setup Replay)
+
+Advanced → **Reset onboarding** re-arms the setup presentation for the next cold
+launch without touching accounts, consent, plugin settings, preferences,
+profiles, data, devices, skins or OS permissions. The action only writes the
+one-shot `onboardingReplayRequested` preference, so the running session stays
+usable and a keyed `MyApp`/`AppRoot` restart cannot consume the request before
+the operator closes the app. Cancel writes nothing, a repeated request is
+idempotent, and a failed write is reported instead of acknowledged as success.
+
+`main()` applies an armed request once per process through
+`SettingsController.consumeOnboardingReplayRequest()`, which delegates the
+presentation-only reset to `resetOnboardingPresentationProgress()`. That entry
+point is the shared, non-destructive half a future new-owner reset reuses. The
+startup order is deliberate:
+
+1. The legacy shot-upload `AutoUpload` migration runs first, so it cannot
+   swallow the re-armed shot-upload step.
+2. An armed replay clears `onboardingCompleted`, `accountStepSeen`,
+   `androidWarningDismissed` and `shotUploadStepSeen`, then the marker. The
+   cached progress is reset only after those four presentation writes succeed,
+   so a failed progress write leaves the cached progress untouched and the
+   marker armed for the next launch to retry. The marker is cleared last: a
+   marker-clear failure after a successful progress reset leaves the cached
+   progress already reset and the request still armed, so the next cold launch
+   replays again. That repetition is harmless; it is not an untouched cache.
+3. The CLI `--force-onboarding` / `--bypass-onboarding` flags keep the last word
+   for the launch they were passed to.
+
+Eligibility is unchanged: welcome and import return through
+`onboardingCompleted`, account login only for an unlinked installation,
+shot-upload only after a successful link, and the platform warning only where
+it applies. When #1179 introduces versioned step progress, the replay has to
+reset that progress instead of the underlying settings, and a bundled-skin or
+device chooser must preselect the real current value so skipping or continuing
+it changes nothing.
+
+### Live Discovery During Scanning
+
+While the scan is active, the onboarding scan lists the recognized Decent
+machines and scales it has found, grouped by the roles Machine and Scale and
+labelled with each device's own display name. Duplicate `deviceId` values are
+collapsed, distinct devices that share a display name stay distinct, and
+missing or blank names fall back to a role label. Long names are ellipsized
+inside a bounded, scrollable region that follows the device stream for
+additions, renames and removals. When nothing is recognized, the scan says it
+is still looking for a Decent machine. The
+list is informational: it is read-only during the active scan, never presents
+Bluetooth addresses or unsupported peripherals, and makes no connection or
+preference call. `ConnectionManager` keeps ownership of connection decisions,
+and completed discovery still uses the existing machine and scale pickers with
+`selectMachine`/`selectScale`.
+
 ### Leaving Initial Discovery
 
-The onboarding scan offers **Continue to Dashboard** immediately while scanning
-or connecting. The 16-second **This is taking a while...** troubleshooting sheet
-remains available when the user keeps waiting.
+The onboarding scan offers **Skip device setup** immediately while scanning,
+while connecting, in the picker, and in the empty, error, Bluetooth-unavailable
+and troubleshooting states. Scanning and connecting also explain that the
+machine can be connected later from the dashboard. The same skip wording is
+used by the 16-second
+**This is taking a while...** sheet and by `ScanResultsSummary`.
+`LauncherScanPage` keeps **Cancel** and receives no onboarding help copy. The
+skip action is presented as a secondary/outline control while scan progress and
+connection actions use the theme's primary treatment.
 
 `ScanFlowView` owns exit cancellation for both onboarding and `LauncherScanPage`.
-Dashboard/Cancel actions and system back finish the flow before calling
+Skip/Cancel actions and system back finish the flow before calling
 `ConnectionManager.cancelActiveScan()` and `DeviceController.stopScan()`, then
 invoke the caller's navigation callback. Disposal of an unfinished scan also
 cancels it. Late status, discovery, guardian events and the threshold timer
@@ -1147,6 +1261,26 @@ De1StateManager({
 ### Legacy DE1 identity resolution (post-connect)
 
 See [`device-notes/de1.md`](device-notes/de1.md#legacy-identity-resolution).
+
+### Espresso tare confirmation
+
+`ShotSequencer` tares the scale only while the machine is getting ready (`preparingForShot`), and never once preinfusion or pouring has started. `preparingForShot` covers the DE1 heating and stabilising substates, the same before-flow phase in which de1app auto-tares. Sending no tare during flow means a tare cannot zero coffee that has already reached the cup.
+
+When the machine starts getting ready, the sequencer sends a tare whenever a scale is connected, even if the scale has not reported a fresh reading yet. The tare is confirmed by a reading within 0.5 g of zero that comes from the current scale connection and arrives after the request. Readings from before the request, or from a replaced scale, never confirm it. Until it is confirmed, recorded weight and weight flow are held at 0, and stop-at-weight and weight step exits see nothing.
+
+While the tare is unconfirmed, the sequencer sends another one at the scale's tare retry interval, up to six attempts. The interval is 1 s by default; a driver can declare its own by implementing `TareRetryIntervalScale`, and `EurekaScale` declares 1.5 s because the Eureka Precisa takes about a second to apply a tare. A reading more than 0.5 g from zero after confirmation (for example a cup placed during warm-up) clears the confirmation at once, so frames built after it are masked, and starts a new round of tares with the same interval as a holdoff.
+
+The decision is made when flow starts:
+
+- Zero confirmed, and the latest reading still within 0.5 g: stop-at-weight is armed.
+- `blockOnNoScale` enabled and zero not confirmed: the shot is aborted with an `abort` decision, reason `tareUnconfirmed`, the machine is sent to idle, and no shot is saved. This includes a connected scale that never reports. If all six preheat attempts fail, the abort happens during preheat instead. Losing or replacing the scale while the tare is unconfirmed aborts the same way.
+- `blockOnNoScale` disabled and zero not confirmed: stop-at-weight is disabled for the shot, the same as losing the scale, and the target volume fallback applies when one is configured.
+
+A tare sent during preheat can still land after flow starts, and the scales give no acknowledgement of when, or whether, a tare was applied. As best-effort detection, for two seconds after the last tare was sent, a reading that falls more than 1 g below the previous one during flow is treated as a late tare. It is handled like losing the scale after a confirmed tare: the shot continues without stop-at-weight. This does not bound the loss: a tare that lands later than that, or while less than 1 g is in the cup, is not detected and shifts the measured yield. The maintainer accepted this residual risk for #1243; a tare acknowledgement and shared confirmation contract are tracked in #1260.
+
+When a tare is confirmed, the scale controller's flow estimators are reset and the confirming reading's flow is zeroed. Otherwise a tare that lands on a cup still reading its weight leaves a large negative flow followed by a positive overshoot lasting several seconds.
+
+Losing the scale after a confirmed tare keeps the existing behaviour: the shot continues without stop-at-weight. Full gateway mode never tares. Cleaning and calibration shots never enable `blockOnNoScale`.
 
 ### Hot water stop-at-weight
 
