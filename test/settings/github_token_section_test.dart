@@ -76,6 +76,11 @@ void main() {
     expect(find.textContaining('private-repository access'), findsOneWidget);
     expect(find.textContaining('fine-grained'), findsOneWidget);
     expect(find.text('Create classic token'), findsOneWidget);
+    expect(find.textContaining('For Decaid Lab feedback'), findsOneWidget);
+    expect(
+      find.textContaining('Decaid Lab GitHub API requests'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('test requires a pasted or saved user token and is explicit', (

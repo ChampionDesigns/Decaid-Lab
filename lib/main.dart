@@ -348,13 +348,13 @@ class _NativePluginAdmissionFailureApp extends StatelessWidget {
                   spacing: 12,
                   children: [
                     Text(
-                      'Decaid could not start its services',
+                      'Decaid Lab could not start its services',
                       style: theme.textTheme.headlineSmall,
                     ),
                     Text(
                       'The native plugins this app runs on were not '
-                      'registered, so Decaid stopped instead of starting in a '
-                      'reduced state. Restart Decaid; if this repeats, send '
+                      'registered, so Decaid Lab stopped instead of starting in a '
+                      'reduced state. Restart Decaid Lab; if this repeats, send '
                       'the log file below.',
                       style: theme.textTheme.bodyMedium,
                     ),

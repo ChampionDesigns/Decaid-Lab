@@ -177,8 +177,8 @@ void main() {
       expect(
         requests[1].url.queryParameters['body'],
         'Hi,\n\n'
-        'I recently submitted feedback from Decaid: $issueUrl\n\n'
-        'This message was sent automatically by Decaid for reference and '
+        'I recently submitted feedback from Decaid Lab: $issueUrl\n\n'
+        'This message was sent automatically by Decaid Lab for reference and '
         'to keep the feedback linked to my support history.',
       );
       expect(

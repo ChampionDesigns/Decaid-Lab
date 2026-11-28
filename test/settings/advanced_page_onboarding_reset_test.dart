@@ -52,7 +52,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(AlertDialog),
-          matching: find.textContaining('next cold launch'),
+          matching: find.textContaining('next cold launch of Decaid Lab'),
         ),
         findsOneWidget,
         reason: 'the operator is told when the screens return',

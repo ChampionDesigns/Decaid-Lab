@@ -97,7 +97,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   if (permissionRequired) ...[
                     SizedBox(height: 16),
                     const Text(
-                      'Installation is not authorized. Allow Decaid to install apps, then retry.',
+                      'Installation is not authorized. Allow Decaid Lab to install apps, then retry.',
                     ),
                   ],
                   if (error != null) ...[
@@ -349,7 +349,7 @@ class _AndroidQuickUpdateDialogState extends State<AndroidQuickUpdateDialog> {
             ],
             if (_permissionRequired)
               const Text(
-                'Installation is not authorized. Allow Decaid to install apps, then retry.',
+                'Installation is not authorized. Allow Decaid Lab to install apps, then retry.',
               ),
           ],
         ),
