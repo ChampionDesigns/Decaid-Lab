@@ -3,29 +3,48 @@ package com.decentespresso.decaid.canary
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
 import android.webkit.WebView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import com.github.dart_lang.jni.JniPlugin
+import com.github.dart_lang.jni_flutter.JniFlutterPlugin
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.GeneratedPluginRegistrant
 import java.io.File
 
 class MainActivity: FlutterFragmentActivity() {
     private val CHANNEL = "com.reaprime.updater/apk_installer"
     private val NETWORK_CHANNEL = "com.reaprime/network"
+    private val ADMISSION_CHANNEL = "com.reaprime/recovery_plugins"
+    private val ADMIT_PLUGINS = "admitPlugins"
     private val TAG = "MainActivity"
+    private var installPermissionResult: MethodChannel.Result? = null
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val result = installPermissionResult
+        installPermissionResult = null
+        result?.success(null)
+    }
 
     companion object {
         private const val MULTICAST_LOCK_TAG = "reaprime-multicast"
 
         private var multicastLock: WifiManager.MulticastLock? = null
+
+        private val pluginRegistration = PluginRegistrationAdmission<FlutterEngine>()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,15 +65,6 @@ class MainActivity: FlutterFragmentActivity() {
             return
         }
         
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            try {
-                WebView.setWebContentsDebuggingEnabled(true)
-                Log.d(TAG, "WebView debugging enabled")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to enable WebView debugging", e)
-            }
-        }
-        
         Log.d(TAG, "onCreate - valid instance starting")
     }
 
@@ -66,35 +76,52 @@ class MainActivity: FlutterFragmentActivity() {
         
     }
 
-    /**
-     * Detects if app is running in a cloned environment (Parallel Space, Island, etc.)
-     * Normal path: /data/user/0/com.example.app/files
-     * Cloned path: /data/data/com.ludashi.dualspace/virtual/data/user/0/com.example.app/files
-     * OEM clone: /data/user/999/com.example.app/files
-     */
-    private fun isRunningInClonedEnvironment(): Boolean {
-        val normalPath = "/data/user/0/$packageName"
-        val actualPath = filesDir.absolutePath
-        val isCloned = !actualPath.startsWith(normalPath)
-        
-        if (isCloned) {
-            Log.w(TAG, "Clone detected - expected: $normalPath, actual: $actualPath")
-        }
-        
-        return isCloned
+    override fun onDestroy() {
+        val result = installPermissionResult
+        installPermissionResult = null
+        result?.error("PERMISSION_CANCELLED", "Installation permission request cancelled", null)
+        super.onDestroy()
     }
 
+    private fun isRunningInClonedEnvironment(): Boolean {
+        val reason = cloneEnvironmentReason(
+            Process.myUid(),
+            filesDir.absolutePath,
+            packageName,
+            Build.VERSION.SDK_INT,
+            ::currentUserIsProfile,
+        ) ?: return false
+        Log.w(TAG, reason)
+        return true
+    }
+
+    private fun currentUserIsProfile(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            getSystemService(UserManager::class.java).isProfile
+
+    /**
+     * The generated registrant is not run here: it is deferred to
+     * [admitPlugins], which the Dart recovery gate calls only after it admits
+     * normal startup. `FlutterFragmentActivity`'s own override does nothing
+     * else, and this activity never injects a pre-built engine.
+     */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        
+        bootstrapRecoveryPlugins(flutterEngine)
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "isValidApk" -> {
+                    val path = call.argument<String>("apkPath")
+                    result.success(path != null && isValidApk(path))
+                }
                 "installApk" -> {
                     val apkPath = call.argument<String>("apkPath")
                     if (apkPath != null) {
                         try {
                             installApk(apkPath)
                             result.success(true)
+                        } catch (e: InvalidApkException) {
+                            result.error("INVALID_APK", "APK file is invalid", null)
                         } catch (e: Exception) {
                             result.error("INSTALL_FAILED", e.message, null)
                         }
@@ -111,13 +138,7 @@ class MainActivity: FlutterFragmentActivity() {
                     result.success(canInstall)
                 }
                 "requestInstallPermission" -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                            data = Uri.parse("package:$packageName")
-                        }
-                        startActivity(intent)
-                    }
-                    result.success(true)
+                    requestInstallPermission(result)
                 }
                 else -> {
                     result.notImplemented()
@@ -165,6 +186,52 @@ class MainActivity: FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ADMISSION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    ADMIT_PLUGINS -> {
+                        try {
+                            admitPlugins(flutterEngine)
+                            result.success(true)
+                        } catch (error: Throwable) {
+                            Log.e(TAG, "Plugin registration failed; normal startup stays blocked", error)
+                            result.error(
+                                "PLUGIN_REGISTRATION_FAILED",
+                                error.message ?: error.toString(),
+                                null
+                            )
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /**
+     * path_provider is a Dart-FFI plugin on Android: it needs the jni class
+     * loader and the jni_flutter application context before the recovery gate
+     * can resolve its own directory. Nothing else is attached early.
+     */
+    private fun bootstrapRecoveryPlugins(flutterEngine: FlutterEngine) {
+        flutterEngine.plugins.add(JniPlugin())
+        flutterEngine.plugins.add(JniFlutterPlugin())
+    }
+
+    private fun admitPlugins(flutterEngine: FlutterEngine) {
+        pluginRegistration.admit(flutterEngine) {
+            enableWebViewDebugging()
+            GeneratedPluginRegistrant.registerWith(flutterEngine)
+        }
+    }
+
+    private fun enableWebViewDebugging() {
+        try {
+            WebView.setWebContentsDebuggingEnabled(true)
+            Log.d(TAG, "WebView debugging enabled")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to enable WebView debugging", e)
+        }
     }
 
     /**
@@ -208,8 +275,8 @@ class MainActivity: FlutterFragmentActivity() {
     private fun installApk(apkPath: String) {
         val apkFile = File(apkPath)
         
-        if (!apkFile.exists()) {
-            throw IllegalArgumentException("APK file does not exist: $apkPath")
+        if (!isValidApk(apkPath)) {
+            throw InvalidApkException()
         }
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -230,6 +297,50 @@ class MainActivity: FlutterFragmentActivity() {
         startActivity(intent)
     }
 
+    private fun isValidApk(path: String): Boolean {
+        return try {
+            val file = File(path)
+            if (!file.isFile || file.length() == 0L) return false
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES
+            val archive = packageManager.getPackageArchiveInfo(path, flags) ?: return false
+            if (archive.packageName != packageName) return false
+            val candidate = archive.signingInfo ?: return false
+            val installed = packageManager.getPackageInfo(packageName, flags).signingInfo ?: return false
+            val candidateSigners = candidate.apkContentsSigners?.toSet().orEmpty()
+            val installedSigners = installed.apkContentsSigners?.toSet().orEmpty()
+            if (candidateSigners.isEmpty() || installedSigners.isEmpty()) return false
+            if (candidateSigners == installedSigners) return true
+            if (candidate.hasMultipleSigners() || installed.hasMultipleSigners()) return false
+            val installedSigner = installedSigners.singleOrNull() ?: return false
+            candidate.signingCertificateHistory?.contains(installedSigner) == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun requestInstallPermission(result: MethodChannel.Result) {
+        if (installPermissionResult != null) {
+            result.error("PERMISSION_REQUEST_PENDING", "Installation settings are already open", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+            result.success(null)
+            return
+        }
+        installPermissionResult = result
+        try {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            installPermissionLauncher.launch(intent)
+        } catch (_: Exception) {
+            if (installPermissionResult === result) {
+                installPermissionResult = null
+                result.error("PERMISSION_REQUEST_FAILED", "Could not open installation settings", null)
+            }
+        }
+    }
+
     private fun recreateSafely() {
         val activity: Activity = this
 
@@ -242,4 +353,6 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 }
+
+private class InvalidApkException : Exception("APK file is invalid")
 

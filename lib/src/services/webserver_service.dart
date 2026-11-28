@@ -21,9 +21,11 @@ import 'package:reaprime/src/models/data/shot_state_event.dart';
 import 'package:reaprime/src/models/data/utils.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/device_identity.dart';
+import 'package:reaprime/src/models/device/device_scanner.dart';
 import 'package:reaprime/src/models/device/grinder_device.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
+import 'package:reaprime/src/models/device/scale_preference.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/models/device/sensor.dart';
 import 'package:reaprime/src/plugins/plugin_loader_service.dart';
@@ -81,12 +83,14 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/services/webserver/port_binding.dart';
+import 'package:reaprime/src/services/webserver/api_listener.dart';
 import 'package:shelf_web_socket/shelf_web_socket.dart' as sws;
 import 'package:shelf_cors_headers/shelf_cors_headers.dart';
 import 'package:stack_trace/stack_trace.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/plugins/plugin_manager.dart';
 import 'package:reaprime/src/services/feedback_service.dart';
+import 'package:reaprime/src/services/github_credentials.dart';
 import 'package:reaprime/src/services/installed_components.dart';
 import 'package:reaprime/src/services/account/decent_account_service.dart';
 import 'package:reaprime/src/services/account/decent_proxy_service.dart';
@@ -146,7 +150,7 @@ const _corsExposedResponseHeaders = [
 
 final log = Logger("Webservice");
 
-Future<void> startWebServer(
+Future<ApiListener> startWebServer(
   DeviceController deviceController,
   De1Controller de1Controller,
   ScaleController scaleController,
@@ -174,6 +178,7 @@ Future<void> startWebServer(
   ProxyTokenService? proxyTokenService,
   UpdateCheckService? updateCheckService,
   required PluginSourceService pluginSourceService,
+  GithubCredentialProvider? credentials,
 }) async {
   log.info("starting webserver");
   final de1Handler = De1Handler(
@@ -208,6 +213,7 @@ Future<void> startWebServer(
     service: webUIService,
     webUIStorage: webUIStorage,
     batteryController: batteryController,
+    deviceScanner: deviceController,
   );
   final sensorsHandler = SensorsHandler(controller: sensorController);
   final workflowHandler = WorkflowHandler(
@@ -247,6 +253,7 @@ Future<void> startWebServer(
         pluginService: pluginService,
       ),
       accountService: decentAccountService,
+      credentials: credentials,
     ),
   );
 
@@ -371,6 +378,11 @@ Future<void> startWebServer(
     );
   }
 
+  int? apiListenerPort;
+  String? apiListenerAddress;
+  int? apiDocsListenerPort;
+  Future<Set<String>> deviceAddresses() =>
+      webUIService.currentBrowserOriginAddresses();
   final handler = _init(
     deviceHandler,
     de1Handler,
@@ -396,6 +408,17 @@ Future<void> startWebServer(
     derekHandler,
     proxyTokenService,
     () => accountProxyCorsAllowedOrigins(webUIService),
+    () => settingsController.currentRequireExtensionManagementAuthorization(),
+    extensionManagementBrowserOrigins(
+      webUIService,
+      apiListenerPort: () => apiListenerPort,
+      docsListenerPort: () => apiDocsListenerPort,
+    ),
+    BuiltinPageListener(
+      listenerPort: () => apiListenerPort,
+      deviceAddresses: deviceAddresses,
+      listenerAddress: () => apiListenerAddress,
+    ),
     dataExportHandler,
     dataSyncHandler,
     beansHandler,
@@ -407,10 +430,20 @@ Future<void> startWebServer(
     updateHandler,
   );
   pluginService.pluginManager.attachLocalApi(handler);
-  final server = await serveOrReportPortInUse(handler, '0.0.0.0', 8080);
-  log.info('API Web server running on ${server.address.host}:${server.port}');
+  final apiListener = ApiListener(handler: handler, port: 8080);
+  await apiListener.start();
+  apiListenerPort = apiListener.port;
+  apiListenerAddress = apiListener.addressString;
+  log.info(
+    'API Web server running on '
+    '${apiListener.addressString}:${apiListener.port}',
+  );
 
-  await startApiDocsServer();
+  final apiDocsServer = await startApiDocsServer(
+    deviceAddresses: deviceAddresses,
+  );
+  apiDocsListenerPort = apiDocsServer?.port;
+  return apiListener;
 }
 
 Handler _init(
@@ -438,6 +471,9 @@ Handler _init(
   DerekHandler derekHandler,
   ProxyTokenService? proxyTokenService,
   Set<String> Function() accountProxyAllowedOrigins,
+  Future<bool> Function() requireExtensionManagementAuthorization,
+  ExtensionManagementBrowserOrigins browserOrigins,
+  BuiltinPageListener? pageListener,
   DataExportHandler dataExportHandler,
   DataSyncHandler dataSyncHandler,
   BeansHandler? beansHandler,
@@ -501,10 +537,227 @@ Handler _init(
     app.call,
     proxyTokenService: proxyTokenService,
     accountProxyAllowedOrigins: accountProxyAllowedOrigins,
+    requireExtensionManagementAuthorization:
+        requireExtensionManagementAuthorization,
+    browserOrigins: browserOrigins,
+    pageListener: pageListener,
   );
 }
 
 Set<String> _noAccountProxyOrigins() => const {};
+
+const builtinSettingsPagePath = '/api/v1/plugins/settings.reaplugin/ui';
+
+const builtinApiDocsViewerPaths = {'/', '/index.html'};
+
+const builtinPageAddressUnavailableError =
+    'This page is only served from the device address';
+
+final class BuiltinPageListener {
+  const BuiltinPageListener({
+    required this.listenerPort,
+    required this.deviceAddresses,
+    this.listenerAddress,
+  });
+
+  final int? Function() listenerPort;
+  final Future<Set<String>> Function() deviceAddresses;
+  final String? Function()? listenerAddress;
+}
+
+Middleware builtinBrowserCanonicalRedirect({
+  required Set<String> pagePaths,
+  required BuiltinPageListener listener,
+}) {
+  return (Handler inner) {
+    return (Request request) async {
+      if (request.method != 'GET') return inner(request);
+      final path = _pageRequestPath(request.url);
+      if (!pagePaths.contains(path)) return inner(request);
+      final entryHost = _pageHostName(request.headers['host']);
+      if (entryHost == null) return _builtinPageAddressRefusal();
+      if (!_requiresCanonicalPageHost(entryHost)) return inner(request);
+      final refusal = _builtinPageAddressRefusal();
+      final connectionInfo = request.context[_pageConnectionInfoKey];
+      if (connectionInfo is! HttpConnectionInfo) return refusal;
+      final InternetAddress peer;
+      try {
+        peer = connectionInfo.remoteAddress;
+      } catch (error, stackTrace) {
+        log.warning('The socket peer is unreadable', error, stackTrace);
+        return refusal;
+      }
+      final port = listener.listenerPort();
+      if (port == null || port < 1 || port > 65535) return refusal;
+      var addresses = const <String>{};
+      if (!peer.isLoopback) {
+        try {
+          addresses = await listener.deviceAddresses();
+        } catch (error, stackTrace) {
+          log.warning(
+            'Could not enumerate the device addresses; refusing the page entry',
+            error,
+            stackTrace,
+          );
+          return refusal;
+        }
+      }
+      final destination = canonicalPageHost(
+        peer: peer,
+        addresses: addresses,
+        boundAddress: listener.listenerAddress?.call(),
+      );
+      if (destination == null) return refusal;
+      return Response.found(
+        builtinPageLocation(host: destination, port: port, path: path),
+        headers: const {
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+        },
+      );
+    };
+  };
+}
+
+final _pageConnectionInfoKey = 'shelf.io.connection_info';
+
+final _pagePortSuffix = RegExp(r'^:(\d{1,5})$');
+const _pageHostLabel = '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?';
+final _pageRegName = RegExp('^$_pageHostLabel(?:\\.$_pageHostLabel)*\\.?\$');
+
+Uri builtinPageLocation({
+  required String host,
+  required int port,
+  required String path,
+}) => Uri(scheme: 'http', host: host, port: port, path: path, fragment: '');
+
+String? canonicalPageHost({
+  required InternetAddress peer,
+  required Set<String> addresses,
+  String? boundAddress,
+}) {
+  final normalizedPeer = _normalizedPageAddress(peer);
+  if (normalizedPeer == null) return null;
+  if (normalizedPeer.isLoopback) {
+    return normalizedPeer.type == InternetAddressType.IPv6
+        ? '::1'
+        : '127.0.0.1';
+  }
+  final bound = boundAddress == null ? null : _pageAddress(boundAddress);
+  if (bound != null && _isPageCandidate(bound, normalizedPeer)) {
+    return bound.address;
+  }
+  final candidates = <String>{};
+  final seen = <String>{};
+  for (final address in addresses) {
+    final parsed = _pageAddress(address);
+    if (parsed == null || !_isPageCandidate(parsed, normalizedPeer)) continue;
+    if (!seen.add(_pageAddressKey(parsed))) continue;
+    candidates.add(parsed.address);
+  }
+  return candidates.length == 1 ? candidates.single : null;
+}
+
+bool _isPageCandidate(InternetAddress address, InternetAddress peer) =>
+    address.type == peer.type &&
+    !address.isLoopback &&
+    _isPageDestination(address);
+
+String _pageAddressKey(InternetAddress address) =>
+    '${address.type.name}:${address.rawAddress.join('.')}';
+
+InternetAddress? _pageAddress(String text) {
+  final parsed = InternetAddress.tryParse(text);
+  return parsed == null ? null : _normalizedPageAddress(parsed);
+}
+
+InternetAddress? _normalizedPageAddress(InternetAddress address) {
+  if (address.address.contains('%')) return null;
+  final raw = address.rawAddress;
+  if (raw.length != 16) return InternetAddress.fromRawAddress(raw);
+  var mapped = raw[10] == 0xff && raw[11] == 0xff;
+  for (var index = 0; index < 10 && mapped; index++) {
+    if (raw[index] != 0) mapped = false;
+  }
+  if (mapped) return InternetAddress.fromRawAddress(raw.sublist(12));
+  return InternetAddress.fromRawAddress(raw, type: InternetAddressType.IPv6);
+}
+
+bool _isPageDestination(InternetAddress address) {
+  final raw = address.rawAddress;
+  if (raw.every((byte) => byte == 0)) return false;
+  if (raw.length == 4) {
+    if ((raw[0] & 0xf0) == 0xe0) return false;
+    return !raw.every((byte) => byte == 0xff);
+  }
+  if (raw[0] == 0xff) return false;
+  return !(raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80);
+}
+
+String _pageRequestPath(Uri url) {
+  final path = url.path;
+  if (path.isEmpty) return '/';
+  return path.startsWith('/') ? path : '/$path';
+}
+
+bool _requiresCanonicalPageHost(String host) {
+  if (host.toLowerCase() == 'localhost') return false;
+  return InternetAddress.tryParse(host) == null;
+}
+
+String? _pageHostName(String? hostHeader) {
+  if (hostHeader == null) return null;
+  final value = hostHeader.trim();
+  if (value.isEmpty) return null;
+  if (value.startsWith('[')) {
+    final end = value.indexOf(']');
+    if (end < 0) return null;
+    final literal = value.substring(1, end);
+    if (!_isPageIpv6Literal(literal)) return null;
+    if (!_isPagePort(value.substring(end + 1))) return null;
+    return literal;
+  }
+  final colon = value.indexOf(':');
+  if (colon < 0) return _pageRegName.hasMatch(value) ? value : null;
+  if (!_isPagePort(value.substring(colon))) return null;
+  final host = value.substring(0, colon);
+  return _pageRegName.hasMatch(host) ? host : null;
+}
+
+bool _isPageIpv6Literal(String literal) {
+  if (literal.contains('%')) return false;
+  return InternetAddress.tryParse(literal)?.type == InternetAddressType.IPv6;
+}
+
+bool _isPagePort(String suffix) {
+  if (suffix.isEmpty) return true;
+  final match = _pagePortSuffix.firstMatch(suffix);
+  if (match == null) return false;
+  final port = int.parse(match.group(1)!);
+  return port >= 1 && port <= 65535;
+}
+
+Response _builtinPageAddressRefusal() => Response(
+  403,
+  body: jsonEncode({'error': builtinPageAddressUnavailableError}),
+  headers: const {
+    'content-type': 'application/json',
+    'cache-control': 'no-store',
+  },
+);
+
+ExtensionManagementBrowserOrigins extensionManagementBrowserOrigins(
+  WebUIService webUIService, {
+  required int? Function() apiListenerPort,
+  int? Function()? docsListenerPort,
+}) => ExtensionManagementBrowserOrigins(
+  apiListenerPort: apiListenerPort,
+  pagePorts: () => {
+    ...webUIService.browserOriginPorts,
+    ?docsListenerPort?.call(),
+  },
+  deviceAddresses: () => webUIService.currentBrowserOriginAddresses(),
+);
 
 class ApiDocsConfiguration {
   const ApiDocsConfiguration();
@@ -557,9 +810,28 @@ Handler buildWebServerHandler(
   Handler routes, {
   ProxyTokenService? proxyTokenService,
   Set<String> Function() accountProxyAllowedOrigins = _noAccountProxyOrigins,
+  Future<bool> Function()? requireExtensionManagementAuthorization,
+  ExtensionManagementBrowserOrigins? browserOrigins,
   AdmissionGate? admissionGate,
+  BuiltinPageListener? pageListener,
 }) {
-  return const Pipeline()
+  var pipeline = const Pipeline();
+  final listener = pageListener;
+  if (listener != null) {
+    pipeline = pipeline.addMiddleware(
+      builtinBrowserCanonicalRedirect(
+        pagePaths: const {builtinSettingsPagePath},
+        listener: listener,
+      ),
+    );
+  }
+  final origins = browserOrigins;
+  if (origins != null) {
+    pipeline = pipeline.addMiddleware(
+      extensionManagementBrowserOriginMiddleware(origins),
+    );
+  }
+  return pipeline
       .addMiddleware(accountProxyCorsMiddleware(accountProxyAllowedOrigins))
       .addMiddleware(logRequestsWithClientIp())
       .addMiddleware(
@@ -577,7 +849,13 @@ Handler buildWebServerHandler(
             ? (Handler h) => h
             : proxyAuthMiddleware(proxyTokenService),
       )
-      .addMiddleware(extensionManagementAuthMiddleware(proxyTokenService))
+      .addMiddleware(
+        extensionManagementAuthMiddleware(
+          proxyTokenService,
+          requireExtensionManagementAuthorization:
+              requireExtensionManagementAuthorization,
+        ),
+      )
       .addMiddleware(requestBodyReadMiddleware())
       .addMiddleware(apiAdmissionMiddleware(admissionGate ?? _apiAdmissionGate))
       .addHandler(routes);
@@ -710,13 +988,33 @@ String _appendVary(String? value, String headerName) {
   return '$value, $headerName';
 }
 
-Handler createApiDocsHandler(String apiDirectory) => createStaticHandler(
-  apiDirectory,
-  defaultDocument: 'index.html',
-  listDirectories: true,
-);
+Handler createApiDocsHandler(
+  String apiDirectory, {
+  BuiltinPageListener? pageListener,
+}) {
+  final handler = createStaticHandler(
+    apiDirectory,
+    defaultDocument: 'index.html',
+    listDirectories: true,
+  );
+  final listener = pageListener;
+  if (listener == null) return handler;
+  return const Pipeline()
+      .addMiddleware(
+        builtinBrowserCanonicalRedirect(
+          pagePaths: builtinApiDocsViewerPaths,
+          listener: listener,
+        ),
+      )
+      .addHandler(handler);
+}
 
-Future<HttpServer?> startApiDocsServer() async {
+Future<HttpServer?> startApiDocsServer({
+  Future<Set<String>> Function()? deviceAddresses,
+}) async {
+  final viewerAddresses = deviceAddresses;
+  int? viewerListenerPort;
+  String? viewerListenerAddress;
   final tempDir = await getTemporaryDirectory();
   final apiDir = Directory('${tempDir.path}/api');
   if (!apiDir.existsSync()) {
@@ -731,7 +1029,16 @@ Future<HttpServer?> startApiDocsServer() async {
     await file.writeAsBytes(bytes, flush: true);
   }
 
-  final apiHandler = createApiDocsHandler(apiDir.path);
+  final apiHandler = createApiDocsHandler(
+    apiDir.path,
+    pageListener: viewerAddresses == null
+        ? null
+        : BuiltinPageListener(
+            listenerPort: () => viewerListenerPort,
+            deviceAddresses: viewerAddresses,
+            listenerAddress: () => viewerListenerAddress,
+          ),
+  );
 
   final HttpServer apiServer;
   try {
@@ -746,6 +1053,8 @@ Future<HttpServer?> startApiDocsServer() async {
     );
     return null;
   }
+  viewerListenerPort = apiServer.port;
+  viewerListenerAddress = apiServer.address.address;
   log.info(
     '✅ API Docs server running at http://${apiServer.address.host}:${apiServer.port}',
   );

@@ -7,11 +7,14 @@ import 'package:logging/logging.dart';
 import 'package:http/http.dart' as http;
 import 'package:reaprime/src/util/remote_error.dart';
 import 'package:reaprime/src/util/remote_update_exception.dart';
+import 'package:reaprime/src/util/remote_update_report.dart';
 import 'package:reaprime/src/util/user_facing_exception.dart';
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
+import 'package:reaprime/src/services/github_credentials.dart';
 import 'package:reaprime/src/services/github_rate_limit.dart';
 import 'package:reaprime/src/services/github_request.dart';
+import 'package:reaprime/src/services/release_request.dart';
 import 'package:reaprime/src/settings/settings_controller.dart';
 import 'package:reaprime/src/services/storage/app_directories.dart';
 import 'package:reaprime/src/util/safe_path.dart';
@@ -142,29 +145,187 @@ class WebUISkin {
   }
 }
 
+enum ManagedSkinLookupStatus {
+  resolved,
+  invalidId,
+  missing,
+  escaped,
+  ambiguous,
+  unreadable,
+}
+
+final class ManagedSkinLookup {
+  const ManagedSkinLookup._(
+    this.status, {
+    this.skinId,
+    this.directoryName,
+    this.canonicalPath,
+  });
+
+  const ManagedSkinLookup.notManaged(ManagedSkinLookupStatus status)
+    : this._(status);
+
+  const ManagedSkinLookup.resolved({
+    required String skinId,
+    required String directoryName,
+    required String canonicalPath,
+  }) : this._(
+         ManagedSkinLookupStatus.resolved,
+         skinId: skinId,
+         directoryName: directoryName,
+         canonicalPath: canonicalPath,
+       );
+
+  final ManagedSkinLookupStatus status;
+  final String? skinId;
+  final String? directoryName;
+  final String? canonicalPath;
+
+  bool get isResolved => status == ManagedSkinLookupStatus.resolved;
+}
+
+const int _maxSkinManifestBytes = 256 * 1024;
+
+final class _ManagedSkinPackage {
+  const _ManagedSkinPackage({
+    required this.skinId,
+    required this.directoryName,
+    required this.name,
+    required this.path,
+    required this.canonicalPath,
+    this.description,
+    this.version,
+  });
+
+  final String skinId;
+  final String directoryName;
+  final String name;
+  final String path;
+  final String canonicalPath;
+  final String? description;
+  final String? version;
+}
+
+final class _ManagedSkinInspection {
+  const _ManagedSkinInspection.package(_ManagedSkinPackage this.package)
+    : status = ManagedSkinLookupStatus.resolved;
+
+  const _ManagedSkinInspection.skipped(this.status) : package = null;
+
+  final ManagedSkinLookupStatus status;
+  final _ManagedSkinPackage? package;
+}
+
+final class _ManagedSkinSnapshot {
+  const _ManagedSkinSnapshot({required this.packages, required this.skipped});
+
+  final Map<String, List<_ManagedSkinPackage>> packages;
+  final Map<String, ManagedSkinLookupStatus> skipped;
+}
+
+/// Narrow read-only filesystem seam for [WebUIStorage.resolveManagedSelectedSkin].
+abstract class ManagedSkinFileAccess {
+  /// Names of the subdirectories of [path], including links that resolve to a
+  /// directory.
+  Future<List<String>> listSubdirectoryNames(String path);
+
+  /// Type of [path]; [followLinks] is false by default so a symbolic link is
+  /// reported as a link instead of being traversed.
+  Future<FileSystemEntityType> entityType(
+    String path, {
+    bool followLinks = false,
+  });
+
+  /// Textual target of the symbolic link at [path], without traversing it.
+  Future<String> linkTarget(String path);
+
+  /// Canonical path of [path], traversing any symbolic links.
+  Future<String> canonicalPath(String path);
+
+  /// Text of the file at [path]; a file longer than [maxBytes] throws
+  /// [FormatException].
+  Future<String> readBoundedText(String path, {required int maxBytes});
+
+  /// Reads one byte of the file at [path] to prove that it is readable.
+  Future<void> probeReadableFile(String path);
+}
+
+final class SystemManagedSkinFileAccess implements ManagedSkinFileAccess {
+  const SystemManagedSkinFileAccess();
+
+  @override
+  Future<List<String>> listSubdirectoryNames(String path) async => [
+    for (final entity in Directory(path).listSync(followLinks: false))
+      if (entity is Directory || entity is Link) p.basename(entity.path),
+  ];
+
+  @override
+  Future<FileSystemEntityType> entityType(
+    String path, {
+    bool followLinks = false,
+  }) => FileSystemEntity.type(path, followLinks: followLinks);
+
+  @override
+  Future<String> linkTarget(String path) async => Link(path).targetSync();
+
+  @override
+  Future<String> canonicalPath(String path) async {
+    if (await FileSystemEntity.type(path, followLinks: true) ==
+        FileSystemEntityType.directory) {
+      return Directory(path).resolveSymbolicLinks();
+    }
+    return File(path).resolveSymbolicLinks();
+  }
+
+  @override
+  Future<String> readBoundedText(String path, {required int maxBytes}) async {
+    final chunks = await File(path).openRead(0, maxBytes + 1).toList();
+    final bytes = <int>[for (final chunk in chunks) ...chunk];
+    if (bytes.length > maxBytes) {
+      throw FormatException('File exceeds $maxBytes bytes', path);
+    }
+    return utf8.decode(bytes);
+  }
+
+  @override
+  Future<void> probeReadableFile(String path) async {
+    await File(path).openRead(0, 1).toList();
+  }
+}
+
 class WebUIStorage {
   final _log = Logger('WebUIStorage');
+  static const _stagingDirName = '.webui-install-staging';
+  static const _skinManifestNames = ['skin-manifest.json', 'manifest.json'];
   final SettingsController _settingsController;
   final Directory? _webUIDirOverride;
+  final ManagedSkinFileAccess _skinFileAccess;
 
   late Directory _webUIDir;
   final Map<String, WebUISkin> _installedSkins = {};
+  final Map<String, List<String>> _skinPaths = {};
   final Map<String, WebUIReaMetadata> _skinMetadata = {};
   bool _initialized = false;
   final ValueNotifier<Future<void>?> _updateCheck = ValueNotifier(null);
-  Future<void>? _remoteDownload;
+  Future<RemoteUpdateReport>? _updateCheckReport;
+  Future<List<RemoteUpdateItemResult>>? _remoteDownload;
+  Future<void>? _downloadRemoteSkinsCheck;
 
   final GithubRateLimit _rateLimit;
+  final GithubCredentialProvider? credentials;
 
   WebUIStorage(
     this._settingsController, {
     Directory? webUIDir,
     GithubRateLimit? rateLimit,
+    this.credentials,
+    ManagedSkinFileAccess? skinFileAccess,
   }) : _webUIDirOverride = webUIDir,
-       _rateLimit = rateLimit ?? GithubRateLimit();
+       _rateLimit = rateLimit ?? GithubRateLimit(),
+       _skinFileAccess = skinFileAccess ?? const SystemManagedSkinFileAccess();
 
   Future<http.Response> _getGitHubRelease(String apiUrl) =>
-      githubGet(apiUrl, rateLimit: _rateLimit);
+      githubGet(apiUrl, rateLimit: _rateLimit, credentials: credentials);
 
   ValueListenable<Future<void>?> get updateCheck => _updateCheck;
 
@@ -237,6 +398,16 @@ class WebUIStorage {
 
   WebUISkin? getSkin(String id) => _installedSkins[id];
 
+  Iterable<String> legacySkinPaths(String path) {
+    final skin = _installedSkins.values
+        .where((skin) => skin.path == path)
+        .firstOrNull;
+    if (skin == null) return const [];
+    return (_skinPaths[skin.id] ?? const <String>[]).reversed.where(
+      (candidate) => candidate != path,
+    );
+  }
+
   WebUISkin? get defaultSkin {
     final preferredSkinId = _settingsController.defaultSkinId;
     _log.info(
@@ -277,6 +448,393 @@ class WebUIStorage {
     _log.info('Set default skin to: $skinId');
   }
 
+  Future<ManagedSkinLookup> resolveManagedSelectedSkin(
+    String skinId, {
+    String? runtimePath,
+  }) async {
+    if (!isSafePathComponent(skinId) || skinId == _stagingDirName) {
+      return const ManagedSkinLookup.notManaged(
+        ManagedSkinLookupStatus.invalidId,
+      );
+    }
+
+    final root = _webUIDirOverride ?? (_initialized ? _webUIDir : null);
+    if (root == null) {
+      return const ManagedSkinLookup.notManaged(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    }
+
+    final rootPath = p.normalize(root.path);
+    String? runtimeDirectoryName;
+    if (runtimePath != null) {
+      final normalizedRuntimePath = p.normalize(p.absolute(runtimePath));
+      final runtimeName = p.basename(normalizedRuntimePath);
+      if (p.dirname(normalizedRuntimePath) != rootPath ||
+          runtimeName == _stagingDirName ||
+          !isSafePathComponent(runtimeName)) {
+        _log.warning(
+          'Runtime skin selection is not a managed package directory',
+        );
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.escaped,
+        );
+      }
+      runtimeDirectoryName = runtimeName;
+    }
+
+    try {
+      if (await _skinFileAccess.entityType(rootPath) ==
+          FileSystemEntityType.notFound) {
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.missing,
+        );
+      }
+      final String canonicalRoot;
+      try {
+        canonicalRoot = await _skinFileAccess.canonicalPath(rootPath);
+      } on FileSystemException {
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.unreadable,
+        );
+      }
+      if (await _skinFileAccess.entityType(canonicalRoot) !=
+          FileSystemEntityType.directory) {
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.missing,
+        );
+      }
+      final snapshot = await _readManagedSkinSelectionSnapshot(
+        rootPath,
+        canonicalRoot,
+      );
+      final canonicalFailure = snapshot.skipped[skinId];
+      if (canonicalFailure != null) {
+        return ManagedSkinLookup.notManaged(canonicalFailure);
+      }
+      final candidates = snapshot.packages[skinId];
+      if (candidates == null || candidates.isEmpty) {
+        return ManagedSkinLookup.notManaged(
+          snapshot.skipped[skinId] ?? ManagedSkinLookupStatus.missing,
+        );
+      }
+      final selected = _selectCanonicalPackage(candidates);
+      if (selected == null) {
+        _log.warning('Skin "$skinId" matches competing managed packages');
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.ambiguous,
+        );
+      }
+      if (selected.directoryName != skinId && snapshot.skipped.isNotEmpty) {
+        return const ManagedSkinLookup.notManaged(
+          ManagedSkinLookupStatus.ambiguous,
+        );
+      }
+      if (runtimeDirectoryName != null) {
+        if (runtimeDirectoryName != selected.directoryName) {
+          _log.warning(
+            'Runtime skin path does not name the selected managed package',
+          );
+          return const ManagedSkinLookup.notManaged(
+            ManagedSkinLookupStatus.ambiguous,
+          );
+        }
+        final runtimeCanonicalPath = await _skinFileAccess.canonicalPath(
+          p.join(rootPath, runtimeDirectoryName),
+        );
+        if (runtimeCanonicalPath != selected.canonicalPath) {
+          _log.warning(
+            'Runtime skin path escapes the selected managed package',
+          );
+          return const ManagedSkinLookup.notManaged(
+            ManagedSkinLookupStatus.escaped,
+          );
+        }
+      }
+      final entryPointStatus = await _entryPointStatus(
+        selected.canonicalPath,
+        selected.path,
+      );
+      if (entryPointStatus != null) {
+        return ManagedSkinLookup.notManaged(entryPointStatus);
+      }
+      return ManagedSkinLookup.resolved(
+        skinId: selected.skinId,
+        directoryName: selected.directoryName,
+        canonicalPath: selected.canonicalPath,
+      );
+    } on FileSystemException catch (e, st) {
+      _log.warning('Failed to read managed skin "$skinId"', e, st);
+      return const ManagedSkinLookup.notManaged(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    } on FormatException catch (e, st) {
+      _log.warning('Failed to decode managed skin "$skinId"', e, st);
+      return const ManagedSkinLookup.notManaged(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    }
+  }
+
+  Future<_ManagedSkinSnapshot> _readManagedSkinSelectionSnapshot(
+    String rootPath,
+    String canonicalRoot,
+  ) async {
+    final packages = <String, List<_ManagedSkinPackage>>{};
+    final skipped = <String, ManagedSkinLookupStatus>{};
+    for (final directoryName in await _skinFileAccess.listSubdirectoryNames(
+      rootPath,
+    )) {
+      if (directoryName == _stagingDirName) continue;
+      final directoryPath = p.join(rootPath, directoryName);
+      final inspection = await _inspectManagedSkinSelectionPackage(
+        directoryPath,
+        rootPath,
+        canonicalRoot,
+      );
+      final package = inspection.package;
+      if (package == null) {
+        skipped[directoryName] = inspection.status;
+        _log.fine(
+          'Skipping skin package at $directoryPath: ${inspection.status.name}',
+        );
+        continue;
+      }
+      (packages[package.skinId] ??= <_ManagedSkinPackage>[]).add(package);
+    }
+    return _ManagedSkinSnapshot(packages: packages, skipped: skipped);
+  }
+
+  Future<_ManagedSkinInspection> _inspectManagedSkinSelectionPackage(
+    String directoryPath,
+    String rootPath,
+    String canonicalRoot,
+  ) async {
+    final String canonicalPath;
+    try {
+      final rawType = await _skinFileAccess.entityType(directoryPath);
+      if (rawType == FileSystemEntityType.notFound) {
+        return const _ManagedSkinInspection.skipped(
+          ManagedSkinLookupStatus.missing,
+        );
+      }
+      if (rawType == FileSystemEntityType.directory) {
+        canonicalPath = await _skinFileAccess.canonicalPath(directoryPath);
+      } else if (rawType == FileSystemEntityType.link) {
+        if (!await _linkTargetsWithin(directoryPath, [
+          rootPath,
+          canonicalRoot,
+        ])) {
+          return const _ManagedSkinInspection.skipped(
+            ManagedSkinLookupStatus.escaped,
+          );
+        }
+        canonicalPath = await _skinFileAccess.canonicalPath(directoryPath);
+      } else {
+        return const _ManagedSkinInspection.skipped(
+          ManagedSkinLookupStatus.unreadable,
+        );
+      }
+    } on FileSystemException {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    }
+    if (p.dirname(canonicalPath) != canonicalRoot ||
+        p.basename(canonicalPath) == _stagingDirName) {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.escaped,
+      );
+    }
+
+    final Map<String, dynamic>? manifest;
+    try {
+      manifest = await _readSelectionSkinManifest(canonicalPath, directoryPath);
+    } on FileSystemException {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    } on FormatException {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    }
+
+    final directoryName = p.basename(canonicalPath);
+    final declaredId = manifest?['id'];
+    final declaredName = manifest?['name'];
+    final description = manifest?['description'];
+    final version = manifest?['version'];
+    if ((declaredId != null && declaredId is! String) ||
+        (declaredName != null && declaredName is! String) ||
+        (description != null && description is! String) ||
+        (version != null && version is! String)) {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.unreadable,
+      );
+    }
+    final skinId = (declaredId as String?) ?? directoryName;
+    if (!isSafePathComponent(skinId) || skinId == _stagingDirName) {
+      return const _ManagedSkinInspection.skipped(
+        ManagedSkinLookupStatus.invalidId,
+      );
+    }
+    return _ManagedSkinInspection.package(
+      _ManagedSkinPackage(
+        skinId: skinId,
+        directoryName: directoryName,
+        name: (declaredName as String?) ?? directoryName,
+        path: directoryPath,
+        canonicalPath: canonicalPath,
+        description: description as String?,
+        version: version as String?,
+      ),
+    );
+  }
+
+  Future<bool> _linkTargetsWithin(
+    String linkPath,
+    List<String> containmentRoots,
+  ) async {
+    var pending = p.normalize(linkPath);
+    final visited = <String>{};
+    try {
+      for (var depth = 0; depth < 32; depth++) {
+        final root = containmentRoots
+            .where((root) => p.isWithin(root, pending))
+            .firstOrNull;
+        if (root == null) return false;
+        final components = p.split(p.relative(pending, from: root));
+        var prefix = root;
+        var redirected = false;
+        for (var index = 0; index < components.length; index++) {
+          prefix = p.join(prefix, components[index]);
+          final type = await _skinFileAccess.entityType(prefix);
+          if (type == FileSystemEntityType.link) {
+            if (!visited.add(prefix)) return false;
+            final target = await _skinFileAccess.linkTarget(prefix);
+            final resolved = p.normalize(
+              p.isAbsolute(target) ? target : p.join(p.dirname(prefix), target),
+            );
+            if (!containmentRoots.any((root) => p.isWithin(root, resolved))) {
+              return false;
+            }
+            pending = p.joinAll([resolved, ...components.skip(index + 1)]);
+            redirected = true;
+            break;
+          }
+          if (index < components.length - 1 &&
+              type != FileSystemEntityType.directory) {
+            return false;
+          }
+          if (type == FileSystemEntityType.notFound) return false;
+        }
+        if (!redirected) return true;
+      }
+    } on FileSystemException {
+      return false;
+    }
+    return false;
+  }
+
+  Future<Map<String, dynamic>?> _readSelectionSkinManifest(
+    String canonicalPackagePath,
+    String logicalPackagePath,
+  ) async {
+    for (final name in _skinManifestNames) {
+      final manifestPath = p.join(canonicalPackagePath, name);
+      final rawType = await _skinFileAccess.entityType(manifestPath);
+      if (rawType == FileSystemEntityType.notFound) continue;
+      final String resolvedPath;
+      if (rawType == FileSystemEntityType.file) {
+        resolvedPath = manifestPath;
+      } else if (rawType == FileSystemEntityType.link) {
+        if (!await _linkTargetsWithin(manifestPath, [
+          canonicalPackagePath,
+          logicalPackagePath,
+        ])) {
+          throw FileSystemException(
+            'Skin manifest resolves outside the package',
+            manifestPath,
+          );
+        }
+        resolvedPath = await _skinFileAccess.canonicalPath(manifestPath);
+      } else {
+        throw FileSystemException(
+          'Skin manifest is not a regular file',
+          manifestPath,
+        );
+      }
+      if (!p.isWithin(canonicalPackagePath, resolvedPath) ||
+          await _skinFileAccess.entityType(resolvedPath) !=
+              FileSystemEntityType.file) {
+        throw FileSystemException(
+          'Skin manifest resolves outside the package',
+          manifestPath,
+        );
+      }
+      final decoded = jsonDecode(
+        await _skinFileAccess.readBoundedText(
+          resolvedPath,
+          maxBytes: _maxSkinManifestBytes,
+        ),
+      );
+      if (decoded is! Map) {
+        throw const FormatException('Skin manifest is not a JSON object');
+      }
+      return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  }
+
+  Future<ManagedSkinLookupStatus?> _entryPointStatus(
+    String canonicalPackagePath,
+    String logicalPackagePath,
+  ) async {
+    final entryPointPath = p.join(canonicalPackagePath, 'index.html');
+    final rawType = await _skinFileAccess.entityType(entryPointPath);
+    if (rawType == FileSystemEntityType.notFound ||
+        rawType == FileSystemEntityType.directory) {
+      return ManagedSkinLookupStatus.missing;
+    }
+    final String resolvedPath;
+    try {
+      if (rawType == FileSystemEntityType.file) {
+        resolvedPath = entryPointPath;
+      } else if (rawType == FileSystemEntityType.link) {
+        if (!await _linkTargetsWithin(entryPointPath, [
+          canonicalPackagePath,
+          logicalPackagePath,
+        ])) {
+          return ManagedSkinLookupStatus.unreadable;
+        }
+        resolvedPath = await _skinFileAccess.canonicalPath(entryPointPath);
+      } else {
+        return ManagedSkinLookupStatus.unreadable;
+      }
+      if (!p.isWithin(canonicalPackagePath, resolvedPath)) {
+        return ManagedSkinLookupStatus.unreadable;
+      }
+      if (await _skinFileAccess.entityType(resolvedPath) !=
+          FileSystemEntityType.file) {
+        return ManagedSkinLookupStatus.missing;
+      }
+      await _skinFileAccess.probeReadableFile(resolvedPath);
+    } on FileSystemException {
+      return ManagedSkinLookupStatus.unreadable;
+    }
+    return null;
+  }
+
+  _ManagedSkinPackage? _selectCanonicalPackage(
+    List<_ManagedSkinPackage> packages,
+  ) {
+    for (final package in packages) {
+      if (package.directoryName == package.skinId) return package;
+    }
+    return packages.length == 1 ? packages.single : null;
+  }
+
   Future<String> installFromPath(
     String sourcePath, {
     bool overwriteIfExists = true,
@@ -308,11 +866,26 @@ class WebUIStorage {
     String? sourceIdentifier,
     String? releaseAssetName,
     bool? includePrerelease,
+  }) => _installFromUrl(
+    url,
+    sourceIdentifier: sourceIdentifier,
+    releaseAssetName: releaseAssetName,
+    includePrerelease: includePrerelease,
+  );
+
+  Future<void> _installFromUrl(
+    String url, {
+    String? sourceIdentifier,
+    String? releaseAssetName,
+    bool? includePrerelease,
+    bool isReleaseDownload = false,
   }) async {
     _log.info('Downloading WebUI from URL: $url');
 
     try {
-      final response = await http.get(Uri.parse(url));
+      final response = isReleaseDownload
+          ? await releaseGet(url)
+          : await http.get(Uri.parse(url));
       if (response.statusCode != 200) {
         throw remoteHttpError(response.statusCode);
       }
@@ -426,11 +999,12 @@ class WebUIStorage {
 
       _log.info('Downloading asset: ${targetAsset['name']}');
 
-      await installFromUrl(
+      await _installFromUrl(
         downloadUrl,
         sourceIdentifier: 'github_release:$repo@$releaseTag',
         releaseAssetName: assetName,
         includePrerelease: includePrerelease,
+        isReleaseDownload: true,
       );
 
       _log.info(
@@ -442,13 +1016,36 @@ class WebUIStorage {
     }
   }
 
-  Future<void> downloadRemoteSkins() => _remoteDownload ??=
-      _downloadRemoteSkins().whenComplete(() => _remoteDownload = null);
+  Future<void> downloadRemoteSkins() =>
+      _downloadRemoteSkinsCheck ??= _downloadRemoteSkins().whenComplete(
+        () => _downloadRemoteSkinsCheck = null,
+      );
 
   Future<void> _downloadRemoteSkins() async {
+    final results = await checkRemoteBundledSkins();
+    final failures = [
+      for (final result in results)
+        if (result.isFailure)
+          (item: result.item, error: result.error as Object),
+    ];
+    if (failures.isNotEmpty) {
+      throw RemoteUpdateException(
+        attemptedCount: results.length,
+        failures: failures,
+      );
+    }
+  }
+
+  Future<List<RemoteUpdateItemResult>> checkRemoteBundledSkins() =>
+      _remoteDownload ??= _checkRemoteBundledSkins().whenComplete(
+        () => _remoteDownload = null,
+      );
+
+  Future<List<RemoteUpdateItemResult>> _checkRemoteBundledSkins() async {
     final sources = await _getRemoteWebUISources();
-    var failures = const <({String item, Object error})>[];
+    final results = <RemoteUpdateItemResult>[];
     for (final sourceConfig in sources) {
+      final item = '${sourceConfig['repo'] ?? sourceConfig['url']}';
       try {
         final type = sourceConfig['type'] as String;
 
@@ -461,7 +1058,16 @@ class WebUIStorage {
             _log.info(
               'Downloading remote bundled skin from GitHub release: $repo',
             );
-            await _installFromGitHubRelease(repo, asset, prerelease);
+            results.add(
+              RemoteUpdateItemResult(
+                item: item,
+                status: await _installFromGitHubRelease(
+                  repo,
+                  asset,
+                  prerelease,
+                ),
+              ),
+            );
             break;
 
           case 'github_branch':
@@ -473,24 +1079,44 @@ class WebUIStorage {
             _log.info(
               'Downloading remote bundled skin from GitHub branch: $repo/$branch',
             );
-            await _installFromUrlAsRemoteBundled(url);
+            results.add(
+              RemoteUpdateItemResult(
+                item: item,
+                status: await _installFromUrlAsRemoteBundled(url),
+              ),
+            );
             break;
 
           case 'url':
             final url = sourceConfig['url'] as String;
 
             _log.info('Downloading remote bundled skin from URL: $url');
-            await _installFromUrlAsRemoteBundled(url);
+            results.add(
+              RemoteUpdateItemResult(
+                item: item,
+                status: await _installFromUrlAsRemoteBundled(url),
+              ),
+            );
             break;
 
           default:
             _log.warning('Unknown remote source type: $type');
+            results.add(
+              RemoteUpdateItemResult(
+                item: sourceConfig['repo'] ?? sourceConfig['url'] ?? type,
+                status: RemoteUpdateStatus.failed,
+                error: FormatException('Unknown remote source type: $type'),
+              ),
+            );
         }
       } catch (e, st) {
-        failures = [
-          ...failures,
-          (item: '${sourceConfig['repo'] ?? sourceConfig['url']}', error: e),
-        ];
+        results.add(
+          RemoteUpdateItemResult(
+            item: item,
+            status: RemoteUpdateStatus.failed,
+            error: e,
+          ),
+        );
         _log.warning(
           'Failed to download remote skin from $sourceConfig',
           e,
@@ -498,12 +1124,7 @@ class WebUIStorage {
         );
       }
     }
-    if (failures.isNotEmpty) {
-      throw RemoteUpdateException(
-        attemptedCount: sources.length,
-        failures: failures,
-      );
-    }
+    return results;
   }
 
   Future<void> downloadRemoteSkinsAndRescan() async {
@@ -514,23 +1135,41 @@ class WebUIStorage {
     }
   }
 
-  Future<void> updateAllSkins() => _updateCheck.value ??= _updateAllSkins()
-      .whenComplete(() => _updateCheck.value = null);
-
-  Future<void> _updateAllSkins() async {
-    _log.info('Starting update check for all skins');
-    var failures = const <({String item, Object error})>[];
-    var attemptedCount = 0;
-
-    try {
-      await downloadRemoteSkins();
-      attemptedCount = (await _getRemoteWebUISources()).length;
-    } on RemoteUpdateException catch (e, st) {
-      attemptedCount = e.attemptedCount;
-      failures = [...failures, ...e.failures];
-      _log.warning('Failed to update remote-bundled skins', e, st);
+  Future<void> updateAllSkins() async {
+    final report = await checkForSkinUpdates();
+    if (report.hasFailures) {
+      throw RemoteUpdateException(
+        attemptedCount: report.results.length,
+        failures: report.failures,
+      );
     }
+  }
 
+  Future<RemoteUpdateReport> checkForSkinUpdates() {
+    final existing = _updateCheckReport;
+    if (existing != null) return existing;
+    final report = _runSkinUpdates().whenComplete(() {
+      _updateCheckReport = null;
+      _updateCheck.value = null;
+    });
+    _updateCheckReport = report;
+    _updateCheck.value = report.then<void>((_) {}).catchError((Object _) {});
+    return report;
+  }
+
+  Future<RemoteUpdateReport> _runSkinUpdates() async {
+    _log.info('Starting update check for all skins');
+    final results = <RemoteUpdateItemResult>[
+      ...await checkRemoteBundledSkins(),
+      ...await _checkUserSkins(),
+    ];
+    await _scanInstalledSkins();
+    _log.info('Finished update check for all skins');
+    return RemoteUpdateReport(results);
+  }
+
+  Future<List<RemoteUpdateItemResult>> _checkUserSkins() async {
+    final results = <RemoteUpdateItemResult>[];
     final userSkins = _skinMetadata.entries
         .where(
           (entry) =>
@@ -550,7 +1189,6 @@ class WebUIStorage {
         );
         continue;
       }
-      attemptedCount++;
 
       try {
         if (sourceUrl.startsWith('github_release:')) {
@@ -563,11 +1201,17 @@ class WebUIStorage {
           _log.info(
             'Updating user-installed skin "$skinId" from GitHub release: $repo',
           );
-          await _installFromGitHubRelease(
-            repo,
-            entry.value.releaseAssetName,
-            entry.value.includePrerelease ?? false,
-            markAsRemoteBundled: false,
+          results.add(
+            RemoteUpdateItemResult(
+              item: skinId,
+              status: await _installFromGitHubRelease(
+                repo,
+                entry.value.releaseAssetName,
+                entry.value.includePrerelease ?? false,
+                markAsRemoteBundled: false,
+                expectedSkinId: skinId,
+              ),
+            ),
           );
         } else if (sourceUrl.startsWith('github_branch:')) {
           final withoutPrefix = sourceUrl.substring('github_branch:'.length);
@@ -583,37 +1227,54 @@ class WebUIStorage {
             'Updating user-installed skin "$skinId" from GitHub branch: '
             '$repo@$branch',
           );
-          await installFromGitHub(repo, branch: branch);
-        } else if (sourceUrl.startsWith('http')) {
+          final url = 'https://github.com/$repo/archive/refs/heads/$branch.zip';
+          results.add(
+            RemoteUpdateItemResult(
+              item: skinId,
+              status: await _installFromUrlAsRemoteBundled(
+                url,
+                markAsRemoteBundled: false,
+                sourceIdentifier: 'github_branch:$repo@$branch',
+                expectedSkinId: skinId,
+              ),
+            ),
+          );
+        } else {
           _log.info(
             'Updating user-installed skin "$skinId" from URL: $sourceUrl',
           );
-          await _installFromUrlAsRemoteBundled(
-            sourceUrl,
-            markAsRemoteBundled: false,
+          results.add(
+            RemoteUpdateItemResult(
+              item: skinId,
+              status: await _installFromUrlAsRemoteBundled(
+                sourceUrl,
+                markAsRemoteBundled: false,
+                expectedSkinId: skinId,
+              ),
+            ),
           );
         }
       } catch (e, st) {
-        failures = [...failures, (item: skinId, error: e)];
+        results.add(
+          RemoteUpdateItemResult(
+            item: skinId,
+            status: RemoteUpdateStatus.failed,
+            error: e,
+          ),
+        );
         _log.warning('Failed to update skin "$skinId" from $sourceUrl', e, st);
       }
     }
 
-    await _scanInstalledSkins();
-    _log.info('Finished update check for all skins');
-    if (failures.isNotEmpty) {
-      throw RemoteUpdateException(
-        attemptedCount: attemptedCount,
-        failures: failures,
-      );
-    }
+    return results;
   }
 
-  Future<void> _installFromGitHubRelease(
+  Future<RemoteUpdateStatus> _installFromGitHubRelease(
     String repo,
     String? assetName,
     bool includePrerelease, {
     bool markAsRemoteBundled = true,
+    String? expectedSkinId,
   }) async {
     try {
       final apiUrl = includePrerelease
@@ -661,22 +1322,25 @@ class WebUIStorage {
       );
 
       final sourceIdentifier = 'github_release:$repo@$releaseTag';
-      final existingMetadata = _skinMetadata.values.firstWhere(
-        (meta) => meta.sourceUrl == sourceIdentifier,
-        orElse: () => WebUIReaMetadata(skinId: '', installedAt: DateTime.now()),
-      );
+      final existingMetadata = expectedSkinId != null
+          ? _skinMetadata[expectedSkinId]
+          : _skinMetadata.values
+                .where((meta) => _tracksReleaseRepo(meta, repo))
+                .firstOrNull;
+      final boundSkinId = expectedSkinId ?? existingMetadata?.skinId;
 
-      if (existingMetadata.skinId.isNotEmpty) {
+      if (existingMetadata != null &&
+          existingMetadata.sourceUrl == sourceIdentifier) {
         _log.info('Release $releaseTag already installed, skipping download');
 
         _skinMetadata[existingMetadata.skinId] = existingMetadata.copyWith(
           lastChecked: DateTime.now(),
         );
         await _saveSkinMetadata();
-        return;
+        return RemoteUpdateStatus.alreadyCurrent;
       }
 
-      final assetResponse = await http.get(Uri.parse(downloadUrl));
+      final assetResponse = await releaseGet(downloadUrl);
       if (assetResponse.statusCode != 200) {
         throw remoteHttpError(assetResponse.statusCode);
       }
@@ -688,7 +1352,10 @@ class WebUIStorage {
 
       String installedSkinId;
       try {
-        installedSkinId = await _installFromZip(tempFile.path);
+        installedSkinId = await _installFromZip(
+          tempFile.path,
+          expectedSkinId: boundSkinId,
+        );
       } finally {
         await tempDir.delete(recursive: true);
       }
@@ -716,16 +1383,21 @@ class WebUIStorage {
       );
 
       await _scanInstalledSkins();
+      return RemoteUpdateStatus.updated;
     } catch (e, st) {
       _log.severe('Failed to install from GitHub release: $repo', e, st);
       rethrow;
     }
   }
 
-  Future<void> _installFromUrlAsRemoteBundled(
+  bool _tracksReleaseRepo(WebUIReaMetadata metadata, String repo) =>
+      metadata.sourceUrl?.startsWith('github_release:$repo@') ?? false;
+
+  Future<RemoteUpdateStatus> _installFromUrlAsRemoteBundled(
     String url, {
     bool markAsRemoteBundled = true,
     String? sourceIdentifier,
+    String? expectedSkinId,
   }) async {
     try {
       final headResponse = await http.head(Uri.parse(url));
@@ -737,6 +1409,9 @@ class WebUIStorage {
         (meta) => meta.sourceUrl == trackedSource,
         orElse: () => WebUIReaMetadata(skinId: '', installedAt: DateTime.now()),
       );
+      final boundSkinId =
+          expectedSkinId ??
+          (existingMetadata.skinId.isNotEmpty ? existingMetadata.skinId : null);
 
       bool needsUpdate = true;
       if (existingMetadata.skinId.isNotEmpty) {
@@ -748,15 +1423,14 @@ class WebUIStorage {
           needsUpdate = false;
           _log.info('Skin from $url is up to date (Last-Modified match)');
         }
+      }
 
+      if (!needsUpdate) {
         _skinMetadata[existingMetadata.skinId] = existingMetadata.copyWith(
           lastChecked: DateTime.now(),
         );
         await _saveSkinMetadata();
-      }
-
-      if (!needsUpdate) {
-        return;
+        return RemoteUpdateStatus.alreadyCurrent;
       }
 
       _log.info('Downloading WebUI from URL: $url');
@@ -779,7 +1453,10 @@ class WebUIStorage {
 
       String installedSkinId;
       try {
-        installedSkinId = await _installFromZip(tempFile.path);
+        installedSkinId = await _installFromZip(
+          tempFile.path,
+          expectedSkinId: boundSkinId,
+        );
       } finally {
         await tempDir.delete(recursive: true);
       }
@@ -805,6 +1482,7 @@ class WebUIStorage {
       await _scanInstalledSkins();
 
       _log.info('Successfully installed remote bundled WebUI from URL: $url');
+      return RemoteUpdateStatus.updated;
     } catch (e) {
       _log.severe('Failed to install WebUI from URL: $url', e);
       rethrow;
@@ -1021,13 +1699,18 @@ class WebUIStorage {
   }
 
   Future<void> _scanInstalledSkins() async {
-    _installedSkins.clear();
+    final installedSkins = <String, WebUISkin>{};
+    final skinPaths = <String, List<String>>{};
 
     if (!_webUIDir.existsSync()) {
+      _installedSkins.clear();
+      _skinPaths.clear();
       return;
     }
 
-    final directories = _webUIDir.listSync().whereType<Directory>();
+    final directories = _webUIDir.listSync().whereType<Directory>().where(
+      (dir) => p.basename(dir.path) != _stagingDirName,
+    );
 
     for (final dir in directories) {
       try {
@@ -1077,12 +1760,23 @@ class WebUIStorage {
           continue;
         }
 
-        _installedSkins[skin.id] = skin;
+        (skinPaths[skin.id] ??= []).add(skin.path);
+        final existing = installedSkins[skin.id];
+        if (existing != null && p.basename(existing.path) == skin.id) {
+          continue;
+        }
+        installedSkins[skin.id] = skin;
         _log.fine('Found skin: ${skin.id} at ${skin.path}');
       } catch (e) {
         _log.warning('Failed to load skin from ${dir.path}', e);
       }
     }
+    _installedSkins
+      ..clear()
+      ..addAll(installedSkins);
+    _skinPaths
+      ..clear()
+      ..addAll(skinPaths);
   }
 
   bool _isBundledSkin(String skinId) {
@@ -1099,6 +1793,7 @@ class WebUIStorage {
   Future<String> _installFromZip(
     String zipPath, {
     bool overwriteIfExists = true,
+    String? expectedSkinId,
   }) async {
     _log.info('Installing WebUI from zip: $zipPath');
 
@@ -1106,30 +1801,49 @@ class WebUIStorage {
         .createTemp('webui_extract');
 
     try {
-      final zipFile = File(zipPath);
-      final bytes = await zipFile.readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
+      final bytes = await File(zipPath).readAsBytes();
+      final Archive archive;
+      try {
+        archive = ZipDecoder().decodeBytes(bytes);
+      } catch (e, st) {
+        _log.warning('Failed to decode skin archive: $zipPath', e, st);
+        throw const UserFacingFormatException(
+          'The file is not a valid skin archive.',
+        );
+      }
+      if (archive.files.isEmpty) {
+        _log.warning('Skin archive has no entries: $zipPath');
+        throw const UserFacingFormatException(
+          'The file is not a valid skin archive.',
+        );
+      }
 
-      extractArchiveToDirectory(
-        archive,
-        tempDir,
-        sanitize: Platform.isWindows,
-        log: _log,
-      );
-
-      final extractedContents = tempDir.listSync();
-      Directory contentDir;
-
-      if (extractedContents.length == 1 &&
-          extractedContents.first is Directory) {
-        contentDir = extractedContents.first as Directory;
-      } else {
-        contentDir = tempDir;
+      final ExtractionResult extraction;
+      try {
+        extraction = extractArchiveToDirectory(
+          archive,
+          tempDir,
+          sanitize: Platform.isWindows,
+          strict: true,
+          log: _log,
+        );
+      } catch (e, st) {
+        _log.warning('Failed to extract skin archive: $zipPath', e, st);
+        throw const UserFacingFormatException(
+          'The skin archive is damaged and could not be extracted.',
+        );
+      }
+      if (extraction.extracted == 0) {
+        _log.warning('Skin archive contains no files: $zipPath');
+        throw const UserFacingFormatException(
+          'The skin archive does not contain any files.',
+        );
       }
 
       return await _installFromDirectory(
-        contentDir,
+        _selectCandidateRoot(tempDir),
         overwriteIfExists: overwriteIfExists,
+        expectedSkinId: expectedSkinId,
       );
     } finally {
       if (tempDir.existsSync()) {
@@ -1138,25 +1852,22 @@ class WebUIStorage {
     }
   }
 
+  Directory _selectCandidateRoot(Directory extractDir) {
+    final extractedContents = extractDir.listSync();
+    if (extractedContents.length == 1 && extractedContents.first is Directory) {
+      return extractedContents.first as Directory;
+    }
+    return extractDir;
+  }
+
   Future<String> _installFromDirectory(
     Directory sourceDir, {
     bool overwriteIfExists = true,
+    String? expectedSkinId,
   }) async {
-    String skinId;
-    final skinManifestFile = File('${sourceDir.path}/skin-manifest.json');
-    final manifestFile = File('${sourceDir.path}/manifest.json');
-
-    if (skinManifestFile.existsSync()) {
-      final skinManifestJson = jsonDecode(
-        await skinManifestFile.readAsString(),
-      );
-      skinId = skinManifestJson['id'] as String? ?? p.basename(sourceDir.path);
-    } else if (manifestFile.existsSync()) {
-      final manifestJson = jsonDecode(await manifestFile.readAsString());
-      skinId = manifestJson['id'] as String? ?? p.basename(sourceDir.path);
-    } else {
-      skinId = p.basename(sourceDir.path);
-    }
+    final declaredSkinId = await _readCandidateSkinId(sourceDir);
+    final skinId =
+        expectedSkinId ?? declaredSkinId ?? p.basename(sourceDir.path);
 
     if (!isSafePathComponent(skinId)) {
       throw const UserFacingFormatException(
@@ -1164,27 +1875,175 @@ class WebUIStorage {
       );
     }
 
+    if (skinId == _stagingDirName || declaredSkinId == _stagingDirName) {
+      throw const UserFacingFormatException(
+        'The skin package declares a reserved skin id.',
+      );
+    }
+
+    if (expectedSkinId != null &&
+        declaredSkinId != null &&
+        declaredSkinId != expectedSkinId) {
+      throw const UserFacingFormatException(
+        'The skin package declares a different skin id than the installed '
+        'skin.',
+      );
+    }
+
+    if (!File('${sourceDir.path}/index.html').existsSync()) {
+      throw const UserFacingFormatException(
+        'The skin package does not contain an index.html file.',
+      );
+    }
+
     final destDir = Directory('${_webUIDir.path}/$skinId');
-    if (destDir.existsSync() &&
-        destDir.listSync().isNotEmpty &&
-        !overwriteIfExists) {
+    final destExists = destDir.existsSync();
+    final destHasFiles = destExists && destDir.listSync().isNotEmpty;
+    if (destHasFiles && !overwriteIfExists) {
       _log.info(
         'Skin "$skinId" already installed; skipping to avoid clobbering existing copy',
       );
       return skinId;
     }
-    if (destDir.existsSync()) {
-      _log.info('Skin already exists: $skinId, overwriting...');
-      await destDir.delete(recursive: true);
-    }
 
-    destDir.createSync(recursive: true);
-
-    await _copyDirectory(sourceDir, destDir);
+    await _replaceInstalledSkin(
+      sourceDir,
+      destDir,
+      replaceExisting: destExists,
+    );
 
     _log.info('Installed WebUI skin: $skinId at ${destDir.path}');
 
     return skinId;
+  }
+
+  static const _manifestStringFields = ['id', 'name', 'description', 'version'];
+
+  Future<String?> _readCandidateSkinId(Directory sourceDir) async {
+    for (final manifestName in const ['skin-manifest.json', 'manifest.json']) {
+      final manifestFile = File('${sourceDir.path}/$manifestName');
+      if (!manifestFile.existsSync()) continue;
+
+      final Map<String, dynamic> manifest;
+      try {
+        manifest = jsonDecode(
+          await manifestFile.readAsString(),
+        ) as Map<String, dynamic>;
+      } catch (e, st) {
+        _log.warning(
+          'Failed to read $manifestName in ${sourceDir.path}',
+          e,
+          st,
+        );
+        throw const UserFacingFormatException(
+          'The skin manifest is not valid JSON.',
+        );
+      }
+
+      for (final field in _manifestStringFields) {
+        final value = manifest[field];
+        if (value == null || value is String) continue;
+        _log.warning(
+          'Skin manifest $manifestName in ${sourceDir.path} has a non-string '
+          '"$field": $value',
+        );
+        throw UserFacingFormatException(
+          'The skin manifest has an invalid "$field" value.',
+        );
+      }
+
+      return manifest['id'] as String?;
+    }
+
+    return null;
+  }
+
+  Future<void> _replaceInstalledSkin(
+    Directory sourceDir,
+    Directory destDir, {
+    required bool replaceExisting,
+  }) async {
+    final stagingRoot = Directory('${_webUIDir.path}/$_stagingDirName')
+      ..createSync(recursive: true);
+    Directory? candidate;
+    Directory? previous;
+    var keepPrevious = false;
+
+    try {
+      candidate = stagingRoot.createTempSync('candidate_');
+      await copySkinFiles(sourceDir, candidate);
+
+      if (replaceExisting) {
+        previous = _reserveDirectoryPath(stagingRoot, 'previous_');
+        try {
+          await moveSkinDirectory(destDir, previous);
+        } catch (e, st) {
+          _log.severe('Failed to move aside ${destDir.path}', e, st);
+          rethrow;
+        }
+      }
+
+      try {
+        await moveSkinDirectory(candidate, destDir);
+        candidate = null;
+      } catch (e, st) {
+        _log.severe(
+          'Failed to move the staged skin into ${destDir.path}',
+          e,
+          st,
+        );
+        final movedAside = previous;
+        if (movedAside != null) {
+          try {
+            await moveSkinDirectory(movedAside, destDir);
+            previous = null;
+          } catch (restoreError, restoreStack) {
+            keepPrevious = true;
+            _log.severe(
+              'Failed to restore the previous skin at ${destDir.path}; '
+              'it is preserved at ${movedAside.path}',
+              restoreError,
+              restoreStack,
+            );
+          }
+        }
+        rethrow;
+      }
+    } finally {
+      if (candidate != null) _deleteDirectoryQuietly(candidate);
+      if (!keepPrevious && previous != null) {
+        _deleteDirectoryQuietly(previous);
+      }
+      if (stagingRoot.existsSync() && stagingRoot.listSync().isEmpty) {
+        _deleteDirectoryQuietly(stagingRoot);
+      }
+    }
+  }
+
+  Directory _reserveDirectoryPath(Directory parent, String prefix) {
+    final reserved = parent.createTempSync(prefix);
+    reserved.deleteSync();
+    return reserved;
+  }
+
+  void _deleteDirectoryQuietly(Directory directory) {
+    try {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    } catch (e, st) {
+      _log.warning('Failed to clean up ${directory.path}', e, st);
+    }
+  }
+
+  @visibleForTesting
+  Future<void> copySkinFiles(Directory source, Directory destination) =>
+      _copyDirectory(source, destination);
+
+  @visibleForTesting
+  Future<void> moveSkinDirectory(
+    Directory source,
+    Directory destination,
+  ) async {
+    await source.rename(destination.path);
   }
 
   Future<void> _copyDirectory(Directory source, Directory destination) async {
