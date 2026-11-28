@@ -24,7 +24,8 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   MockDe1({
     this._deviceId = "MockDe1",
     this._simulationTickInterval = const Duration(milliseconds: 100),
-  });
+    De1HeaterVoltage heaterVoltage = De1HeaterVoltage.v110,
+  }) : _voltage = heaterVoltage;
 
   /// Wall-clock cadence of the simulation tick. The simulation model still
   /// advances 100ms per tick, so shortening this makes simulated time run
@@ -52,21 +53,25 @@ class MockDe1 implements De1Interface, SimulatedDevice {
 
   Timer? _stateTimer;
 
-  MachineSnapshot _lastSnapshot = MachineSnapshot(
+  static const int _idleSteamTemperature = 150;
+
+  late MachineSnapshot _lastSnapshot = _steadyIdleSnapshot();
+
+  MachineSnapshot _steadyIdleSnapshot() => MachineSnapshot(
     flow: 0,
     state: MachineStateSnapshot(
       state: MachineState.idle,
-      substate: MachineSubstate.pouring,
+      substate: MachineSubstate.idle,
     ),
-    steamTemperature: 0,
+    steamTemperature: _idleSteamTemperature,
     profileFrame: 0,
     targetFlow: 0,
     targetPressure: 0,
-    targetMixTemperature: 0,
-    targetGroupTemperature: 0,
+    targetMixTemperature: _profileTargetTemperature,
+    targetGroupTemperature: _profileTargetTemperature,
     timestamp: clock.now(),
-    groupTemperature: 0,
-    mixTemperature: 0,
+    groupTemperature: _profileTargetTemperature,
+    mixTemperature: _profileTargetTemperature,
     pressure: 0,
   );
 
@@ -149,6 +154,8 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   Future<void> onConnect() async {
     _connectionState.add(ConnectionState.connected);
     _currentState = MachineState.idle;
+    _simulationType = _SimulationType.idle;
+    _lastSnapshot = _steadyIdleSnapshot();
     _simulateState();
   }
 
@@ -228,7 +235,10 @@ class MockDe1 implements De1Interface, SimulatedDevice {
       targetMixTemperature: targetTemp,
       targetGroupTemperature: targetTemp,
       profileFrame: 0,
-      steamTemperature: min(_lastSnapshot.steamTemperature + 1, 150),
+      steamTemperature: min(
+        _lastSnapshot.steamTemperature + 1,
+        _idleSteamTemperature,
+      ),
     );
   }
 
@@ -632,6 +642,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
 
     _currentProfile = profile;
     _targetVolumeCountStart = profile.targetVolumeCountStart;
+    _tankTempThreshold = profile.tankTemperature.round();
 
     if (profile.steps.isNotEmpty) {
       _profileTargetTemperature = profile.steps.first.temperature;
@@ -654,8 +665,12 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     _profileStepElapsedTime = 0.0;
   }
 
+  int _refillLevel = 5;
+
   @override
-  Future<void> setRefillLevel(int newRefillLevel) async {}
+  Future<void> setRefillLevel(int newRefillLevel) async {
+    _refillLevel = newRefillLevel;
+  }
 
   final BehaviorSubject<De1ShotSettings> _shotSettingsController =
       BehaviorSubject.seeded(
@@ -683,7 +698,10 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   @override
   Stream<De1WaterLevels> get waterLevels =>
       Stream.periodic(Duration(seconds: 1), (_) {
-        return De1WaterLevels(currentLevel: 50.0, refillLevel: 5.0);
+        return De1WaterLevels(
+          currentLevel: 50.0,
+          refillLevel: _refillLevel.toDouble(),
+        );
       });
 
   final BehaviorSubject<ConnectionState> _connectionState =
@@ -755,13 +773,17 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   @override
   Future<void> setFlushTemperature(double newTemp) async {}
 
+  int _tankTempThreshold = 20;
+
   @override
   Future<int> getTankTempThreshold() async {
-    return 20;
+    return _tankTempThreshold;
   }
 
   @override
-  Future<void> setTankTempThreshold(int temp) async {}
+  Future<void> setTankTempThreshold(int temp) async {
+    _tankTempThreshold = temp;
+  }
 
   @override
   Stream<bool> get ready => Stream.value(true);
@@ -929,7 +951,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   @override
   Future<void> sendUserPresent() async {}
 
-  De1HeaterVoltage _voltage = De1HeaterVoltage.v110;
+  De1HeaterVoltage _voltage;
   @override
   Future<De1HeaterVoltage> getHeaterVoltage() async {
     return _voltage;
