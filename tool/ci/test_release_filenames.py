@@ -1,8 +1,8 @@
-"""Filename contract for versioned Decaid release assets.
+"""Filename contract for versioned Decaid Lab release assets.
 
 Every versioned release asset carries the full git tag, including its leading
-``v`` (``decaid-android-v0.9.4.apk``), while the stable ``-latest`` aliases stay
-version-free. The checks below execute the release workflow's own shell
+``v`` (``decaid-lab-android-v0.9.4.apk``), while the stable ``-latest`` aliases
+and the legacy ``decaid-canary-*-latest`` aliases stay version-free. The checks below execute the release workflow's own shell
 snippets, so the contract cannot drift away from what a release actually runs.
 """
 
@@ -29,8 +29,6 @@ DOC_TEXT = RELEASE_DOC.read_text()
 
 METADATA_TAG = "${{ needs.release-metadata.outputs.tag }}"
 METADATA_VERSION = "${{ needs.release-metadata.outputs.version }}"
-APPCAST_TAG = "${{ steps.version.outputs.tag }}"
-APPCAST_VERSION = "${{ steps.version.outputs.version }}"
 INPUT_VERSION = "${{ inputs.version }}"
 SHELL_TAG = "${TAG}"
 
@@ -39,19 +37,23 @@ BETA_TAG = "v0.9.4-beta.1"
 DRY_RUN_TAG = "v0.0.0-dryrun"
 
 ARTIFACTS = (
-    ("android-apk", "decaid-android-{tag}.apk"),
-    ("macos-app", "decaid-macos-{tag}.zip"),
-    ("macos-app", "decaid-macos-{tag}.dmg"),
-    ("linux-app", "decaid-linux-x64-{tag}.tar.gz"),
-    ("linux-app", "decaid-linux-x86_64-{tag}.AppImage"),
-    ("raspberrypi-linux-arm64-app", "decaid-linux-arm64-{tag}.tar.gz"),
-    ("raspberrypi-linux-arm64-app", "decaid-linux-aarch64-{tag}.AppImage"),
-    ("windows-app", "decaid-windows-x64-{tag}.zip"),
-    ("ios-ipa-unsigned", "decaid-ios-unsigned-{tag}.ipa"),
+    ("android-apk", "decaid-lab-android-{tag}.apk"),
+    ("macos-app", "decaid-lab-macos-{tag}.zip"),
+    ("macos-app", "decaid-lab-macos-{tag}.dmg"),
+    ("linux-app", "decaid-lab-linux-x64-{tag}.tar.gz"),
+    ("linux-app", "decaid-lab-linux-x86_64-{tag}.AppImage"),
+    ("raspberrypi-linux-arm64-app", "decaid-lab-linux-arm64-{tag}.tar.gz"),
+    ("raspberrypi-linux-arm64-app", "decaid-lab-linux-aarch64-{tag}.AppImage"),
+    ("windows-app", "decaid-lab-windows-x64-{tag}.zip"),
+    ("ios-ipa-unsigned", "decaid-lab-ios-unsigned-{tag}.ipa"),
 )
-CHECKSUM_MANIFEST = "decaid-{tag}-SHA256SUMS.txt"
-LATEST_MANIFEST = "decaid-latest-SHA256SUMS.txt"
+CHECKSUM_MANIFEST = "decaid-lab-{tag}-SHA256SUMS.txt"
+LATEST_MANIFEST = "decaid-lab-latest-SHA256SUMS.txt"
+LEGACY_LATEST_MANIFEST = "decaid-canary-latest-SHA256SUMS.txt"
 LATEST_ALIASES = tuple(name.format(tag="latest") for _, name in ARTIFACTS)
+LEGACY_LATEST_ALIASES = tuple(
+    alias.replace("decaid-lab-", "decaid-canary-", 1) for alias in LATEST_ALIASES
+)
 
 
 def step_run_script(text, step_name):
@@ -83,8 +85,6 @@ def render(script, tag="", version="", input_version=""):
         (INPUT_VERSION, input_version),
         (METADATA_TAG, tag),
         (METADATA_VERSION, version),
-        (APPCAST_TAG, tag),
-        (APPCAST_VERSION, version),
     ):
         rendered = rendered.replace(expression, value)
     if "${{" in rendered:
@@ -185,14 +185,6 @@ class FilenameContractTest(unittest.TestCase):
                 self.assertIn(name.format(tag=METADATA_TAG), WORKFLOW_TEXT)
         self.assertIn(CHECKSUM_MANIFEST.format(tag=METADATA_TAG), WORKFLOW_TEXT)
 
-    def test_appcast_references_renamed_macos_zip(self):
-        zip_name = "decaid-macos-{}.zip".format(APPCAST_TAG)
-        self.assertIn(zip_name, WORKFLOW_TEXT)
-        self.assertIn(
-            '--pattern "{}"'.format(zip_name),
-            WORKFLOW_TEXT,
-        )
-
     def test_expected_artifact_validation_uses_tag(self):
         for _, name in ARTIFACTS:
             with self.subTest(artifact=name):
@@ -218,6 +210,7 @@ class FilenameContractTest(unittest.TestCase):
             with self.subTest(artifact=name):
                 self.assertIn("release-artifacts/{job}/*".format(job=job), WORKFLOW_TEXT)
         self.assertIn(LATEST_MANIFEST, WORKFLOW_TEXT)
+        self.assertIn(LEGACY_LATEST_MANIFEST, WORKFLOW_TEXT)
 
     def test_stable_aliases_stay_version_free(self):
         self.assertIn('alias="${source/-${TAG}/-latest}"', ALIAS_SCRIPT_TEXT)
@@ -225,22 +218,24 @@ class FilenameContractTest(unittest.TestCase):
             'scripts/create_release_aliases.sh release-artifacts "$TAG"',
             WORKFLOW_TEXT,
         )
-        for alias in LATEST_ALIASES:
+        for alias in LATEST_ALIASES + LEGACY_LATEST_ALIASES:
             with self.subTest(alias=alias):
                 self.assertNotIn(alias, WORKFLOW_TEXT)
-        self.assertIn(LATEST_MANIFEST, WORKFLOW_TEXT)
-        self.assertIn(LATEST_MANIFEST, DOC_TEXT)
+        for manifest in (LATEST_MANIFEST, LEGACY_LATEST_MANIFEST):
+            with self.subTest(manifest=manifest):
+                self.assertIn(manifest, WORKFLOW_TEXT)
+                self.assertIn(manifest, DOC_TEXT)
         self.assertIn(
-            "releases/latest/download/decaid-android-latest.apk", DOC_TEXT
+            "releases/latest/download/decaid-lab-macos-latest.zip", DOC_TEXT
         )
 
     def test_documentation_uses_tag_placeholder(self):
-        self.assertIn("decaid-macos-<tag>.zip", DOC_TEXT)
-        self.assertIn("decaid-<tag>-SHA256SUMS.txt", DOC_TEXT)
+        self.assertIn("decaid-lab-macos-<tag>.zip", DOC_TEXT)
+        self.assertIn("decaid-lab-<tag>-SHA256SUMS.txt", DOC_TEXT)
 
     def test_appimage_packager_names_the_tag(self):
         self.assertIn(
-            'OUTPUT="${OUTDIR}/decaid-linux-${ARCH}-${TAG}.AppImage"', APPIMAGE_TEXT
+            'OUTPUT="${OUTDIR}/decaid-lab-linux-${ARCH}-${TAG}.AppImage"', APPIMAGE_TEXT
         )
         for arch in ("x86_64", "aarch64"):
             with self.subTest(arch=arch):
@@ -252,7 +247,7 @@ class FilenameContractTest(unittest.TestCase):
                 )
         self.assertIn('x86_64 v0.0.0-test "$RUNNER_TEMP"', PR_CHECKS_TEXT)
         self.assertIn(
-            '"$RUNNER_TEMP/decaid-linux-x86_64-v0.0.0-test.AppImage"', PR_CHECKS_TEXT
+            '"$RUNNER_TEMP/decaid-lab-linux-x86_64-v0.0.0-test.AppImage"', PR_CHECKS_TEXT
         )
 
 
