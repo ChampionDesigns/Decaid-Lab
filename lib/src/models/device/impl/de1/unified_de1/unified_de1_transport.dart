@@ -1219,9 +1219,12 @@ class UnifiedDe1Transport {
       if (reconnectError is _RecoveryCancelled ||
           generation != _linkGeneration) {
         _log.info('BLE recovery cancelled by an explicit disconnect');
-        if (appConnects != _appConnects) return false;
       } else {
         _log.severe('BLE reconnect failed, disconnecting', reconnectError);
+      }
+      if (appConnects != _appConnects) {
+        _log.info('BLE recovery failed after an app connect; keeping its link');
+        return false;
       }
       if (generation == _linkGeneration) {
         _recovering = false;

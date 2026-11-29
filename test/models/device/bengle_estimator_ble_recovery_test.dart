@@ -621,6 +621,32 @@ void _failedTeardownStateGroup(BleLinkPath path) {
       },
     );
 
+    test('a recovery that fails after an app connect sends no disconnected '
+        'after the new connect', () async {
+      final gate = link.connectGate = Completer<void>();
+      link.failEstimatorSubscribe = true;
+      final write = de1
+          .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+          .then<void>((_) {}, onError: (Object _) {});
+      await settle();
+      final reconnect = de1.connect();
+      await settle();
+      gate.complete();
+      await reconnect;
+      await write;
+      await settle();
+
+      expect(link.linked, isTrue);
+      final lastConnect = states.lastIndexOf(ConnectionState.connected);
+      expect(lastConnect, greaterThanOrEqualTo(0));
+      expect(
+        states.sublist(lastConnect + 1),
+        isNot(contains(ConnectionState.disconnected)),
+      );
+      expect(cacheReset, isFalse);
+      expect(await de1.connectionState.first, ConnectionState.connected);
+    });
+
     test('a recovery cancelled by an app disconnect and connect sends no '
         'disconnected after the new connect', () async {
       final gate = link.connectGate = Completer<void>();
