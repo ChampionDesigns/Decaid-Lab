@@ -37,6 +37,57 @@ class _RecoveryCancelled implements Exception {
   const _RecoveryCancelled();
 }
 
+class _LinkStateStream extends Stream<device.ConnectionState> {
+  _LinkStateStream(this._link, this._linkLost);
+
+  final Stream<device.ConnectionState> _link;
+  final Stream<device.ConnectionState> _linkLost;
+
+  @override
+  bool get isBroadcast => _link.isBroadcast;
+
+  @override
+  StreamSubscription<device.ConnectionState> listen(
+    void Function(device.ConnectionState)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    final merged = StreamController<device.ConnectionState>(sync: true);
+    final link = _link.listen(
+      merged.add,
+      onError: merged.addError,
+      onDone: merged.close,
+    );
+    final linkLost = _linkLost.listen(merged.add);
+    merged
+      ..onPause = () {
+        link.pause();
+        linkLost.pause();
+      }
+      ..onResume = () {
+        link.resume();
+        linkLost.resume();
+      }
+      ..onCancel = () => Future.wait([link.cancel(), linkLost.cancel()]);
+    return merged.stream
+        .distinct(_bothDisconnected)
+        .listen(
+          onData,
+          onError: onError,
+          onDone: onDone,
+          cancelOnError: cancelOnError,
+        );
+  }
+
+  static bool _bothDisconnected(
+    device.ConnectionState a,
+    device.ConnectionState b,
+  ) =>
+      a == device.ConnectionState.disconnected &&
+      b == device.ConnectionState.disconnected;
+}
+
 class UnifiedDe1Transport {
   final DataTransport _transport;
   final TransportType transportType;
@@ -62,19 +113,12 @@ class UnifiedDe1Transport {
   Completer<bool>? _recoveryCancel;
   bool _firmwareMapReadUnavailable = false;
 
-  Stream<device.ConnectionState> get connectionState => Rx.merge([
+  Stream<device.ConnectionState> get connectionState => _LinkStateStream(
     _transport.connectionState.where(
       (s) => !(_recovering && s == device.ConnectionState.disconnected),
     ),
     _linkLostAfterRecovery.stream,
-  ]).distinct(_bothDisconnected);
-
-  static bool _bothDisconnected(
-    device.ConnectionState a,
-    device.ConnectionState b,
-  ) =>
-      a == device.ConnectionState.disconnected &&
-      b == device.ConnectionState.disconnected;
+  );
 
   String get id => _transport.id;
   int get connectionGeneration => _notificationGeneration;
