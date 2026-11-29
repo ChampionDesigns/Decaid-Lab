@@ -165,6 +165,7 @@ void main() {
     _cancelGroup(path);
     _staleDiscoveryRow(path);
     _stalePresentDiscoveryRow(path);
+    _linkLostDuringSubscribeRow(path);
     _estimatorFaultGroup(path);
     _failedRecoveryStateGroup(path);
   }
@@ -422,6 +423,29 @@ void _stalePresentDiscoveryRow(BleLinkPath path) {
     link.emitNotification(Endpoint.estimator, _sample(3));
     await settle();
     expect((await de1.estimator.first).getUint8(0), 3);
+  });
+}
+
+void _linkLostDuringSubscribeRow(BleLinkPath path) {
+  test('a link lost while the A014 CCCD write is pending leaves the '
+      'estimator unavailable (${path.name})', () async {
+    final link = GatedBleLink()
+      ..presentCharacteristics = [Endpoint.estimator.uuid];
+    addTearDown(link.dispose);
+    final de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+    await de1.connect();
+    final gate = link.subscribeGates[Endpoint.estimator.uuid] =
+        Completer<void>();
+    final subscribed = de1.subscribeEstimator();
+    await settle();
+
+    link.emitConnectionState(ConnectionState.disconnected);
+    await settle();
+    gate.complete();
+    await subscribed;
+    await settle();
+
+    expect(await de1.estimatorAvailable.first, isFalse);
   });
 }
 

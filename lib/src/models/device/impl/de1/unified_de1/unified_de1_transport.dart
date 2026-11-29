@@ -393,7 +393,8 @@ class UnifiedDe1Transport {
       if (_estimatorAvailableSubject.valueOrNull != true) return;
       _estimatorNotification(ByteData.sublistView(Uint8List.fromList(data)));
     });
-    if (generation == _linkGeneration) {
+    if (generation == _linkGeneration &&
+        notificationGeneration == _notificationGeneration) {
       _estimatorFoundOnLink = true;
       _setEstimatorAvailable(true);
     }
