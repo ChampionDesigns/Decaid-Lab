@@ -1230,7 +1230,7 @@ class UnifiedDe1Transport {
       if (generation == _linkGeneration) {
         _recovering = false;
         _setEstimatorAvailable(false);
-        if (_linkLostDuringRecovery) _publishLinkLostAfterRecovery();
+        _publishLinkLostAfterRecovery();
       }
       unawaited(
         Future.sync(_transport.disconnect).catchError((

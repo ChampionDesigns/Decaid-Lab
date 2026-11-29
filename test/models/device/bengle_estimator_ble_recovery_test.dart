@@ -141,6 +141,43 @@ class _LostDeviceLink extends GatedBleLink {
   }
 }
 
+class _TeardownFailsLink extends GatedBleLink {
+  bool failEstimatorSubscribe = false;
+  int teardownsAllowed = 1 << 30;
+
+  void _failTeardownWhenSpent() {
+    if (teardownsAllowed <= 0) {
+      throw StateError('teardown failed while the queue is faulted');
+    }
+    teardownsAllowed--;
+  }
+
+  @override
+  Future<void> disconnect() async {
+    _failTeardownWhenSpent();
+    await super.disconnect();
+  }
+
+  @override
+  Future<void> disconnectConfirmed() async {
+    _failTeardownWhenSpent();
+    await super.disconnectConfirmed();
+  }
+
+  @override
+  Future<void> subscribe(
+    String serviceUUID,
+    String characteristicUUID,
+    void Function(Uint8List) callback,
+  ) async {
+    if (failEstimatorSubscribe &&
+        characteristicUUID == Endpoint.estimator.uuid) {
+      throw TimeoutException('native CCCD');
+    }
+    await super.subscribe(serviceUUID, characteristicUUID, callback);
+  }
+}
+
 enum _Link { raw, admission }
 
 DataTransport _over(_Link link, _DroppingTimeoutTransport t) => switch (link) {
@@ -168,6 +205,7 @@ void main() {
     _linkLostDuringSubscribeRow(path);
     _estimatorFaultGroup(path);
     _failedRecoveryStateGroup(path);
+    _failedTeardownStateGroup(path);
   }
 }
 
@@ -510,6 +548,105 @@ void _failedRecoveryStateGroup(BleLinkPath path) {
       expect(link.linked, isTrue);
       expect(await de1.connectionState.first, ConnectionState.connected);
       expect(requestedStateWrites(link), 1);
+    });
+  });
+}
+
+void _failedTeardownStateGroup(BleLinkPath path) {
+  group('link state after a failed recovery teardown (${path.name})', () {
+    late _TeardownFailsLink link;
+    late UnifiedDe1Transport de1;
+    late List<ConnectionState> states;
+    late bool cacheReset;
+
+    setUp(() async {
+      link = _TeardownFailsLink()
+        ..presentCharacteristics = [Endpoint.estimator.uuid];
+      de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+      await de1.connect();
+      expect(await de1.subscribeEstimator(), isTrue);
+      states = <ConnectionState>[];
+      final sub = de1.connectionState.listen(states.add);
+      addTearDown(sub.cancel);
+      cacheReset = false;
+      final water = de1.waterLevels.listen(
+        (_) {},
+        onDone: () => cacheReset = true,
+      );
+      addTearDown(water.cancel);
+      await settle();
+    });
+
+    tearDown(() async {
+      if (!link.disposed) await link.dispose();
+    });
+
+    test('a failed recovery whose teardown fails reports disconnected and '
+        'resets the cached state', () async {
+      link
+        ..failEstimatorSubscribe = true
+        ..teardownsAllowed = 1
+        ..timeoutsLeft = 1;
+
+      await expectLater(
+        de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+        throwsA(anything),
+      );
+      await settle();
+
+      expect(states.last, ConnectionState.disconnected);
+      expect(cacheReset, isTrue);
+    });
+
+    test(
+      'a failed recovery with a good teardown reports one disconnected',
+      () async {
+        link
+          ..failEstimatorSubscribe = true
+          ..timeoutsLeft = 1;
+
+        await expectLater(
+          de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+          throwsA(anything),
+        );
+        await settle();
+
+        expect(link.linked, isFalse);
+        expect(states.last, ConnectionState.disconnected);
+        expect(
+          states.where((s) => s == ConnectionState.disconnected),
+          hasLength(1),
+        );
+        expect(cacheReset, isTrue);
+      },
+    );
+
+    test('a recovery cancelled by an app disconnect and connect sends no '
+        'disconnected after the new connect', () async {
+      final gate = link.connectGate = Completer<void>();
+      link.failEstimatorSubscribe = true;
+      final write = de1
+          .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+          .then<void>((_) {}, onError: (Object _) {});
+      await settle();
+      final disconnect = de1.disconnect();
+      await settle();
+      link.failEstimatorSubscribe = false;
+      final reconnect = disconnect.then((_) => de1.connect());
+      await settle();
+      gate.complete();
+      await reconnect;
+      await write;
+      await settle();
+
+      expect(link.linked, isTrue);
+      final lastConnect = states.lastIndexOf(ConnectionState.connected);
+      expect(lastConnect, greaterThanOrEqualTo(0));
+      expect(
+        states.sublist(lastConnect + 1),
+        isNot(contains(ConnectionState.disconnected)),
+      );
+      expect(await de1.connectionState.first, ConnectionState.connected);
     });
   });
 }
