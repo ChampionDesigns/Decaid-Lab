@@ -192,6 +192,7 @@ void _estimatorFaultGroup(BleLinkPath path) {
     for (final (name, error) in <(String, Object Function())>[
       ('a lost device', () => const DeviceNotConnectedException.unknown()),
       ('a native CCCD timeout', () => TimeoutException('native CCCD')),
+      ('an unmapped transport error', () => Exception('operationTimeout')),
     ]) {
       test('$name on the A014 subscribe still fails the recovery', () async {
         final available = <bool>[];

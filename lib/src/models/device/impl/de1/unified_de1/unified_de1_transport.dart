@@ -1179,7 +1179,7 @@ class UnifiedDe1Transport {
     try {
       return await subscribeEstimator();
     } catch (e, st) {
-      if (_isLinkFailure(e)) rethrow;
+      if (!_isEstimatorLocalFailure(e)) rethrow;
       _log.warning(
         'Estimator subscribe failed during BLE recovery; '
         'the estimator is unavailable on this link',
@@ -1191,11 +1191,8 @@ class UnifiedDe1Transport {
     }
   }
 
-  bool _isLinkFailure(Object error) {
-    if (error is GattAttributeUnavailableException) return false;
-    return error is BleTimeoutException ||
-        error is TimeoutException ||
-        error is DeviceNotConnectedException;
+  bool _isEstimatorLocalFailure(Object error) {
+    return error is GattAttributeUnavailableException || error is StateError;
   }
 
   Future<void> _serialWrite(LogicalEndpoint e, Uint8List data) async {
