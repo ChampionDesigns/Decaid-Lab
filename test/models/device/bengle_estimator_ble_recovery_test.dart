@@ -8,6 +8,7 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sampl
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
+import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/ble/ble_admission_transport.dart';
 
 import '../../helpers/fake_ble_transport.dart';
@@ -86,6 +87,23 @@ class _GatedDiscoveryLink extends GatedBleLink {
   }
 }
 
+class _EstimatorSubscribeFailsLink extends GatedBleLink {
+  Object? estimatorSubscribeError;
+
+  @override
+  Future<void> subscribe(
+    String serviceUUID,
+    String characteristicUUID,
+    void Function(Uint8List) callback,
+  ) async {
+    final error = estimatorSubscribeError;
+    if (characteristicUUID == Endpoint.estimator.uuid && error != null) {
+      throw error;
+    }
+    await super.subscribe(serviceUUID, characteristicUUID, callback);
+  }
+}
+
 enum _Link { raw, admission }
 
 DataTransport _over(_Link link, _DroppingTimeoutTransport t) => switch (link) {
@@ -109,7 +127,139 @@ void main() {
   for (final path in BleLinkPath.values) {
     _cancelGroup(path);
     _staleDiscoveryRow(path);
+    _estimatorFaultGroup(path);
   }
+}
+
+void _estimatorFaultGroup(BleLinkPath path) {
+  group('estimator faults across a BLE recovery (${path.name})', () {
+    late _EstimatorSubscribeFailsLink link;
+    late UnifiedDe1Transport de1;
+
+    Future<void> timeoutWrite() {
+      link.timeoutsLeft = 1;
+      return de1.write(Endpoint.requestedState, Uint8List.fromList([0x02]));
+    }
+
+    Future<int> latestEstimatorLength() async =>
+        (await de1.estimator.first).lengthInBytes;
+
+    setUp(() async {
+      link = _EstimatorSubscribeFailsLink()
+        ..presentCharacteristics = [Endpoint.estimator.uuid];
+      de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+      await de1.connect();
+      expect(await de1.subscribeEstimator(), isTrue);
+    });
+
+    tearDown(() async {
+      if (!link.disposed) await link.dispose();
+    });
+
+    test('an A014-only subscribe failure finishes the recovery and marks '
+        'the estimator unavailable', () async {
+      final available = <bool>[];
+      final sub = de1.estimatorAvailable.listen(available.add);
+      addTearDown(sub.cancel);
+      link.estimatorSubscribeError = StateError('A014 subscribe failed');
+
+      await timeoutWrite();
+      await settle();
+
+      expect(link.linked, isTrue);
+      expect(requestedStateWrites(link), 1);
+      expect(available.last, isFalse);
+      final water = de1.waterLevels.first;
+      link.emitNotification(Endpoint.waterLevels, List<int>.filled(4, 7));
+      expect((await water.timeout(const Duration(seconds: 1))).getUint8(0), 7);
+      expect(await latestEstimatorLength(), 0);
+    });
+
+    test('an A014 subscribe timeout still fails the recovery', () async {
+      final available = <bool>[];
+      final sub = de1.estimatorAvailable.listen(available.add);
+      addTearDown(sub.cancel);
+      link.estimatorSubscribeError = BleTimeoutException('A014 CCCD');
+
+      await expectLater(timeoutWrite(), throwsA(anything));
+      await settle();
+
+      expect(link.linked, isFalse);
+      expect(requestedStateWrites(link), 0);
+      expect(available.last, isFalse);
+    });
+
+    for (final (name, error) in <(String, Object Function())>[
+      ('a lost device', () => const DeviceNotConnectedException.unknown()),
+      ('a native CCCD timeout', () => TimeoutException('native CCCD')),
+      ('an unmapped transport error', () => Exception('operationTimeout')),
+    ]) {
+      test('$name on the A014 subscribe still fails the recovery', () async {
+        final available = <bool>[];
+        final sub = de1.estimatorAvailable.listen(available.add);
+        addTearDown(sub.cancel);
+        link.estimatorSubscribeError = error();
+
+        await expectLater(timeoutWrite(), throwsA(anything));
+        await settle();
+
+        expect(link.linked, isFalse);
+        expect(requestedStateWrites(link), 0);
+        expect(available.last, isFalse);
+      });
+    }
+
+    test('a missing A014 attribute on the subscribe finishes the recovery '
+        'and marks the estimator unavailable', () async {
+      final available = <bool>[];
+      final sub = de1.estimatorAvailable.listen(available.add);
+      addTearDown(sub.cancel);
+      link.estimatorSubscribeError = GattAttributeUnavailableException(
+        operation: 'subscribe',
+        path: 'A014',
+      );
+
+      await timeoutWrite();
+      await settle();
+
+      expect(link.linked, isTrue);
+      expect(requestedStateWrites(link), 1);
+      expect(available.last, isFalse);
+    });
+
+    test('an A014 frame of the old link after a recovery is dropped', () async {
+      final staleEstimator = link.subscribers[Endpoint.estimator.uuid]!;
+
+      await timeoutWrite();
+      await settle();
+      staleEstimator(Uint8List.fromList(_sample(9)));
+      await settle();
+
+      expect(await latestEstimatorLength(), 0);
+      link.emitNotification(Endpoint.estimator, _sample(2));
+      await settle();
+      final latest = await de1.estimator.first;
+      expect(latest.lengthInBytes, bengleEstSampleBytes);
+      expect(latest.getUint8(0), 2);
+    });
+
+    test('a recovery clears the estimator sample when it starts', () async {
+      link.emitNotification(Endpoint.estimator, _sample(1));
+      await settle();
+      expect(await latestEstimatorLength(), bengleEstSampleBytes);
+      final gate = link.connectGate = Completer<void>();
+
+      final write = timeoutWrite();
+      await settle();
+      final duringRecovery = await latestEstimatorLength();
+      gate.complete();
+      await write;
+      await settle();
+
+      expect(duringRecovery, 0);
+      expect(link.linked, isTrue);
+    });
+  });
 }
 
 void _staleDiscoveryRow(BleLinkPath path) {
