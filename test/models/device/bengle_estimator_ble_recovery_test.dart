@@ -8,6 +8,7 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sampl
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
+import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/ble/ble_admission_transport.dart';
 
 import '../../helpers/fake_ble_transport.dart';
@@ -185,6 +186,43 @@ void _estimatorFaultGroup(BleLinkPath path) {
 
       expect(link.linked, isFalse);
       expect(requestedStateWrites(link), 0);
+      expect(available.last, isFalse);
+    });
+
+    for (final (name, error) in <(String, Object Function())>[
+      ('a lost device', () => const DeviceNotConnectedException.unknown()),
+      ('a native CCCD timeout', () => TimeoutException('native CCCD')),
+    ]) {
+      test('$name on the A014 subscribe still fails the recovery', () async {
+        final available = <bool>[];
+        final sub = de1.estimatorAvailable.listen(available.add);
+        addTearDown(sub.cancel);
+        link.estimatorSubscribeError = error();
+
+        await expectLater(timeoutWrite(), throwsA(anything));
+        await settle();
+
+        expect(link.linked, isFalse);
+        expect(requestedStateWrites(link), 0);
+        expect(available.last, isFalse);
+      });
+    }
+
+    test('a missing A014 attribute on the subscribe finishes the recovery '
+        'and marks the estimator unavailable', () async {
+      final available = <bool>[];
+      final sub = de1.estimatorAvailable.listen(available.add);
+      addTearDown(sub.cancel);
+      link.estimatorSubscribeError = GattAttributeUnavailableException(
+        operation: 'subscribe',
+        path: 'A014',
+      );
+
+      await timeoutWrite();
+      await settle();
+
+      expect(link.linked, isTrue);
+      expect(requestedStateWrites(link), 1);
       expect(available.last, isFalse);
     });
 
