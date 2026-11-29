@@ -479,6 +479,35 @@ void main() {
         );
       },
     );
+
+    test(
+      'a subscribe timeout recovers the faulted queue like a write timeout',
+      () async {
+        UniversalBle.timeout = _writeTimeout;
+        addTearDown(() => UniversalBle.timeout = const Duration(seconds: 10));
+        await transport.subscribe(_serviceUuid, _charUuid, (_) {});
+        platform.notifiableBlocker = Completer<void>();
+        platform.emitDisconnectEvent = false;
+
+        await expectLater(
+          transport.subscribe(_serviceUuid, _charUuid, (_) {}),
+          throwsA(isA<TimeoutException>()),
+        );
+        await expectLater(transport.disconnect(), throwsA(anything));
+        expect(
+          UniversalBle.getQueueDiagnostics(deviceId).state,
+          QueueDiagnosticsState.faulted,
+        );
+        await expectLater(transport.connect(), throwsA(isA<StateError>()));
+
+        platform.notifiableBlocker!.complete();
+        await pump(100);
+
+        await transport.connect();
+        expect(platform.connectCalls, 2);
+      },
+      timeout: const Timeout(Duration(seconds: 5)),
+    );
   });
 
   group('queue reset error handling', () {

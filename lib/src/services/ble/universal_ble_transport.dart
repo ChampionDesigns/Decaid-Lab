@@ -749,6 +749,9 @@ class UniversalBleTransport extends BLETransport {
         serviceUUID,
         characteristicUUID,
       );
+    } on TimeoutException {
+      _onOperationTimeout('subscribe', '$serviceUUID/$characteristicUUID');
+      rethrow;
     } on UniversalBleException catch (e) {
       _handleGattError(e, 'subscribe', '$serviceUUID/$characteristicUUID');
     }
