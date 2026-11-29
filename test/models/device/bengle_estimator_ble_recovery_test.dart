@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/models/device/device.dart' show ConnectionState;
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart'
     show bengleEstSampleBytes;
@@ -76,6 +77,7 @@ Future<void> _timeoutWrite(UnifiedDe1Transport de1) async {
 
 class _GatedDiscoveryLink extends GatedBleLink {
   Completer<void>? staleDiscoveryGate;
+  List<String> staleDiscoveryResult = const [];
 
   @override
   Future<List<String>> discoverCharacteristics(String serviceUUID) async {
@@ -83,12 +85,13 @@ class _GatedDiscoveryLink extends GatedBleLink {
     if (gate == null) return super.discoverCharacteristics(serviceUUID);
     staleDiscoveryGate = null;
     await gate.future;
-    return const [];
+    return staleDiscoveryResult;
   }
 }
 
 class _EstimatorSubscribeFailsLink extends GatedBleLink {
   Object? estimatorSubscribeError;
+  bool keepListenerOnError = false;
 
   @override
   Future<void> subscribe(
@@ -98,7 +101,78 @@ class _EstimatorSubscribeFailsLink extends GatedBleLink {
   ) async {
     final error = estimatorSubscribeError;
     if (characteristicUUID == Endpoint.estimator.uuid && error != null) {
+      if (keepListenerOnError) {
+        await super.subscribe(serviceUUID, characteristicUUID, callback);
+      }
       throw error;
+    }
+    await super.subscribe(serviceUUID, characteristicUUID, callback);
+  }
+}
+
+class _LostDeviceLink extends GatedBleLink {
+  bool loseOnNextStateSubscribe = false;
+  ConnectionState? _lastState;
+
+  @override
+  void emitConnectionState(ConnectionState state) {
+    if (state == ConnectionState.disconnected &&
+        _lastState == ConnectionState.disconnected) {
+      return;
+    }
+    _lastState = state;
+    super.emitConnectionState(state);
+  }
+
+  @override
+  Future<void> subscribe(
+    String serviceUUID,
+    String characteristicUUID,
+    void Function(Uint8List) callback,
+  ) async {
+    if (loseOnNextStateSubscribe &&
+        characteristicUUID == Endpoint.stateInfo.uuid) {
+      loseOnNextStateSubscribe = false;
+      linked = false;
+      emitConnectionState(ConnectionState.disconnected);
+      throw const DeviceNotConnectedException.unknown();
+    }
+    await super.subscribe(serviceUUID, characteristicUUID, callback);
+  }
+}
+
+class _TeardownFailsLink extends GatedBleLink {
+  bool failEstimatorSubscribe = false;
+  int teardownsAllowed = 1 << 30;
+
+  void _failTeardownWhenSpent() {
+    if (teardownsAllowed <= 0) {
+      throw StateError('teardown failed while the queue is faulted');
+    }
+    teardownsAllowed--;
+  }
+
+  @override
+  Future<void> disconnect() async {
+    _failTeardownWhenSpent();
+    await super.disconnect();
+  }
+
+  @override
+  Future<void> disconnectConfirmed() async {
+    _failTeardownWhenSpent();
+    await super.disconnectConfirmed();
+  }
+
+  @override
+  Future<void> subscribe(
+    String serviceUUID,
+    String characteristicUUID,
+    void Function(Uint8List) callback,
+  ) async {
+    if (failEstimatorSubscribe &&
+        characteristicUUID == Endpoint.estimator.uuid) {
+      throw TimeoutException('native CCCD');
     }
     await super.subscribe(serviceUUID, characteristicUUID, callback);
   }
@@ -127,7 +201,11 @@ void main() {
   for (final path in BleLinkPath.values) {
     _cancelGroup(path);
     _staleDiscoveryRow(path);
+    _stalePresentDiscoveryRow(path);
+    _linkLostDuringSubscribeRow(path);
     _estimatorFaultGroup(path);
+    _failedRecoveryStateGroup(path);
+    _failedTeardownStateGroup(path);
   }
 }
 
@@ -227,6 +305,55 @@ void _estimatorFaultGroup(BleLinkPath path) {
       expect(available.last, isFalse);
     });
 
+    test('a failed A014 CCCD write in a recovery passes no frame from the '
+        'listener it keeps', () async {
+      final frames = <ByteData>[];
+      final sub = de1.estimator
+          .where((d) => d.lengthInBytes >= bengleEstSampleBytes)
+          .listen(frames.add);
+      addTearDown(sub.cancel);
+      link
+        ..keepListenerOnError = true
+        ..estimatorSubscribeError = GattAttributeUnavailableException(
+          operation: 'subscribe',
+          path: 'A014',
+        );
+
+      await timeoutWrite();
+      await settle();
+      expect(link.linked, isTrue);
+      expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isTrue);
+      link.emitNotification(Endpoint.estimator, _sample(5));
+      await settle();
+
+      expect(frames, isEmpty);
+      expect(await latestEstimatorLength(), 0);
+    });
+
+    test('a failed first A014 subscribe passes no frame from the listener '
+        'it keeps', () async {
+      final firstLink = _EstimatorSubscribeFailsLink()
+        ..presentCharacteristics = [Endpoint.estimator.uuid]
+        ..keepListenerOnError = true
+        ..estimatorSubscribeError = StateError('A014 subscribe failed');
+      addTearDown(firstLink.dispose);
+      final first = UnifiedDe1Transport(
+        transport: overBleLink(path, firstLink),
+      );
+      await first.connect();
+      await expectLater(first.subscribeEstimator(), throwsA(isA<StateError>()));
+      final frames = <ByteData>[];
+      final sub = first.estimator
+          .where((d) => d.lengthInBytes >= bengleEstSampleBytes)
+          .listen(frames.add);
+      addTearDown(sub.cancel);
+
+      firstLink.emitNotification(Endpoint.estimator, _sample(6));
+      await settle();
+
+      expect(frames, isEmpty);
+    });
+
     test('an A014 frame of the old link after a recovery is dropped', () async {
       final staleEstimator = link.subscribers[Endpoint.estimator.uuid]!;
 
@@ -297,6 +424,256 @@ void _staleDiscoveryRow(BleLinkPath path) {
 
     expect(estimatorSubscribes(), before + 1);
     expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isTrue);
+  });
+}
+
+void _stalePresentDiscoveryRow(BleLinkPath path) {
+  test('a stale estimator restore that finds A014 after a cancel writes no '
+      'CCCD and keeps the new link\'s listener (${path.name})', () async {
+    final link = _GatedDiscoveryLink()
+      ..presentCharacteristics = [Endpoint.estimator.uuid]
+      ..staleDiscoveryResult = [Endpoint.estimator.uuid];
+    addTearDown(link.dispose);
+    final de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+    await de1.connect();
+    expect(await de1.subscribeEstimator(), isTrue);
+    final stale = link.staleDiscoveryGate = Completer<void>();
+    link.timeoutsLeft = 1;
+    final first = de1
+        .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+        .then<void>((_) {}, onError: (Object _) {});
+    await settle();
+
+    await de1.disconnect();
+    await de1.connect();
+    expect(await de1.subscribeEstimator(), isTrue);
+    final subscribes = link.subscribeCounts[Endpoint.estimator.uuid];
+    final listener = link.subscribers[Endpoint.estimator.uuid];
+    stale.complete();
+    await first;
+    await settle();
+
+    expect(link.subscribeCounts[Endpoint.estimator.uuid], subscribes);
+    expect(
+      identical(link.subscribers[Endpoint.estimator.uuid], listener),
+      isTrue,
+    );
+    link.emitNotification(Endpoint.estimator, _sample(3));
+    await settle();
+    expect((await de1.estimator.first).getUint8(0), 3);
+  });
+}
+
+void _linkLostDuringSubscribeRow(BleLinkPath path) {
+  test('a link lost while the A014 CCCD write is pending leaves the '
+      'estimator unavailable (${path.name})', () async {
+    final link = GatedBleLink()
+      ..presentCharacteristics = [Endpoint.estimator.uuid];
+    addTearDown(link.dispose);
+    final de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+    await de1.connect();
+    final gate = link.subscribeGates[Endpoint.estimator.uuid] =
+        Completer<void>();
+    final subscribed = de1.subscribeEstimator();
+    await settle();
+
+    link.emitConnectionState(ConnectionState.disconnected);
+    await settle();
+    gate.complete();
+    await subscribed;
+    await settle();
+
+    expect(await de1.estimatorAvailable.first, isFalse);
+  });
+}
+
+void _failedRecoveryStateGroup(BleLinkPath path) {
+  group('link state after a failed BLE recovery (${path.name})', () {
+    late _LostDeviceLink link;
+    late UnifiedDe1Transport de1;
+
+    setUp(() async {
+      link = _LostDeviceLink();
+      de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+      await de1.connect();
+    });
+
+    tearDown(() async {
+      if (!link.disposed) await link.dispose();
+    });
+
+    test('a device lost during the recovery reports disconnected and resets '
+        'the cached state', () async {
+      final states = <ConnectionState>[];
+      final sub = de1.connectionState.listen(states.add);
+      addTearDown(sub.cancel);
+      var cacheReset = false;
+      final water = de1.waterLevels.listen(
+        (_) {},
+        onDone: () => cacheReset = true,
+      );
+      addTearDown(water.cancel);
+      link
+        ..loseOnNextStateSubscribe = true
+        ..timeoutsLeft = 1;
+
+      await expectLater(
+        de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+        throwsA(anything),
+      );
+      await settle();
+
+      expect(link.linked, isFalse);
+      expect(states.last, ConnectionState.disconnected);
+      expect(
+        states.where((s) => s == ConnectionState.disconnected),
+        hasLength(1),
+      );
+      expect(cacheReset, isTrue);
+    });
+
+    test('a later connect after the failed recovery works', () async {
+      link
+        ..loseOnNextStateSubscribe = true
+        ..timeoutsLeft = 1;
+      await expectLater(
+        de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+        throwsA(anything),
+      );
+      await settle();
+
+      await de1.connect();
+      await de1.write(Endpoint.requestedState, Uint8List.fromList([0x02]));
+
+      expect(link.linked, isTrue);
+      expect(await de1.connectionState.first, ConnectionState.connected);
+      expect(requestedStateWrites(link), 1);
+    });
+  });
+}
+
+void _failedTeardownStateGroup(BleLinkPath path) {
+  group('link state after a failed recovery teardown (${path.name})', () {
+    late _TeardownFailsLink link;
+    late UnifiedDe1Transport de1;
+    late List<ConnectionState> states;
+    late bool cacheReset;
+
+    setUp(() async {
+      link = _TeardownFailsLink()
+        ..presentCharacteristics = [Endpoint.estimator.uuid];
+      de1 = UnifiedDe1Transport(transport: overBleLink(path, link));
+      await de1.connect();
+      expect(await de1.subscribeEstimator(), isTrue);
+      states = <ConnectionState>[];
+      final sub = de1.connectionState.listen(states.add);
+      addTearDown(sub.cancel);
+      cacheReset = false;
+      final water = de1.waterLevels.listen(
+        (_) {},
+        onDone: () => cacheReset = true,
+      );
+      addTearDown(water.cancel);
+      await settle();
+    });
+
+    tearDown(() async {
+      if (!link.disposed) await link.dispose();
+    });
+
+    test('a failed recovery whose teardown fails reports disconnected and '
+        'resets the cached state', () async {
+      link
+        ..failEstimatorSubscribe = true
+        ..teardownsAllowed = 1
+        ..timeoutsLeft = 1;
+
+      await expectLater(
+        de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+        throwsA(anything),
+      );
+      await settle();
+
+      expect(states.last, ConnectionState.disconnected);
+      expect(cacheReset, isTrue);
+    });
+
+    test(
+      'a failed recovery with a good teardown reports one disconnected',
+      () async {
+        link
+          ..failEstimatorSubscribe = true
+          ..timeoutsLeft = 1;
+
+        await expectLater(
+          de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+          throwsA(anything),
+        );
+        await settle();
+
+        expect(link.linked, isFalse);
+        expect(states.last, ConnectionState.disconnected);
+        expect(
+          states.where((s) => s == ConnectionState.disconnected),
+          hasLength(1),
+        );
+        expect(cacheReset, isTrue);
+      },
+    );
+
+    test('a recovery that fails after an app connect sends no disconnected '
+        'after the new connect', () async {
+      final gate = link.connectGate = Completer<void>();
+      link.failEstimatorSubscribe = true;
+      final write = de1
+          .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+          .then<void>((_) {}, onError: (Object _) {});
+      await settle();
+      final reconnect = de1.connect();
+      await settle();
+      gate.complete();
+      await reconnect;
+      await write;
+      await settle();
+
+      expect(link.linked, isTrue);
+      final lastConnect = states.lastIndexOf(ConnectionState.connected);
+      expect(lastConnect, greaterThanOrEqualTo(0));
+      expect(
+        states.sublist(lastConnect + 1),
+        isNot(contains(ConnectionState.disconnected)),
+      );
+      expect(cacheReset, isFalse);
+      expect(await de1.connectionState.first, ConnectionState.connected);
+    });
+
+    test('a recovery cancelled by an app disconnect and connect sends no '
+        'disconnected after the new connect', () async {
+      final gate = link.connectGate = Completer<void>();
+      link.failEstimatorSubscribe = true;
+      final write = de1
+          .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+          .then<void>((_) {}, onError: (Object _) {});
+      await settle();
+      final disconnect = de1.disconnect();
+      await settle();
+      link.failEstimatorSubscribe = false;
+      final reconnect = disconnect.then((_) => de1.connect());
+      await settle();
+      gate.complete();
+      await reconnect;
+      await write;
+      await settle();
+
+      expect(link.linked, isTrue);
+      final lastConnect = states.lastIndexOf(ConnectionState.connected);
+      expect(lastConnect, greaterThanOrEqualTo(0));
+      expect(
+        states.sublist(lastConnect + 1),
+        isNot(contains(ConnectionState.disconnected)),
+      );
+      expect(await de1.connectionState.first, ConnectionState.connected);
+    });
   });
 }
 

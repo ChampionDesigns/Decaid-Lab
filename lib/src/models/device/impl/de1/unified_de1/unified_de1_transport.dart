@@ -37,6 +37,57 @@ class _RecoveryCancelled implements Exception {
   const _RecoveryCancelled();
 }
 
+class _LinkStateStream extends Stream<device.ConnectionState> {
+  _LinkStateStream(this._link, this._linkLost);
+
+  final Stream<device.ConnectionState> _link;
+  final Stream<device.ConnectionState> _linkLost;
+
+  @override
+  bool get isBroadcast => _link.isBroadcast;
+
+  @override
+  StreamSubscription<device.ConnectionState> listen(
+    void Function(device.ConnectionState)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    final merged = StreamController<device.ConnectionState>(sync: true);
+    final link = _link.listen(
+      merged.add,
+      onError: merged.addError,
+      onDone: merged.close,
+    );
+    final linkLost = _linkLost.listen(merged.add);
+    merged
+      ..onPause = () {
+        link.pause();
+        linkLost.pause();
+      }
+      ..onResume = () {
+        link.resume();
+        linkLost.resume();
+      }
+      ..onCancel = () => Future.wait([link.cancel(), linkLost.cancel()]);
+    return merged.stream
+        .distinct(_bothDisconnected)
+        .listen(
+          onData,
+          onError: onError,
+          onDone: onDone,
+          cancelOnError: cancelOnError,
+        );
+  }
+
+  static bool _bothDisconnected(
+    device.ConnectionState a,
+    device.ConnectionState b,
+  ) =>
+      a == device.ConnectionState.disconnected &&
+      b == device.ConnectionState.disconnected;
+}
+
 class UnifiedDe1Transport {
   final DataTransport _transport;
   final TransportType transportType;
@@ -53,15 +104,20 @@ class UnifiedDe1Transport {
   bool _cacheCleared = false;
 
   bool _recovering = false;
+  final PublishSubject<device.ConnectionState> _linkLostAfterRecovery =
+      PublishSubject();
   int _linkGeneration = 0;
   int _appConnects = 0;
   Future<bool>? _recovery;
   Completer<bool>? _recoveryCancel;
   bool _firmwareMapReadUnavailable = false;
 
-  Stream<device.ConnectionState> get connectionState => _transport
-      .connectionState
-      .where((s) => !(_recovering && s == device.ConnectionState.disconnected));
+  Stream<device.ConnectionState> get connectionState => _LinkStateStream(
+    _transport.connectionState.where(
+      (s) => !(_recovering && s == device.ConnectionState.disconnected),
+    ),
+    _linkLostAfterRecovery.stream,
+  );
 
   String get id => _transport.id;
   int get connectionGeneration => _notificationGeneration;
@@ -301,6 +357,7 @@ class UnifiedDe1Transport {
       return true;
     }
     final generation = _linkGeneration;
+    final notificationGeneration = _notificationGeneration;
     final t = _transport;
     if (t is! BLETransport) {
       _setEstimatorAvailable(false);
@@ -310,6 +367,13 @@ class UnifiedDe1Transport {
     // Normalise BOTH sides: this is a safety gate, so it must not depend on a
     // transport honouring a casing convention.
     final present = await t.discoverCharacteristics(de1ServiceUUID);
+    if (generation != _linkGeneration ||
+        notificationGeneration != _notificationGeneration) {
+      _log.info(
+        'Estimator discovery outlived its link; skipping the subscribe',
+      );
+      return false;
+    }
     final wanted = BleServiceIdentifier.parse(Endpoint.estimator.uuid);
     if (!wanted.matchesAny(present)) {
       if (generation == _linkGeneration) _setEstimatorAvailable(false);
@@ -321,12 +385,13 @@ class UnifiedDe1Transport {
       return false;
     }
 
-    final notificationGeneration = _notificationGeneration;
     await t.subscribe(de1ServiceUUID, Endpoint.estimator.uuid, (data) {
       if (notificationGeneration != _notificationGeneration) return;
+      if (_estimatorAvailableSubject.valueOrNull != true) return;
       _estimatorNotification(ByteData.sublistView(Uint8List.fromList(data)));
     });
-    if (generation == _linkGeneration) {
+    if (generation == _linkGeneration &&
+        notificationGeneration == _notificationGeneration) {
       _estimatorFoundOnLink = true;
       _setEstimatorAvailable(true);
     }
@@ -433,6 +498,7 @@ class UnifiedDe1Transport {
     if (!_estimatorAvailableSubject.isClosed) {
       _estimatorAvailableSubject.close();
     }
+    if (!_linkLostAfterRecovery.isClosed) _linkLostAfterRecovery.close();
 
     await _transport.dispose();
   }
@@ -1153,13 +1219,17 @@ class UnifiedDe1Transport {
       if (reconnectError is _RecoveryCancelled ||
           generation != _linkGeneration) {
         _log.info('BLE recovery cancelled by an explicit disconnect');
-        if (appConnects != _appConnects) return false;
       } else {
         _log.severe('BLE reconnect failed, disconnecting', reconnectError);
+      }
+      if (appConnects != _appConnects) {
+        _log.info('BLE recovery failed after an app connect; keeping its link');
+        return false;
       }
       if (generation == _linkGeneration) {
         _recovering = false;
         _setEstimatorAvailable(false);
+        _publishLinkLostAfterRecovery();
       }
       unawaited(
         Future.sync(_transport.disconnect).catchError((
@@ -1172,6 +1242,14 @@ class UnifiedDe1Transport {
       return false;
     } finally {
       if (generation == _linkGeneration) _recovering = false;
+    }
+  }
+
+  void _publishLinkLostAfterRecovery() {
+    _serialResponses.failAll(StateError('BLE transport disconnected'));
+    _resetCachedState();
+    if (!_linkLostAfterRecovery.isClosed) {
+      _linkLostAfterRecovery.add(device.ConnectionState.disconnected);
     }
   }
 
