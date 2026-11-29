@@ -321,13 +321,11 @@ class UnifiedDe1Transport {
       return false;
     }
 
-    await t.subscribe(
-      de1ServiceUUID,
-      Endpoint.estimator.uuid,
-      (data) => _estimatorNotification(
-        ByteData.sublistView(Uint8List.fromList(data)),
-      ),
-    );
+    final notificationGeneration = _notificationGeneration;
+    await t.subscribe(de1ServiceUUID, Endpoint.estimator.uuid, (data) {
+      if (notificationGeneration != _notificationGeneration) return;
+      _estimatorNotification(ByteData.sublistView(Uint8List.fromList(data)));
+    });
     if (generation == _linkGeneration) {
       _estimatorFoundOnLink = true;
       _setEstimatorAvailable(true);
@@ -1129,6 +1127,7 @@ class UnifiedDe1Transport {
       ]) {
         if (!subject.isClosed) subject.add(null);
       }
+      _clearEstimatorSample();
       await _transport.disconnect();
       if (generation != _linkGeneration) {
         _log.info('BLE recovery cancelled by an explicit disconnect');
@@ -1143,7 +1142,7 @@ class UnifiedDe1Transport {
         _throwIfCancelled(generation);
       }
       if (restoreEstimator) {
-        final estimatorLive = await subscribeEstimator();
+        final estimatorLive = await _restoreEstimatorAfterRecovery(generation);
         _throwIfCancelled(generation);
         if (!estimatorLive) _clearEstimatorSample();
       }
@@ -1173,6 +1172,21 @@ class UnifiedDe1Transport {
       return false;
     } finally {
       if (generation == _linkGeneration) _recovering = false;
+    }
+  }
+
+  Future<bool> _restoreEstimatorAfterRecovery(int generation) async {
+    try {
+      return await subscribeEstimator();
+    } catch (e, st) {
+      _log.warning(
+        'Estimator subscribe failed during BLE recovery; '
+        'the estimator is unavailable on this link',
+        e,
+        st,
+      );
+      if (generation == _linkGeneration) _setEstimatorAvailable(false);
+      return false;
     }
   }
 
