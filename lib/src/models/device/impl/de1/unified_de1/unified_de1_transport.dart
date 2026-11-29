@@ -104,7 +104,6 @@ class UnifiedDe1Transport {
   bool _cacheCleared = false;
 
   bool _recovering = false;
-  bool _linkLostDuringRecovery = false;
   final PublishSubject<device.ConnectionState> _linkLostAfterRecovery =
       PublishSubject();
   int _linkGeneration = 0;
@@ -234,8 +233,6 @@ class UnifiedDe1Transport {
     _cacheCleared = false;
     await _connectionStateSubscription?.cancel();
     _connectionStateSubscription = _transport.connectionState.listen((state) {
-      _linkLostDuringRecovery =
-          _recovering && state == device.ConnectionState.disconnected;
       if (state == device.ConnectionState.disconnected && !_recovering) {
         _serialResponses.failAll(
           StateError(
@@ -1180,7 +1177,6 @@ class UnifiedDe1Transport {
     final generation = _linkGeneration;
     final appConnects = _appConnects;
     _recovering = true;
-    _linkLostDuringRecovery = false;
     final token = ++_recoveryToken;
     onSessionRecoveryStarted?.call(token);
     final restoreBengleShotSample = _bengleShotSampleEnabled;
@@ -1247,7 +1243,6 @@ class UnifiedDe1Transport {
   }
 
   void _publishLinkLostAfterRecovery() {
-    _linkLostDuringRecovery = false;
     _serialResponses.failAll(StateError('BLE transport disconnected'));
     _resetCachedState();
     if (!_linkLostAfterRecovery.isClosed) {
