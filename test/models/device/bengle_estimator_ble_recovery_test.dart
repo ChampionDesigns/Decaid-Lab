@@ -174,6 +174,20 @@ void _estimatorFaultGroup(BleLinkPath path) {
       expect(await latestEstimatorLength(), 0);
     });
 
+    test('an A014 subscribe timeout still fails the recovery', () async {
+      final available = <bool>[];
+      final sub = de1.estimatorAvailable.listen(available.add);
+      addTearDown(sub.cancel);
+      link.estimatorSubscribeError = BleTimeoutException('A014 CCCD');
+
+      await expectLater(timeoutWrite(), throwsA(anything));
+      await settle();
+
+      expect(link.linked, isFalse);
+      expect(requestedStateWrites(link), 0);
+      expect(available.last, isFalse);
+    });
+
     test('an A014 frame of the old link after a recovery is dropped', () async {
       final staleEstimator = link.subscribers[Endpoint.estimator.uuid]!;
 

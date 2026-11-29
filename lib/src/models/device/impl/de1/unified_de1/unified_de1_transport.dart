@@ -1179,6 +1179,7 @@ class UnifiedDe1Transport {
     try {
       return await subscribeEstimator();
     } catch (e, st) {
+      if (_isBleTimeout(e)) rethrow;
       _log.warning(
         'Estimator subscribe failed during BLE recovery; '
         'the estimator is unavailable on this link',
