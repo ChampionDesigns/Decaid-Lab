@@ -39,8 +39,14 @@ final class PluginsHandler {
     );
   }
 
-  Object? _loadedRuntime(String pluginId) => pluginManager.loadedPlugins
+  PluginRuntime? _loadedRuntime(String pluginId) => pluginManager.loadedPlugins
       .firstWhereOrNull((plugin) => plugin.pluginId == pluginId);
+
+  bool _isSocketEndpoint(PluginRuntime runtime, String event) =>
+      runtime.manifest.api?.endpoints.any(
+        (e) => e.id == event && e.type == ApiEndpointType.websocket,
+      ) ??
+      false;
 
   void _recordEmit(Map<String, dynamic> data) {
     final pluginId = data['pluginId'];
@@ -48,7 +54,7 @@ final class PluginsHandler {
     if (pluginId is! String || event is! String) return;
     final runtime = _loadedRuntime(pluginId);
     final emit = _PluginEmit(runtime, pluginId, event, data['payload']);
-    if (runtime != null) {
+    if (runtime != null && _isSocketEndpoint(runtime, event)) {
       _lastEmits[(pluginId, event)] = emit;
     }
     _emits.add(emit);
