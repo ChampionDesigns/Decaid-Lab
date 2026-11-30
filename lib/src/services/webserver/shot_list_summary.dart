@@ -23,9 +23,11 @@ Map<String, dynamic> shotListItemJson(ShotRecord shot) => {
 };
 
 double _durationSeconds(ShotRecord shot) {
-  final first = shot.measurements.first.machine.timestamp;
-  final last = shot.measurements.last.machine.timestamp;
-  return last.difference(first).inMicroseconds / Duration.microsecondsPerSecond;
+  final times = shot.measurements.map((s) => s.machine.timestamp);
+  final earliest = times.reduce((a, b) => a.isBefore(b) ? a : b);
+  final latest = times.reduce((a, b) => a.isAfter(b) ? a : b);
+  return latest.difference(earliest).inMicroseconds /
+      Duration.microsecondsPerSecond;
 }
 
 double? _peakPressure(ShotRecord shot) {

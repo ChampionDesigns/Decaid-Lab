@@ -670,7 +670,7 @@ filter; they stay in history and remain reachable through `beanBatchId`,
 `GET /api/v1/shots/:id`, and their recorded metadata.
 
 **List summary values.** Each paginated `GET /api/v1/shots` item carries
-`durationSeconds` (first to last sample), `peakPressureBar` (highest group
+`durationSeconds` (earliest to latest sample time), `peakPressureBar` (highest group
 pressure) and `averageFlowMlPerSecond` (mean flow over the samples whose
 substate is `pouring`). Each is `null` when the shot has no samples, and the
 average flow is also `null` when no sample was pouring. The handler computes

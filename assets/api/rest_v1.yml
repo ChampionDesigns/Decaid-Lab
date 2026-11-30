@@ -9084,7 +9084,8 @@ components:
               format: double
               nullable: true
               description: |
-                Time in seconds from the first to the last sample of the shot.
+                Time in seconds from the earliest to the latest sample
+                timestamp of the shot.
               example: 28.4
             peakPressureBar:
               type: number

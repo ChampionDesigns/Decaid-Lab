@@ -9,6 +9,7 @@ import 'package:reaprime/src/models/data/shot_snapshot.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/services/database/database.dart' hide ShotRecord;
 import 'package:reaprime/src/services/storage/drift_storage_service.dart';
+import 'package:reaprime/src/services/webserver/shot_list_summary.dart';
 import 'package:reaprime/src/services/webserver/shots_handler.dart';
 import 'package:shelf_plus/shelf_plus.dart';
 
@@ -159,6 +160,41 @@ void main() {
       expect(item['averageFlowMlPerSecond'], isNull);
     });
 
+    test('duration is the span of unsorted samples', () async {
+      await persistence.persistShot(
+        _shot('unsorted', DateTime.utc(2026, 11, 30, 11), [
+          _sample(seconds: 0, pressure: 1, flow: 1),
+          _sample(seconds: 10, pressure: 1, flow: 1),
+          _sample(seconds: 5, pressure: 1, flow: 1),
+        ]),
+      );
+
+      final item = (await listItemsById('/api/v1/shots'))['unsorted']!;
+
+      expect(item['durationSeconds'], closeTo(10, 1e-9));
+    });
+
+    test('a repeated list read with its ETag gets 304', () async {
+      await persistence.persistShot(
+        _shot('etag', DateTime.utc(2026, 11, 30, 12), _fixtureSamples),
+      );
+      final first = await handler(
+        Request('GET', Uri.parse('http://localhost/api/v1/shots')),
+      );
+      final etag = first.headers['etag'];
+      expect(etag, isNotNull);
+
+      final second = await handler(
+        Request(
+          'GET',
+          Uri.parse('http://localhost/api/v1/shots'),
+          headers: {'if-none-match': etag!},
+        ),
+      );
+
+      expect(second.statusCode, 304);
+    });
+
     test('filtered and paged list reads carry the summary', () async {
       await persistence.persistShot(
         _shot('older', DateTime.utc(2026, 11, 29), _fixtureSamples),
@@ -172,5 +208,18 @@ void main() {
       expect(items.keys, ['older']);
       expect(items['older']!['peakPressureBar'], closeTo(9.1, 1e-9));
     });
+  });
+
+  test('the summary skips non-finite pressure and flow', () {
+    final summary = shotListSummary(
+      _shot('non-finite', _start, [
+        _sample(seconds: 0, pressure: double.nan, flow: double.infinity),
+        _sample(seconds: 2, pressure: 6.5, flow: 1.5),
+        _sample(seconds: 4, pressure: double.infinity, flow: double.nan),
+      ]),
+    );
+
+    expect(summary['peakPressureBar'], 6.5);
+    expect(summary['averageFlowMlPerSecond'], 1.5);
   });
 }
