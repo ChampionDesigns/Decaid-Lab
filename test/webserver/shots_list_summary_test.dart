@@ -375,6 +375,26 @@ void main() {
       expect(items.keys, ['older']);
       expect(items['older']!['peakPressureBar'], closeTo(9.1, 1e-9));
     });
+
+    test('a stored shot with very large flows does not fail the list '
+        'read', () async {
+      await persistence.persistShot(
+        _shot('huge-flow', DateTime.utc(2026, 11, 30, 10), [
+          _sample(seconds: 0, pressure: 9.0, flow: 1e308),
+          _sample(seconds: 5, pressure: 9.0, flow: 1e308),
+        ]),
+      );
+      await persistence.persistShot(
+        _shot('fixture', DateTime.utc(2026, 11, 30, 8), _fixtureSamples),
+      );
+
+      final items = await listItemsById('/api/v1/shots');
+
+      expect(items.keys, unorderedEquals(['huge-flow', 'fixture']));
+      final hugeFlow = items['huge-flow']!['averageFlowMlPerSecond'];
+      expect(hugeFlow == null || (hugeFlow as num).isFinite, isTrue);
+      expect(items['fixture']!['averageFlowMlPerSecond'], closeTo(1.9, 1e-9));
+    });
   });
 
   test('the summary skips non-finite pressure and flow', () {

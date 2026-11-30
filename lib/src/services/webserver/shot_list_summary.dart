@@ -52,13 +52,13 @@ double? _peakPressure(List<MachineSnapshot> samples) {
 }
 
 double? _averagePourFlow(List<MachineSnapshot> samples) {
-  var sum = 0.0;
+  var mean = 0.0;
   var count = 0;
   for (final sample in samples) {
     final flow = sample.flow;
     if (!flow.isFinite || flow < _minimumPourFlowMlPerSecond) continue;
-    sum += flow;
     count += 1;
+    mean += (flow - mean) / count;
   }
-  return count == 0 ? null : sum / count;
+  return count == 0 || !mean.isFinite ? null : mean;
 }
