@@ -41,6 +41,20 @@ void main() {
     }
   });
 
+  test('ShotListItem descriptions name the shot sample window', () {
+    final schema = _schemas()['ShotListItem'] as YamlMap;
+    final properties =
+        ((schema['allOf'] as YamlList)[1] as YamlMap)['properties'] as YamlMap;
+
+    expect(schema['description'], contains('espresso'));
+    expect(schema['description'], contains('preinfusion'));
+    expect(schema['description'], contains('pouring'));
+    expect(
+      (properties['averageFlowMlPerSecond'] as YamlMap)['description'],
+      contains('0.2'),
+    );
+  });
+
   test('the latest-shot response keeps ShotRecordSummary', () {
     final latest =
         (_spec['paths'] as YamlMap)['/api/v1/shots/latest']['get'] as YamlMap;

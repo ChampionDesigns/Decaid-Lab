@@ -2039,7 +2039,9 @@ paths:
         the list response for performance — use GET /api/v1/shots/{id} to retrieve
         full shot data including measurements. Each item carries
         `durationSeconds`, `peakPressureBar` and `averageFlowMlPerSecond`,
-        computed from the shot's samples (null when the shot has no samples).
+        computed from the shot samples: the samples whose machine state is
+        `espresso` and whose substate is `preinfusion` or `pouring`. All three
+        are null when the shot has no shot sample.
         The legacy `ids` form returns full shot records instead.
 
         Supports filtering by grinder, coffee, profile, and rating to help find
@@ -9072,9 +9074,12 @@ components:
     ShotListItem:
       description: |
         One item of the GET /api/v1/shots list: a ShotRecordSummary plus three
-        values computed from the shot's samples, so a list can show them
-        without a full read of each shot. Each value is null when the shot has
-        no samples. Clients that do not know these fields ignore them.
+        values computed from the shot samples, so a list can show them
+        without a full read of each shot. A shot sample is a sample whose
+        machine state is `espresso` and whose substate is `preinfusion` or
+        `pouring`; heating, preparation and `pouringDone` samples do not count.
+        Each value is null when the shot has no shot sample. Clients that do
+        not know these fields ignore them.
       allOf:
         - $ref: "#/components/schemas/ShotRecordSummary"
         - type: object
@@ -9084,23 +9089,25 @@ components:
               format: double
               nullable: true
               description: |
-                Time in seconds from the earliest to the latest sample
-                timestamp of the shot.
+                Time in seconds from the earliest to the latest timestamp of
+                the shot samples.
               example: 28.4
             peakPressureBar:
               type: number
               format: double
               nullable: true
               description: |
-                Highest group pressure of any sample of the shot, in bar.
+                Highest finite group pressure of the shot samples, in bar.
+                Null also when no shot sample has a finite pressure.
               example: 9.1
             averageFlowMlPerSecond:
               type: number
               format: double
               nullable: true
               description: |
-                Mean flow in mL/s over the samples whose machine substate is
-                `pouring`. Null also when no sample was pouring.
+                Mean finite machine flow in mL/s over the shot samples whose
+                flow is 0.2 mL/s or more. Null also when no shot sample reaches
+                0.2 mL/s.
               example: 1.9
 
     ShotSnapshot:
