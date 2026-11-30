@@ -669,6 +669,14 @@ batch of a bean deleted with `DELETE /api/v1/beans/:id` no longer match that
 filter; they stay in history and remain reachable through `beanBatchId`,
 `GET /api/v1/shots/:id`, and their recorded metadata.
 
+**List summary values.** Each paginated `GET /api/v1/shots` item carries
+`durationSeconds` (first to last sample), `peakPressureBar` (highest group
+pressure) and `averageFlowMlPerSecond` (mean flow over the samples whose
+substate is `pouring`). Each is `null` when the shot has no samples, and the
+average flow is also `null` when no sample was pouring. The handler computes
+them from the samples that the list read already decodes, so they need no
+stored column. The legacy `ids` form returns full records without them.
+
 Newly recorded shots snapshot `serialNumber`, `model`, `firmwareVersion`, and
 `flowCalibration` under `workflow.machine`; `flowCalibration` is the multiplier
 read from (or explicitly written to) the machine in that session and is omitted

@@ -2037,7 +2037,10 @@ paths:
       description: |
         Returns a paginated list of shot records. Measurements are excluded from
         the list response for performance — use GET /api/v1/shots/{id} to retrieve
-        full shot data including measurements.
+        full shot data including measurements. Each item carries
+        `durationSeconds`, `peakPressureBar` and `averageFlowMlPerSecond`,
+        computed from the shot's samples (null when the shot has no samples).
+        The legacy `ids` form returns full shot records instead.
 
         Supports filtering by grinder, coffee, profile, and rating to help find
         specific shots.
@@ -9066,6 +9069,39 @@ components:
           deprecated: true
           description: "Legacy response alias mirroring annotations.extras"
 
+    ShotListItem:
+      description: |
+        One item of the GET /api/v1/shots list: a ShotRecordSummary plus three
+        values computed from the shot's samples, so a list can show them
+        without a full read of each shot. Each value is null when the shot has
+        no samples. Clients that do not know these fields ignore them.
+      allOf:
+        - $ref: "#/components/schemas/ShotRecordSummary"
+        - type: object
+          properties:
+            durationSeconds:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Time in seconds from the first to the last sample of the shot.
+              example: 28.4
+            peakPressureBar:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Highest group pressure of any sample of the shot, in bar.
+              example: 9.1
+            averageFlowMlPerSecond:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Mean flow in mL/s over the samples whose machine substate is
+                `pouring`. Null also when no sample was pouring.
+              example: 1.9
+
     ShotSnapshot:
       type: object
       properties:
@@ -10347,8 +10383,8 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ShotRecordSummary"
-          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data)
+            $ref: "#/components/schemas/ShotListItem"
+          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data), each with its duration, peak pressure and average flow
         total:
           type: integer
           description: Total number of matching shots
