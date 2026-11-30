@@ -232,7 +232,7 @@ Future<ApiListener> startWebServer(
     pluginManager: pluginService.pluginManager,
     pluginService: pluginService,
     pluginSourceService: pluginSourceService,
-  );
+  )..watchPluginEmits();
 
   final profileHandler = ProfileHandler(controller: profileController);
 
