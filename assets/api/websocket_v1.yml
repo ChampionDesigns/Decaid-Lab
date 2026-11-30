@@ -173,7 +173,10 @@ channels:
     description: >
       Outgoing messages from Decent plugins. Plugin and endpoint IDs are opaque
       URI path components: clients percent-encode each once, and the route
-      decodes each once before lookup and subscription matching.
+      decodes each once before lookup and subscription matching. A new
+      connection first receives the last payload that the loaded plugin emitted
+      on that endpoint, if any, then each live emit. A plugin reload or a
+      settings change through the REST API drops the stored payload.
     address: ws/v1/plugins/{id}/{endpoint}
     parameters:
       id:

@@ -1,5 +1,14 @@
 part of '../webserver_service.dart';
 
+final class _PluginEmit {
+  const _PluginEmit(this.runtime, this.pluginId, this.event, this.payload);
+
+  final Object? runtime;
+  final String pluginId;
+  final String event;
+  final Object? payload;
+}
+
 final class PluginsHandler {
   final PluginManager pluginManager;
   final PluginLoaderService pluginService;
@@ -9,6 +18,12 @@ final class PluginsHandler {
 
   final Random _random = Random();
 
+  final Map<(String, String), _PluginEmit> _lastEmits = {};
+  final StreamController<_PluginEmit> _emits = StreamController.broadcast(
+    sync: true,
+  );
+  StreamSubscription<Map<String, dynamic>>? _emitSubscription;
+
   PluginsHandler({
     required this.pluginManager,
     required PluginLoaderService pluginService,
@@ -16,6 +31,47 @@ final class PluginsHandler {
   }) : pluginService = pluginService,
        pluginSourceService =
            pluginSourceService ?? PluginSourceService(pluginService);
+
+  void watchPluginEmits() {
+    _emitSubscription ??= pluginManager.emitStream.listen(
+      _recordEmit,
+      onDone: _emits.close,
+    );
+  }
+
+  PluginRuntime? _loadedRuntime(String pluginId) => pluginManager.loadedPlugins
+      .firstWhereOrNull((plugin) => plugin.pluginId == pluginId);
+
+  bool _isSocketEndpoint(PluginRuntime runtime, String event) =>
+      runtime.manifest.api?.endpoints.any(
+        (e) => e.id == event && e.type == ApiEndpointType.websocket,
+      ) ??
+      false;
+
+  void _recordEmit(Map<String, dynamic> data) {
+    final pluginId = data['pluginId'];
+    final event = data['event'];
+    if (pluginId is! String || event is! String) return;
+    final runtime = _loadedRuntime(pluginId);
+    final emit = _PluginEmit(runtime, pluginId, event, data['payload']);
+    if (runtime != null && _isSocketEndpoint(runtime, event)) {
+      _lastEmits[(pluginId, event)] = emit;
+    }
+    _emits.add(emit);
+  }
+
+  _PluginEmit? _replayableEmit(String pluginId, String event) {
+    final key = (pluginId, event);
+    final last = _lastEmits[key];
+    if (last == null) return null;
+    if (identical(last.runtime, _loadedRuntime(pluginId))) return last;
+    _lastEmits.remove(key);
+    return null;
+  }
+
+  void _dropLastEmits(String pluginId) {
+    _lastEmits.removeWhere((key, _) => key.$1 == pluginId);
+  }
 
   void addRoutes(RouterPlus app) {
     app.get('/api/v1/plugins', (Request req) async {
@@ -317,19 +373,22 @@ final class PluginsHandler {
         'error': 'endpoint $endpoint is not a websocket type',
       });
     }
+    watchPluginEmits();
 
     return admittedWebSocketHandler((
       WebSocketChannel socket,
       String? protocol,
     ) {
-      StreamSubscription<Map<String, dynamic>>? sub;
-      sub = pluginManager.emitStream
-          .where((e) {
-            return e['pluginId'] == id && e['event'] == endpoint;
-          })
+      final last = _replayableEmit(id, endpoint);
+      if (last != null) {
+        socket.sink.add(jsonEncode(last.payload));
+      }
+      StreamSubscription<_PluginEmit>? sub;
+      sub = _emits.stream
+          .where((e) => e.pluginId == id && e.event == endpoint)
           .listen(
-            (data) {
-              socket.sink.add(jsonEncode(data['payload']));
+            (emit) {
+              socket.sink.add(jsonEncode(emit.payload));
             },
             onDone: () {
               socket.sink.close();
@@ -465,6 +524,7 @@ final class PluginsHandler {
         timeout: largeRequestBodyTimeout,
       );
       final json = await jsonDecode(body);
+      _dropLastEmits(id);
       try {
         await pluginService.savePluginSettings(id, json);
       } on PluginSettingsValidationException catch (e) {

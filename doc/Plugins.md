@@ -672,7 +672,9 @@ Example:
 npx wscat -c ws://localhost:8080/ws/v1/plugins/time-to-ready.reaplugin/timeToReady
 
 ```
-Will open a websocket through which Decaid will forward all the `timeToReady` events
+Will open a websocket through which Decaid will forward all the `timeToReady` events.
+A new connection first receives the last `timeToReady` payload that the loaded plugin
+emitted, if any. A plugin reload or a settings change drops that stored payload.
 
 ## HTTP Requests
 
