@@ -8,6 +8,7 @@ import 'package:reaprime/src/models/data/shot_record.dart';
 import 'package:reaprime/src/services/storage/bean_storage_service.dart';
 import 'package:reaprime/src/services/webserver/bounded_request_body.dart';
 import 'package:reaprime/src/services/webserver/json_response.dart';
+import 'package:reaprime/src/services/webserver/shot_list_summary.dart';
 import 'package:shelf_plus/shelf_plus.dart';
 
 class ShotsHandler {
@@ -150,7 +151,7 @@ class ShotsHandler {
         minEnjoyment: minEnjoyment,
       );
 
-      final items = shots.map((s) => s.toJsonWithoutMeasurements()).toList();
+      final items = shots.map(shotListItemJson).toList();
 
       return jsonOkConditional(req, {
         'items': items,

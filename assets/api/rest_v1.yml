@@ -2037,7 +2037,12 @@ paths:
       description: |
         Returns a paginated list of shot records. Measurements are excluded from
         the list response for performance — use GET /api/v1/shots/{id} to retrieve
-        full shot data including measurements.
+        full shot data including measurements. Each item carries
+        `durationSeconds`, `peakPressureBar` and `averageFlowMlPerSecond`,
+        computed from the shot samples: the samples whose machine state is
+        `espresso` and whose substate is `preinfusion` or `pouring`. All three
+        are null when the shot has no shot sample.
+        The legacy `ids` form returns full shot records instead.
 
         Supports filtering by grinder, coffee, profile, and rating to help find
         specific shots.
@@ -9066,6 +9071,45 @@ components:
           deprecated: true
           description: "Legacy response alias mirroring annotations.extras"
 
+    ShotListItem:
+      description: |
+        One item of the GET /api/v1/shots list: a ShotRecordSummary plus three
+        values computed from the shot samples, so a list can show them
+        without a full read of each shot. A shot sample is a sample whose
+        machine state is `espresso` and whose substate is `preinfusion` or
+        `pouring`; heating, preparation and `pouringDone` samples do not count.
+        Each value is null when the shot has no shot sample. Clients that do
+        not know these fields ignore them.
+      allOf:
+        - $ref: "#/components/schemas/ShotRecordSummary"
+        - type: object
+          properties:
+            durationSeconds:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Time in seconds from the earliest to the latest timestamp of
+                the shot samples.
+              example: 28.4
+            peakPressureBar:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Highest finite group pressure of the shot samples, in bar.
+                Null also when no shot sample has a finite pressure.
+              example: 9.1
+            averageFlowMlPerSecond:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Mean finite machine flow in mL/s over the shot samples whose
+                flow is 0.2 mL/s or more. Null also when no shot sample reaches
+                0.2 mL/s.
+              example: 1.9
+
     ShotSnapshot:
       type: object
       properties:
@@ -10347,8 +10391,8 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ShotRecordSummary"
-          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data)
+            $ref: "#/components/schemas/ShotListItem"
+          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data), each with its duration, peak pressure and average flow
         total:
           type: integer
           description: Total number of matching shots
