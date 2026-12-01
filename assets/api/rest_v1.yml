@@ -13,6 +13,60 @@ info:
     Requests under `/api/` are subject to process-local admission limits. A
     per-client limit returns 429 and a global limit returns 503; both include
     `Retry-After: 1`. Saturated requests are rejected rather than queued.
+
+    Plugin and skin management operations are open by default. While the
+    native `Settings > Security` option "Require authorization for extension
+    management" is ON, they require a bearer token scoped
+    `extensions:manage` (or an approved plugin grant in process). Each such
+    operation lists both security alternatives, the empty requirement and the
+    `extensionsManage` scheme, so a client reads the credential as optional.
+    This setting covers extension management only; the rest of the API is
+    unchanged.
+
+    Extension management also refuses a request whose browser `Origin` is not
+    the device's own origin. That check applies in both modes, before any
+    handler work and regardless of any credential, and answers 403 with
+    `{"error":"Extension management is not allowed from this browser origin"}`.
+    It covers every plugin and skin management mutation, every import, a
+    settings body that changes the served skin, the extension update setting
+    or webUiPath, and a pull or two-way sync that includes the settings
+    section. A trusted origin is scheme `http` on localhost, 127.0.0.1, ::1 or
+    a numeric address currently assigned to a local network interface, on the
+    live skin page port, the actual API listener port, or the built-in API docs
+    viewer port while its listener is bound; anything else, including
+    `Origin: null`, `https`, a hostname and a retired port, is
+    refused. A literal loopback host is trusted only from a request whose TCP
+    socket peer is loopback or one of the device's current addresses; a peer
+    that is missing, unreadable or belongs to another machine is refused, so a
+    page on a second computer cannot borrow `localhost`. Untrusted preflights
+    are refused for these paths, including `POST /api/v1/settings`,
+    `/api/v1/data/import` and `/api/v1/data/sync`, before any body is read, so a
+    browser page on an untrusted origin cannot send a safe settings write or a
+    push sync as a JSON request even though the actual request would be
+    admitted. Requests without an `Origin` header are unaffected. Origin is not
+    authentication: a non-browser client can omit or forge it, so this
+    boundary covers browser pages only.
+
+    A `GET` of a built-in page that arrives through a hostname is answered with
+    302 to the same path on the numeric local endpoint: `/` and `/index.html`
+    on the docs viewer port, `/api/v1/plugins/settings.reaplugin/ui` on the API
+    port. The destination carries only `http`, the port the listener bound and
+    one numeric address of the client's address family: the address the
+    listener actually bound when that is concrete, otherwise the single usable
+    current interface address, and 127.0.0.1 or ::1 for a loopback client. The
+    incoming query string and credentials are not carried over, and the
+    `Location` ends in an explicitly empty fragment so a fragment on the alias
+    address is not inherited by the numeric page (a browser reattaches it when
+    the redirect target has no fragment, and it never reaches the server), and
+    the answer carries `Cache-Control: no-store`. The page entry is refused with
+    403 and `{"error":"This page is only served from the device address"}` when
+    that destination is not unique (more than one current address of the
+    family), when the listener has not bound, or when the request carries no
+    socket peer or an unclassifiable `Host` - anything that is not a numeric
+    address, `localhost`, a bracketed IPv6 literal or DNS labels with an optional
+    port in 1-65535; opening the numeric address directly avoids the redirect.
+    No other route, spec file, third-party plugin page or mutation is redirected,
+    and the redirect adds no trusted origin.
 x-admission-control:
   windowSeconds: 1
   globalConcurrent: 128
@@ -44,7 +98,9 @@ paths:
         Returns the static API documentation locations. The paths under `docs`
         are relative to the same host as the API request, using the advertised
         documentation port (4001) rather than port 8080. The documentation
-        listener may be unavailable even when this endpoint responds.
+        listener may be unavailable even when this endpoint responds. A viewer
+        opened through a hostname is redirected to the same path on the numeric
+        local endpoint.
       tags: [Documentation]
       responses:
         "200":
@@ -168,7 +224,9 @@ paths:
             after successful scan teardown, without restarting full discovery.
             Pending machine/selection work, occupied slots, auxiliary claims,
             and sleeping-scale restrictions disable the shortcut. Otherwise the
-            normal full explicit scan applies. Failed or uncertain BLE teardown
+            normal full explicit scan applies. The usb-hds:any family preference
+            always waits for scan completion to detect multiple matching scales.
+            Failed or uncertain BLE teardown
             never starts an early connection. If an early-stop request fails but
             the scan later completes normally with BLE ownership released, normal
             post-scan connection policy applies. Unrelated discovery failures do
@@ -1009,8 +1067,9 @@ paths:
         steam purge mode), and clears the retained fan/refill-kit overrides for the
         connected machine only. Flow calibration and the water refill threshold are
         left untouched: no calibration or water-levels packet is sent, neither machine
-        value is read or modified, and both saved per-machine overrides are preserved
-        for the next connection.
+        value is read or modified, and the saved refill-level override is preserved
+        for the next connection. A legacy per-machine flow estimation multiplier is
+        never replayed, so reset does not restore a calibration override.
         Profile and workflow are not touched. A reset acknowledgement is not evidence
         of factory restoration.
       tags: [Machine]
@@ -1027,7 +1086,9 @@ paths:
       summary: Get machine calibration settings
       description: |
         Returns the current flow estimation calibration multiplier from the DE1
-        (calFlowEst MMR). For DE1 sensor calibration (flow/pressure/temperature)
+        (calFlowEst MMR), read from the machine on every request. This read never
+        writes the MMR, and a read failure is reported as an error rather than a
+        fabricated 1.0. For DE1 sensor calibration (flow/pressure/temperature)
         see GET /api/v1/machine/calibration/{target}.
       tags: [Machine]
       responses:
@@ -1037,14 +1098,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/De1CalibrationResponse"
+        "500":
+          description: No machine was connected, or the machine did not report a flow estimation multiplier
     post:
       summary: Set machine calibration settings
       description: |
-        Updates the flow estimation calibration multiplier on the DE1 (calFlowEst MMR) and persists
-        the requested multiplier for this machine. The override is keyed by raw serial number, or
-        the device ID when no usable serial exists, and is reapplied on the next connection. A
-        settings reset preserves this machine's saved override. For DE1 sensor calibration
-        (flow/pressure/temperature) see PUT /api/v1/machine/calibration/{target}.
+        Writes the flow estimation calibration multiplier to the DE1 (calFlowEst MMR). The write is
+        explicit and applies to the current session only: the value is not persisted per machine and
+        is never replayed on reconnect, app restart, or settings reset. Every connection reads the
+        machine's own value, so the machine stays authoritative; whether the firmware retains the
+        written value across a DE1 power cycle is unverified and manual calibration may be needed
+        after power loss. For DE1 sensor calibration (flow/pressure/temperature) see
+        PUT /api/v1/machine/calibration/{target}.
       tags: [Machine]
       requestBody:
         required: true
@@ -1695,14 +1760,26 @@ paths:
     post:
       summary: Update Decent settings
       description: >
-        Applies the keys present in the body. A body that contains
-        `webUiPath`, sets `defaultSkinId` to a skin other than the current
-        default, or sets `automaticUpdateCheck` to true while it is off
-        (automatic checks install plugin and skin updates) requires
-        `Authorization: Bearer <token>` scoped `extensions:manage` (see the
-        extensionsManage security scheme) and is refused with 401 or 403
-        before any key is applied. Values already in effect, turning
-        `automaticUpdateCheck` off, and every other key need no token.
+        Applies the keys present in the body. Changing which skin is served,
+        or letting Decaid install extension updates, is gated only while
+        extension management protection is ON. That is a body containing
+        `webUiPath`, setting `defaultSkinId` to a skin other than the
+        current default, or setting `automaticUpdateCheck` to true while it
+        is off (automatic checks install plugin and skin updates). Such a
+        body then needs `Authorization: Bearer <token>` scoped
+        `extensions:manage` (see the extensionsManage security scheme) and
+        is refused with 401 or 403 before any key is applied. When
+        protection is OFF (the default), no token is needed, and in every
+        mode a body whose values are already in effect, one that turns
+        `automaticUpdateCheck` off, and one that changes only other keys needs
+        none either. Independent of the credential, a browser `Origin` that is
+        not the device's own origin is refused with 403 when the body makes one
+        of those changes, and a preflight for this operation from such an origin
+        is refused before the body exists, so a browser page on an untrusted
+        origin cannot send a safe body as a JSON request either; an actual
+        request from a non-browser client is applied as before. The native
+        `Settings > Security` toggle itself is not writable through this route:
+        an unknown key is ignored, and the same is true of an import or a sync.
       tags: [Decent Settings]
       requestBody:
         required: true
@@ -1713,20 +1790,28 @@ paths:
       responses:
         "200":
           description: Decent settings updated successfully
+        "400":
+          description: Invalid setting value, including an unsupported or absent session-only scale ID that cannot be saved as a durable preference
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
-          description: >
-            The body contains webUiPath, changes defaultSkinId or turns on
-            automaticUpdateCheck, and the bearer token is missing, malformed,
-            unknown or revoked; no key was applied
+          description: >-
+            When protection is ON, the body changes the served skin, the
+            extension update setting or webUiPath, and the bearer token is
+            missing, malformed, unknown or revoked; no key was applied
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: >
-            The body contains webUiPath, changes defaultSkinId or turns on
-            automaticUpdateCheck, and the token is not scoped for
-            extensions:manage; no key was applied
+          description: >-
+            When protection is ON, the body changes the served skin, the
+            extension update setting or webUiPath, and the token is not
+            scoped for extensions:manage; no key was applied. A body that
+            makes those changes from an untrusted browser `Origin` is refused
+            with this status in both modes, before any key is applied
           content:
             application/json:
               schema:
@@ -1952,7 +2037,12 @@ paths:
       description: |
         Returns a paginated list of shot records. Measurements are excluded from
         the list response for performance — use GET /api/v1/shots/{id} to retrieve
-        full shot data including measurements.
+        full shot data including measurements. Each item carries
+        `durationSeconds`, `peakPressureBar` and `averageFlowMlPerSecond`,
+        computed from the shot samples: the samples whose machine state is
+        `espresso` and whose substate is `preinfusion` or `pouring`. All three
+        are null when the shot has no shot sample.
+        The legacy `ids` form returns full shot records instead.
 
         Supports filtering by grinder, coffee, profile, and rating to help find
         specific shots.
@@ -1998,7 +2088,10 @@ paths:
           description: |
             Filter by bean entity ID. Matches shots from every batch currently
             associated with the bean, including archived batches, so bean
-            renames do not break batch-backed shot history.
+            renames do not break batch-backed shot history. Matching resolves
+            through the bean's live batches, so shots whose bean and batches
+            were deleted are no longer returned by this filter; they remain in
+            history with their recorded beanBatchId and metadata.
           required: false
           schema:
             type: string
@@ -2172,6 +2265,10 @@ paths:
         A cleared espressoNotes is stored and returned as an empty string, not an
         omitted field, so a client can tell a cleared note from one that was never
         set; every other cleared annotation is omitted from the response.
+        The recorded extraction `timestamp` is not editable here: a body containing a
+        top-level `timestamp` key is rejected with 400, even when the value is null or
+        equal to the stored one, and the rejection is atomic - no annotation, stored
+        record, `updatedAt`, or `shotUpdated` event changes with it.
       tags: [Shots History]
       parameters:
         - in: path
@@ -2210,7 +2307,10 @@ paths:
           description: |
             Bad Request. Covers an ID in the body that does not match the
             path ID, a body containing `measurements`, and a body containing
-            the system-managed fields `createdAt` or `updatedAt`.
+            the non-editable recorded fields `timestamp`, `createdAt`, or
+            `updatedAt`. A request is rejected as a whole: a body mixing such a
+            field with valid annotation edits changes nothing and emits no
+            `shotUpdated` event.
           content:
             application/json:
               schema:
@@ -2427,7 +2527,10 @@ paths:
           description: Internal Server Error
     post:
       summary: Create a new bean
-      description: Creates a new coffee bean entry. Requires roaster and name.
+      description: >
+        Creates a new coffee bean entry. Requires roaster and name, each of
+        which must be a non-empty string after trimming; accepted values are
+        stored as supplied.
       tags: [Beans]
       requestBody:
         required: true
@@ -2441,10 +2544,10 @@ paths:
               properties:
                 roaster:
                   type: string
-                  description: Coffee roaster name
+                  description: Coffee roaster name. Required and non-empty after trimming.
                 name:
                   type: string
-                  description: Coffee bean name
+                  description: Coffee bean name. Required and non-empty after trimming.
                 species:
                   type: string
                   nullable: true
@@ -2508,7 +2611,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/Bean"
         "400":
-          description: Bad Request (missing required fields)
+          description: |
+            Bad Request. A `roaster` or `name` value that is missing, `null`,
+            not a string, empty or whitespace-only is refused with
+            `{"error":"Invalid request","message":"<field> is required"}` and
+            no bean is created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: Invalid request
+                  message:
+                    type: string
+                    example: roaster is required
         "500":
           description: Internal Server Error
 
@@ -2613,7 +2731,14 @@ paths:
           description: Internal Server Error
     delete:
       summary: Delete a bean
-      description: Permanently deletes a bean and all its batches.
+      description: |
+        Permanently deletes a bean and all its batches, archived batches
+        included, in a single transaction. Historical shots that reference the
+        deleted batches are preserved with their recorded beanBatchId, workflow,
+        annotations, measurements, and timestamps. Because filtering shots by
+        bean ID resolves through the live batches, such shots may no longer
+        match that filter; read them through their recorded beanBatchId or
+        normal history.
       tags: [Beans]
       parameters:
         - name: id
@@ -3385,6 +3510,7 @@ paths:
     post:
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       summary: Save settings for specific plugin
       description: >
@@ -3394,8 +3520,10 @@ paths:
         is loaded, it is reloaded so the running instance picks up the patch;
         if it is unloaded, the patch is only persisted. The response
         is always redacted and never echoes a submitted credential.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       parameters:
         - name: id
           in: path
@@ -3417,13 +3545,20 @@ paths:
               schema:
                 $ref: '#/components/schemas/PluginSettings'
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3434,10 +3569,13 @@ paths:
       summary: Enable a plugin
       description: >
         Enables and loads the specified plugin.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -3459,13 +3597,20 @@ paths:
                   id:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3476,10 +3621,13 @@ paths:
       summary: Disable a plugin
       description: >
         Disables and unloads the specified plugin.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -3501,13 +3649,20 @@ paths:
                   id:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3530,10 +3685,13 @@ paths:
         bundled plugin is temporary: on the next app start the bundled copy wins
         whenever its version is higher. This path shadows a plugin-declared
         endpoint named "source", the same way /settings does.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -3584,13 +3742,20 @@ paths:
                   error:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3627,10 +3792,13 @@ paths:
       summary: Delete a plugin
       description: >
         Removes a plugin from the system.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -3652,13 +3820,20 @@ paths:
                   id:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3713,10 +3888,13 @@ paths:
         Installing from an arbitrary URL is not supported. Use
         /api/v1/plugins/install/github-release or
         /api/v1/plugins/install/github-branch.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: false
@@ -3729,13 +3907,20 @@ paths:
                   type: string
       responses:
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3764,10 +3949,13 @@ paths:
         Malformed downloaded data and package manifests return HTTP 400 with
         plain-language validation errors, without parser diagnostics or source snippets.
         This includes missing or incorrectly typed release fields and asset entries.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -3800,13 +3988,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3836,10 +4031,13 @@ paths:
         transport exceptions.
         Invalid GitHub commit response structures return HTTP 400 with
         plain-language validation guidance and no response-body snippets.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -3869,13 +4067,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -3902,12 +4107,19 @@ paths:
         installed when the candidate keeps the same permissions or fewer, and
         recorded as a pendingUpdate when it asks for more. One plugin failing
         does not stop the others.
-        After all items are processed, any failure (including partial completion)
-        returns HTTP 500 with a plain-language error. Successful updates are kept.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        After all items are processed, per-item outcomes are returned in the
+        `results` array: `updated`, `alreadyCurrent`, `pendingApproval`, or
+        `failed` with a plain-language `error`. Partial failures no longer
+        produce a blanket 500; only a failure of the check machinery itself does.
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
+        Manual checks answer regardless of the `automaticUpdateCheck`
+        setting, which governs only the app's scheduled checks.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       responses:
         "200":
@@ -3919,20 +4131,41 @@ paths:
                 properties:
                   message:
                     type: string
+                    example: "Plugin update check complete"
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        item:
+                          type: string
+                        status:
+                          type: string
+                          enum: [updated, alreadyCurrent, failed, pendingApproval]
+                        error:
+                          type: string
+                      required: [item, status]
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: The update check could not run or some items failed
+          description: The update check could not run
           content:
             application/json:
               schema:
@@ -3946,10 +4179,13 @@ paths:
         release tag or commit - accepting its added permissions. If the source
         moved since detection, the fetched candidate is refused, recorded as
         the new pendingUpdate and has to be approved again.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [Plugins]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -3971,13 +4207,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4447,7 +4690,16 @@ paths:
   /api/v1/webui/skins:
     get:
       summary: List all installed WebUI skins
-      description: Returns a list of all installed WebUI skins with their metadata
+      description: >
+        Returns every installed WebUI skin with its installed state. `version`
+        is read from the installed skin's own manifest (`skin-manifest.json`,
+        falling back to `manifest.json`), so it describes what is on disk right
+        now, including immediately after `POST /api/v1/webui/skins/update` and
+        after a restart. The route is read-only: it serves the current scan of
+        the installed skins and never contacts GitHub or any other source, never
+        downloads and never installs anything. Checking the configured sources
+        and installing eligible changes is the job of
+        `POST /api/v1/webui/skins/update`.
       tags: [WebUI]
       responses:
         "200":
@@ -4464,7 +4716,12 @@ paths:
   /api/v1/webui/skins/{id}:
     get:
       summary: Get specific WebUI skin details
-      description: Returns details for a specific WebUI skin by ID
+      description: >
+        Returns the installed state of one WebUI skin by ID. `version` is the
+        installed skin's manifest version and is identical to the value this
+        skin has in the `GET /api/v1/webui/skins` list. The route is read-only:
+        it never contacts GitHub or any other source and never installs
+        anything.
       tags: [WebUI]
       parameters:
         - name: id
@@ -4488,10 +4745,13 @@ paths:
       summary: Remove/uninstall a WebUI skin
       description: >
         Removes a user-installed WebUI skin (bundled skins cannot be removed).
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       parameters:
         - name: id
@@ -4515,13 +4775,21 @@ paths:
                   id:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Cannot remove bundled skin, or token is not scoped for extensions:manage
+          description: >-
+            When protection is ON and the token is not scoped for
+            `extensions:manage`, the request is refused; a bundled skin
+            cannot be removed in either mode.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4551,10 +4819,13 @@ paths:
       summary: Set the default WebUI skin
       description: >
         Sets the user's preferred default skin by ID and persists to preferences.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -4586,13 +4857,20 @@ paths:
         "400":
           description: Bad request (missing skinId field)
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4607,10 +4885,13 @@ paths:
       summary: Install skin from GitHub Release
       description: >
         Downloads and installs a WebUI skin from a GitHub Release using the GitHub API.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -4650,13 +4931,20 @@ paths:
         "400":
           description: Bad request (missing repo field)
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4669,10 +4957,13 @@ paths:
       summary: Install skin from GitHub branch
       description: >
         Downloads and installs a WebUI skin from a GitHub branch archive, persisting the branch source for future update checks.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -4711,13 +5002,20 @@ paths:
         "400":
           description: Bad request (missing repo field)
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4730,10 +5028,13 @@ paths:
       summary: Install skin from URL
       description: >
         Downloads and installs a WebUI skin from a direct ZIP URL.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       requestBody:
         required: true
@@ -4766,13 +5067,20 @@ paths:
         "400":
           description: Bad request (missing url field)
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4784,15 +5092,31 @@ paths:
     post:
       summary: Check for skin updates
       description: >
-        Triggers an update check for all skins from their remote sources
-        (GitHub releases, branches). Skins with newer versions available are
-        downloaded and updated. Every item is attempted; any failure, including
-        partial completion, returns HTTP 500 with a plain-language error.
-        Successful updates are retained.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        Resolves the configured sources (GitHub releases, branches and plain
+        URLs) plus every user-installed skin's recorded source, downloads
+        and installs eligible changes, and reports per-item outcomes. This is
+        the only skin API operation that checks the configured sources and
+        recorded user sources for updates and installs eligible changes; the
+        `GET /api/v1/webui/skins` routes only report installed state, while
+        each individual install route (`/install/github-release`,
+        `/install/github-branch`, `/install/url`) installs one explicitly
+        requested source rather than running the batch update check. Every
+        item is attempted, and per-item outcomes are returned in the `results`
+        array: `updated`, `alreadyCurrent`, or `failed` with a plain-language
+        `error`. Partial failures no longer produce a blanket 500; only a
+        failure of the check machinery itself does.
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential, including for a client on the LAN that sends no `Origin`
+        header. A browser `Origin` that is not the device's own origin is
+        refused with 403 in both modes, before any change, and that includes
+        the preflight `OPTIONS` request for this route.
+        A manual check answers regardless of the `automaticUpdateCheck`
+        setting, which governs only the app's own scheduled checks.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       responses:
         "200":
@@ -4805,20 +5129,40 @@ paths:
                   message:
                     type: string
                     example: "Skin update check completed"
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        item:
+                          type: string
+                        status:
+                          type: string
+                          enum: [updated, alreadyCurrent, failed]
+                        error:
+                          type: string
+                      required: [item, status]
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: Update check failed or completed only partially; error contains a plain-language message
+          description: The update check could not run
 
   /api/v1/webui/server/status:
     get:
@@ -4851,10 +5195,13 @@ paths:
       summary: Start the WebUI server
       description: >
         Starts serving the default WebUI skin through the stable port 3000 entry point.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       responses:
         "200":
@@ -4878,13 +5225,20 @@ paths:
                   error:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -4895,10 +5249,13 @@ paths:
       summary: Stop the WebUI server
       description: >
         Stops the WebUI skin server.
-        Requires `Authorization: Bearer <token>` scoped `extensions:manage`
-        (see the extensionsManage security scheme).
+        When protection is ON, this operation needs `Authorization: Bearer
+        <token>` scoped `extensions:manage` (see the extensionsManage
+        security scheme). When protection is OFF (the default), it needs no
+        credential.
       tags: [WebUI]
       security:
+        - {}
         - extensionsManage: []
       responses:
         "200":
@@ -4911,13 +5268,20 @@ paths:
                   message:
                     type: string
         "401":
-          description: Missing, malformed, unknown or revoked bearer token
+          description: >-
+            When protection is ON, the bearer token is missing, malformed,
+            unknown or revoked; the request is refused before any change.
+            Also sends `WWW-Authenticate: Bearer`.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Token is not scoped for extensions:manage
+          description: >-
+            When protection is ON, the token is not scoped for
+            `extensions:manage`; the request is refused before any change.
+            A browser `Origin` that is not the device's own origin is refused
+            with this status in both modes, before any change.
           content:
             application/json:
               schema:
@@ -5496,12 +5860,14 @@ paths:
         recognized files, truncated archives, CRC mismatches, and malformed
         JSON all fail safely with 400.
 
-        Changing the default skin or turning on automatic updates requires
-        `Authorization: Bearer <token>` scoped `extensions:manage`. Without
-        it, every other setting is still imported, but a `defaultSkinId` that
-        differs from the current one and an `automaticUpdateCheck: true` while
-        automatic updates are off are each skipped and reported as a warning
-        in the `settings` section result.
+        While extension management protection is ON, changing the default
+        skin or turning on automatic updates requires `Authorization: Bearer
+        <token>` scoped `extensions:manage`. Without it, every other setting
+        is still imported, but a `defaultSkinId` that differs from the
+        current one and an `automaticUpdateCheck: true` while automatic
+        updates are off are each skipped and reported as a warning in the
+        `settings` section result. When protection is OFF (the default), the
+        import applies both without a token.
       tags: [Data Management]
       parameters:
         - in: query
@@ -5569,6 +5935,14 @@ paths:
                   reason:
                     type: string
                     description: Present as `too_many_entries` only when the ZIP entry-count safety limit is exceeded; absent for other 400 errors.
+        "403":
+          description: >-
+            The browser `Origin` is not the device's own origin; the import is
+            refused whole, in both modes, before the archive is read. The
+            protection-is-ON credential requirement is unaffected: while
+            protection is ON, an unauthorized import skips a gated setting key
+            with a warning instead of refusing the archive, and an authorized
+            import applies it.
         "408":
           description: Import request body stopped arriving for 30 seconds
         "500":
@@ -5612,12 +5986,14 @@ paths:
         are measured in UTF-8 bytes.
 
         A pull (including the pull phase of two_way) imports the target's
-        settings under the same rule as /api/v1/data/import: without a token
-        scoped `extensions:manage` on this request, a `defaultSkinId` that
-        differs from the current one and an `automaticUpdateCheck: true` while
-        automatic updates are off are each skipped and reported as a warning
-        in the `settings` section result. A push sends no token, so the target
-        applies the same rule to the pushed archive.
+        settings under the same rule as /api/v1/data/import. While extension
+        management protection is ON and the request carries no token scoped
+        `extensions:manage`, a `defaultSkinId` that differs from the current
+        one and an `automaticUpdateCheck: true` while automatic updates are
+        off are each skipped and reported as a warning in the `settings`
+        section result; with protection OFF (the default) both apply. A push
+        sends no token, so the target applies its own rule to the pushed
+        archive.
       tags: [Data Management]
       requestBody:
         required: true
@@ -5694,6 +6070,16 @@ paths:
                     type: string
                   message:
                     type: string
+        "403":
+          description: >-
+            A pull or two-way sync that includes the `settings` section is
+            refused, in both modes and before any network request or write,
+            when the browser `Origin` is not the device's own origin. A push
+            and a pull that excludes `settings` do not depend on this check,
+            but a preflight for this operation from an untrusted origin is
+            refused before the body is read, so a browser page on such an
+            origin cannot send a push as a JSON request either; an actual
+            request from a non-browser client is unaffected.
         "408":
           description: Sync request body was not received within 30 seconds
         "413":
@@ -5712,7 +6098,12 @@ paths:
       tags: [System]
       responses:
         "200":
-          description: Successful response
+          description: Successful response. The bound API listener also adds the diagnostic `x-decaid-listener-id` response header; clients must not treat it as a credential or requirement.
+          headers:
+            x-decaid-listener-id:
+              description: Cryptographically random diagnostic identity for this actual listener binding. It changes after a rebind and is not exposed through the API CORS header allowlist.
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -6084,8 +6475,11 @@ paths:
       summary: Submit feedback
       description: |
         Submits user feedback as a GitHub issue. Logs and system info are
-        attached as a private Gist when requested. Requires the app to be
-        built with `--dart-define=GITHUB_FEEDBACK_TOKEN=<token>`.
+        attached as a private Gist when requested. Uses the configured native
+        GitHub PAT when present, otherwise the build-supplied
+        `GITHUB_FEEDBACK_TOKEN`; PAT failures never fall back to another identity
+        and advise replacing or removing the PAT in Advanced Settings. The PAT
+        is never exposed through this API.
         Requires an authenticated Decent account. Stored credentials are verified
         before any Gist upload, GitHub issue creation, or Support message.
         Verification has a 30-second deadline, including credential reads and
@@ -6110,8 +6504,14 @@ paths:
             schema:
               $ref: "#/components/schemas/FeedbackRequest"
       responses:
+        "200":
+          description: GitHub issue created but optional Support linking failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeedbackResponse"
         "201":
-          description: Feedback submitted successfully
+          description: Feedback submitted successfully, with Support linking complete or no Support receipt available
           content:
             application/json:
               schema:
@@ -6384,17 +6784,25 @@ components:
       type: http
       scheme: bearer
       description: >
-        A bearer token scoped `extensions:manage`, required by the plugin and
-        skin management operations even though the rest of the API is
-        unauthenticated. Create one in the app (Decent Account > API access
-        tokens > Create, with "Manage plugins and skins" turned on; it is shown
-        once). For development and automation, supply a random one at launch
-        in the `DECAID_EXTENSIONS_TOKEN` environment variable or with
-        `--extensions-token <value>` (at least 32 characters; other local
-        users can read command-line arguments). Send it as
-        `Authorization: Bearer <token>`.
-        Over plain HTTP the token is not confidential on the local network;
-        use a trusted network until the HTTPS listener (#925) exists.
+        A bearer token scoped `extensions:manage`. It is required only while
+        protection is ON, which is the native `Settings > Security` option
+        "Require authorization for extension management". That option is OFF
+        by default for new installations and upgrades, so these operations
+        are open to any client that can reach the API on the device's
+        network (compatibility mode). Create a token in the app (Decent
+        Account > API access tokens > Create, with "Manage plugins and
+        skins" turned on; it is shown once). For development and automation,
+        supply a random one at launch in the `DECAID_EXTENSIONS_TOKEN`
+        environment variable or with `--extensions-token <value>` (at least
+        32 characters; other local users can read command-line arguments).
+        Send it as `Authorization: Bearer <token>`. An approved plugin that
+        holds `manage.extensions` reaches these operations in process with
+        no token. Independent of the token, a browser `Origin` that is not the
+        device's own origin is refused with 403 in both modes; the API
+        description lists the trusted origins and the requests without an
+        `Origin` header that this check leaves alone. Over plain HTTP the
+        token is not confidential on the local network: HTTPS is proposed in
+        #925 and separate full API authentication in #1135.
   schemas:
     ScaleCommandError:
       type: object
@@ -6678,6 +7086,13 @@ components:
         issueNumber:
           type: integer
           description: Issue number (on success)
+        supportLink:
+          type: string
+          enum: [linked, failed]
+          description: Optional Support-link outcome; omitted when no Support receipt is available
+        warning:
+          type: string
+          description: Safe actionable warning when issue creation succeeded with a secondary failure
         errorMessage:
           type: string
           description: Error message (on failure)
@@ -6855,24 +7270,22 @@ components:
             milk-probe scaffolding lives in `/sensors`, not here.
           items:
             type: string
-            enum: [
-              cupWarmer,
-              integratedScale,
-              ledStrip,
-              stopAtWeight,
-              scaleCalibration,
-              preheat,
-              wakeSchedule,
-            ]
-          example: [
-            cupWarmer,
-            integratedScale,
-            ledStrip,
-            stopAtWeight,
-            scaleCalibration,
-            preheat,
-            wakeSchedule,
-          ]
+            enum:
+              - cupWarmer
+              - integratedScale
+              - ledStrip
+              - stopAtWeight
+              - scaleCalibration
+              - preheat
+              - wakeSchedule
+          example:
+            - cupWarmer
+            - integratedScale
+            - ledStrip
+            - stopAtWeight
+            - scaleCalibration
+            - preheat
+            - wakeSchedule
 
     CupWarmerState:
       type: object
@@ -7011,18 +7424,17 @@ components:
           description: Seconds left in the current settle/average phase
         status:
           type: string
-          enum: [
-            ok,
-            incomplete,
-            noZero,
-            notSettled,
-            badWeight,
-            badDelta,
-            illConditioned,
-            outOfRange,
-            notIsolated,
-            none,
-          ]
+          enum:
+            - ok
+            - incomplete
+            - noZero
+            - notSettled
+            - badWeight
+            - badDelta
+            - illConditioned
+            - outOfRange
+            - notIsolated
+            - none
           description: Result of the last latch attempt (`none` = in progress / not attempted)
 
     ScaleCalibrationCommandRequest:
@@ -7871,7 +8283,7 @@ components:
           enum: ["disabled", "full", "tracking"]
           nullable: true
         webUiPath:
-          description: Set a path on local filesystem, from which REA will serve the webUI. Any value requires a bearer token scoped extensions:manage (see POST /api/v1/settings).
+          description: Set a path on local filesystem, from which REA will serve the webUI. Any value is gated only while extension management protection is ON, and then requires a bearer token scoped extensions:manage (see POST /api/v1/settings). When protection is OFF (the default), no token is needed.
           type: string
           nullable: true
         logLevel:
@@ -7918,7 +8330,15 @@ components:
           nullable: true
           example: "F4:12:FA:5C:3D:8E"
         preferredScaleId:
-          description: Device ID of the preferred scale for auto-connect on startup. When set, REA will automatically connect to this scale when it's discovered during device scan. Session-only USB scale IDs are not persisted as preferences. Set to null to clear the preference.
+          description: >
+            Preferred scale device ID, or usb-hds:any to prefer a serial-less USB
+            Half Decent Scale. A currently discovered serial-less USB HDS attachment
+            ID is normalized to usb-hds:any. Other session-only scale IDs return 400
+            instead of silently leaving the existing preference unchanged. The family
+            selector can be saved without a live device and connects automatically
+            only when a completed scan finds exactly one matching non-auxiliary
+            scale; multiple matches require explicit selection. Stable USB IDs and
+            other scale IDs keep exact-device semantics. Set null to clear.
           type: string
           nullable: true
           example: "AA:BB:CC:DD:EE:FF"
@@ -7928,11 +8348,11 @@ components:
           nullable: true
           example: "plugin:grinder.example:grinder:one"
         defaultSkinId:
-          description: ID of the default WebUI skin to serve. A value other than the current default requires a bearer token scoped extensions:manage (see POST /api/v1/settings).
+          description: 'ID of the default WebUI skin to serve. A value other than the current default is gated only while extension management protection is ON, and then requires a bearer token scoped extensions:manage (see POST /api/v1/settings).'
           type: string
           nullable: true
         automaticUpdateCheck:
-          description: Whether to automatically check for updates. Automatic checks install plugin and skin updates, so setting true while it is off requires a bearer token scoped extensions:manage (see POST /api/v1/settings); turning it off needs none.
+          description: 'Whether to automatically check for updates. Automatic checks install plugin and skin updates, so setting true while it is off is gated only while extension management protection is ON and then requires a bearer token scoped extensions:manage (see POST /api/v1/settings); turning it off needs none.'
           type: boolean
           nullable: true
         chargingMode:
@@ -8021,7 +8441,16 @@ components:
           nullable: true
           example: "F4:12:FA:5C:3D:8E"
         preferredScaleId:
-          description: Device ID of the preferred scale for auto-connect on startup. Session-only USB scale IDs are not persisted as preferences. Returns null if no preferred device is set.
+          description: >
+            Preferred scale device ID or null when unset. A persisted usb-hds:any
+            family preference is presented as the current attachment ID when
+            exactly one protocol-identified serial-less USB HDS is discovered,
+            for compatibility with clients comparing settings and inventory IDs.
+            If none or multiple match, returns usb-hds:any instead. Storage and
+            backup retain the durable family selector; reading settings never
+            changes it or assigns scale ownership. The selector is not a device
+            ID and must not be used in addressed routes. Automatic connection
+            still requires a unique non-auxiliary match after scan completion.
           type: string
           nullable: true
           example: "AA:BB:CC:DD:EE:FF"
@@ -8561,8 +8990,14 @@ components:
       description: |
         Partial-update payload for PUT /api/v1/shots/{id}. Only the fields
         included in the body are changed; all other fields are preserved from
-        the existing record. `measurements`, `createdAt`, and `updatedAt` are
-        not editable and are rejected with 400. The `uploaded_to_decent`,
+        the existing record. `measurements`, `createdAt`, `updatedAt`, and
+        `timestamp` are not editable and are rejected with 400. `timestamp` is
+        the recorded extraction time, not an annotation: any top-level
+        `timestamp` key is refused, including a null or unchanged value. A
+        rejected field rejects the whole body atomically - no annotation, no
+        stored record, no `updatedAt` change, and no `shotUpdated` event - while
+        a `timestamp` key nested in `annotations.extras` is ordinary annotation
+        data. The `uploaded_to_decent`,
         `decent_upload_rejected`, and `visualizerId` keys inside
         annotations.extras are reserved bookkeeping:
         writes confined to them persist without advancing `updatedAt`.
@@ -8635,6 +9070,45 @@ components:
           additionalProperties: true
           deprecated: true
           description: "Legacy response alias mirroring annotations.extras"
+
+    ShotListItem:
+      description: |
+        One item of the GET /api/v1/shots list: a ShotRecordSummary plus three
+        values computed from the shot samples, so a list can show them
+        without a full read of each shot. A shot sample is a sample whose
+        machine state is `espresso` and whose substate is `preinfusion` or
+        `pouring`; heating, preparation and `pouringDone` samples do not count.
+        Each value is null when the shot has no shot sample. Clients that do
+        not know these fields ignore them.
+      allOf:
+        - $ref: "#/components/schemas/ShotRecordSummary"
+        - type: object
+          properties:
+            durationSeconds:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Time in seconds from the earliest to the latest timestamp of
+                the shot samples.
+              example: 28.4
+            peakPressureBar:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Highest finite group pressure of the shot samples, in bar.
+                Null also when no shot sample has a finite pressure.
+              example: 9.1
+            averageFlowMlPerSecond:
+              type: number
+              format: double
+              nullable: true
+              description: |
+                Mean finite machine flow in mL/s over the shot samples whose
+                flow is 0.2 mL/s or more. Null also when no shot sample reaches
+                0.2 mL/s.
+              example: 1.9
 
     ShotSnapshot:
       type: object
@@ -9160,7 +9634,12 @@ components:
         version:
           type: string
           nullable: true
-          description: Skin version
+          description: >
+            Installed version, read from the installed skin's own manifest
+            (`skin-manifest.json`, falling back to `manifest.json`). `null` when
+            the manifest omits it, which clients show as an unknown version.
+            Never inferred from a release tag, `sourceUrl`, `commitHash`, an
+            ETag or Last-Modified header, or `lastChecked`.
           example: "1.2.0"
         isBundled:
           type: boolean
@@ -9203,7 +9682,10 @@ components:
           type: string
           format: date-time
           nullable: true
-          description: When updates were last checked
+          description: >
+            When Decaid last checked this skin's source. It records that a check
+            ran; it does not mean the installed version is current and it is not
+            a remote-version answer.
 
     WakeSchedule:
       type: object
@@ -9909,8 +10391,8 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ShotRecordSummary"
-          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data)
+            $ref: "#/components/schemas/ShotListItem"
+          description: Shot records (measurements excluded for performance — use GET /api/v1/shots/{id} for full data), each with its duration, peak pressure and average flow
         total:
           type: integer
           description: Total number of matching shots

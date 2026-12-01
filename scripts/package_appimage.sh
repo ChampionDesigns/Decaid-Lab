@@ -2,16 +2,16 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 <flutter-bundle> <x86_64|aarch64> <version> <out-dir>" >&2
+  echo "Usage: $0 <flutter-bundle> <x86_64|aarch64> <tag> <out-dir>" >&2
   exit 2
 }
 
 BUNDLE="${1:-}"
 ARCH="${2:-}"
-VERSION="${3:-}"
+TAG="${3:-}"
 OUTDIR="${4:-}"
 
-[ -n "$BUNDLE" ] && [ -n "$ARCH" ] && [ -n "$VERSION" ] && [ -n "$OUTDIR" ] || usage
+[ -n "$BUNDLE" ] && [ -n "$ARCH" ] && [ -n "$TAG" ] && [ -n "$OUTDIR" ] || usage
 case "$ARCH" in
   x86_64 | aarch64) ;;
   *) usage ;;
@@ -33,7 +33,7 @@ ICON="${REPO_ROOT}/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_512.
 DESKTOP="${REPO_ROOT}/linux/packaging/com.decentespresso.decaid-canary.desktop"
 APPRUN="${REPO_ROOT}/linux/packaging/AppRun"
 
-for required in "${BUNDLE}/decaid-canary" "${ICON}" "${DESKTOP}" "${APPRUN}"; do
+for required in "${BUNDLE}/decaid-lab" "${ICON}" "${DESKTOP}" "${APPRUN}"; do
   [ -f "${required}" ] || { echo "missing ${required}" >&2; exit 1; }
 done
 
@@ -74,18 +74,18 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 APPDIR="${WORK_DIR}/Decaid-Lab.AppDir"
-mkdir -p "${APPDIR}/usr/lib/decaid-canary"
-cp -a "${BUNDLE}/." "${APPDIR}/usr/lib/decaid-canary/"
+mkdir -p "${APPDIR}/usr/lib/decaid-lab"
+cp -a "${BUNDLE}/." "${APPDIR}/usr/lib/decaid-lab/"
 install -m 0755 "${APPRUN}" "${APPDIR}/AppRun"
 install -m 0644 "${ICON}" "${APPDIR}/.DirIcon"
 
-OUTPUT="${OUTDIR}/decaid-lab-linux-${ARCH}-${VERSION}.AppImage"
+OUTPUT="${OUTDIR}/decaid-lab-linux-${ARCH}-${TAG}.AppImage"
 export ARCH
 export DEPLOY_GTK_VERSION=3
 export OUTPUT
 (cd "${WORK_DIR}" && linuxdeploy \
   --appdir "${APPDIR}" \
-  --executable "${APPDIR}/usr/lib/decaid-canary/decaid-canary" \
+  --executable "${APPDIR}/usr/lib/decaid-lab/decaid-lab" \
   --desktop-file "${DESKTOP}" \
   --icon-file "${ICON}" \
   --icon-filename "com.decentespresso.decaid-canary" \

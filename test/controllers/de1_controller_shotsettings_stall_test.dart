@@ -357,6 +357,7 @@ void main() {
     controller.defaultWorkflow = _workflow(steamDuration: 16);
     final serial = _QuietSerialDe1();
     final de1 = UnifiedDe1(transport: serial);
+    addTearDown(() => Future<void>.delayed(const Duration(seconds: 1)));
     addTearDown(de1.dispose);
     addTearDown(controller.dispose);
     final defaultsSettled = controller.initSettled.firstWhere(

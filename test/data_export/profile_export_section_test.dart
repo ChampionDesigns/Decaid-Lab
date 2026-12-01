@@ -129,6 +129,66 @@ void main() {
       expect(storage.records, hasLength(2));
     });
 
+    test('overwrite clears metadata that the archive has as null', () async {
+      final storage = MockProfileStorage();
+      final existing = makeProfile(0).copyWith(metadata: {'grinder': 'Niche'});
+      await storage.store(existing);
+      final section = ProfileExportSection(controller: _controller(storage));
+      final archived = makeProfile(0).copyWith(clearMetadata: true).toJson();
+      expect(archived.containsKey('metadata'), isTrue);
+      expect(archived['metadata'], isNull);
+
+      final result = await importSectionJson(
+        section,
+        jsonEncode([archived]),
+        ConflictStrategy.overwrite,
+      );
+
+      expect(result.imported, 1);
+      expect(result.errors, isEmpty);
+      expect(storage.records[existing.id]!.metadata, isNull);
+    });
+
+    test('overwrite restores metadata that the archive has', () async {
+      final storage = MockProfileStorage();
+      final existing = makeProfile(0).copyWith(metadata: {'grinder': 'Niche'});
+      await storage.store(existing);
+      final section = ProfileExportSection(controller: _controller(storage));
+      final archived = makeProfile(0)
+          .copyWith(metadata: {'grinder': 'EG-1', 'clicks': 12})
+          .toJson();
+
+      final result = await importSectionJson(
+        section,
+        jsonEncode([archived]),
+        ConflictStrategy.overwrite,
+      );
+
+      expect(result.imported, 1);
+      expect(storage.records[existing.id]!.metadata, {
+        'grinder': 'EG-1',
+        'clicks': 12,
+      });
+    });
+
+    test('overwrite keeps metadata when the archive row has no metadata '
+        'key', () async {
+      final storage = MockProfileStorage();
+      final existing = makeProfile(0).copyWith(metadata: {'grinder': 'Niche'});
+      await storage.store(existing);
+      final section = ProfileExportSection(controller: _controller(storage));
+      final archived = makeProfile(0).toJson()..remove('metadata');
+
+      final result = await importSectionJson(
+        section,
+        jsonEncode([archived]),
+        ConflictStrategy.overwrite,
+      );
+
+      expect(result.imported, 1);
+      expect(storage.records[existing.id]!.metadata, {'grinder': 'Niche'});
+    });
+
     test('rejects malformed and non-array payloads', () async {
       final storage = MockProfileStorage();
       final section = ProfileExportSection(controller: _controller(storage));

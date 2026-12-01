@@ -95,7 +95,7 @@ BEGIN
             VALUE "InternalName", "Decaid-Lab" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2025-2026 Decent Espresso. Licensed under GPL v3." "\0"
             VALUE "OriginalFilename", "Decaid-Lab.exe" "\0"
-            VALUE "ProductName", "Decide" "\0"
+            VALUE "ProductName", "Decaid Lab" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

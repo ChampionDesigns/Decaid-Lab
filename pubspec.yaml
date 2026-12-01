@@ -45,6 +45,8 @@ dependencies:
   flutter_launcher_icons: ^0.14.3
   uuid: ^4.5.1
   path_provider: ^2.1.5
+  path_provider_linux: ^2.2.2
+  path_provider_windows: ^2.3.0
   archive: ^4.0.7
   equatable: ^2.0.7
   universal_ble:
@@ -162,7 +164,6 @@ dependency_overrides:
 
 dev_dependencies:
   shared_preferences_windows: ^2.4.1
-  path_provider_windows: ^2.3.0
   flutter_test:
     sdk: flutter
 

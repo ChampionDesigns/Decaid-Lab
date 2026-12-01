@@ -24,7 +24,13 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   MockDe1({
     this._deviceId = "MockDe1",
     this._simulationTickInterval = const Duration(milliseconds: 100),
-  });
+    De1HeaterVoltage heaterVoltage = De1HeaterVoltage.v110,
+    this.groupHeadControllerPresent = const bool.fromEnvironment(
+      'MOCK_DE1_GHC',
+    ),
+  }) : _voltage = heaterVoltage;
+
+  bool groupHeadControllerPresent;
 
   /// Wall-clock cadence of the simulation tick. The simulation model still
   /// advances 100ms per tick, so shortening this makes simulated time run
@@ -52,21 +58,25 @@ class MockDe1 implements De1Interface, SimulatedDevice {
 
   Timer? _stateTimer;
 
-  MachineSnapshot _lastSnapshot = MachineSnapshot(
+  static const int _idleSteamTemperature = 150;
+
+  late MachineSnapshot _lastSnapshot = _steadyIdleSnapshot();
+
+  MachineSnapshot _steadyIdleSnapshot() => MachineSnapshot(
     flow: 0,
     state: MachineStateSnapshot(
       state: MachineState.idle,
-      substate: MachineSubstate.pouring,
+      substate: MachineSubstate.idle,
     ),
-    steamTemperature: 0,
+    steamTemperature: _idleSteamTemperature,
     profileFrame: 0,
     targetFlow: 0,
     targetPressure: 0,
-    targetMixTemperature: 0,
-    targetGroupTemperature: 0,
+    targetMixTemperature: _profileTargetTemperature,
+    targetGroupTemperature: _profileTargetTemperature,
     timestamp: clock.now(),
-    groupTemperature: 0,
-    mixTemperature: 0,
+    groupTemperature: _profileTargetTemperature,
+    mixTemperature: _profileTargetTemperature,
     pressure: 0,
   );
 
@@ -108,7 +118,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
       'MOCK_DE1_SERIAL',
       defaultValue: 'mock-de1',
     ),
-    groupHeadControllerPresent: false,
+    groupHeadControllerPresent: groupHeadControllerPresent,
     extra: {},
   );
 
@@ -129,6 +139,9 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     } else if (_currentState == MachineState.hotWater) {
       _simulationType = _SimulationType.hotWater;
       _hotWaterElapsedMs = 0.0;
+    } else if (_currentState == MachineState.steam) {
+      _simulationType = _SimulationType.steam;
+      _steamElapsedMs = 0.0;
     } else if (_currentState == MachineState.skipStep &&
         _simulationType == _SimulationType.espresso &&
         _currentProfile != null) {
@@ -149,6 +162,8 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   Future<void> onConnect() async {
     _connectionState.add(ConnectionState.connected);
     _currentState = MachineState.idle;
+    _simulationType = _SimulationType.idle;
+    _lastSnapshot = _steadyIdleSnapshot();
     _simulateState();
   }
 
@@ -179,13 +194,14 @@ class MockDe1 implements De1Interface, SimulatedDevice {
         case _SimulationType.hotWater:
           newSnapshot = _simulateHotWater();
           break;
+        case _SimulationType.steam:
+          newSnapshot = _simulateSteam();
+          break;
         case _SimulationType.idle:
           if (clock.now().difference(lastIdleSnapshot).inMilliseconds < 500) {
             return;
           }
           lastIdleSnapshot = clock.now();
-          newSnapshot = _simulateIdle();
-        default:
           newSnapshot = _simulateIdle();
       }
       _snapshotStream.add(newSnapshot);
@@ -228,7 +244,10 @@ class MockDe1 implements De1Interface, SimulatedDevice {
       targetMixTemperature: targetTemp,
       targetGroupTemperature: targetTemp,
       profileFrame: 0,
-      steamTemperature: min(_lastSnapshot.steamTemperature + 1, 150),
+      steamTemperature: min(
+        _lastSnapshot.steamTemperature + 1,
+        _idleSteamTemperature,
+      ),
     );
   }
 
@@ -468,6 +487,65 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     );
   }
 
+  double _steamElapsedMs = 0.0;
+  static const double _steamPrepareMs = 500;
+  static const double _steamPuffMs = 1500;
+  static const double _steamTickMs = 100;
+  static const int _steamStartTemperatureDrop = 10;
+
+  MachineSnapshot _simulateSteam() {
+    _steamElapsedMs += _steamTickMs;
+    final settings = _shotSettingsController.value;
+    final steamEndMs = _steamPrepareMs + settings.targetSteamDuration * 1000;
+    if (_steamElapsedMs >= steamEndMs + _steamPuffMs) {
+      _simulationType = _SimulationType.idle;
+      _currentState = MachineState.idle;
+    }
+    final MachineSubstate substate;
+    if (_currentState != MachineState.steam) {
+      substate = MachineSubstate.idle;
+    } else if (_steamElapsedMs < _steamPrepareMs) {
+      substate = MachineSubstate.preparingForShot;
+    } else if (_steamElapsedMs < steamEndMs) {
+      substate = MachineSubstate.pouring;
+    } else {
+      substate = MachineSubstate.puffing;
+    }
+    final targetFlow = substate == MachineSubstate.pouring ? _steamFlow : 0.0;
+    final newFlow =
+        _lastSnapshot.flow + (targetFlow - _lastSnapshot.flow) * 0.35;
+    final targetSteamTemp = settings.targetSteamTemp.toDouble();
+    return MachineSnapshot(
+      timestamp: clock.now(),
+      state: MachineStateSnapshot(state: _currentState, substate: substate),
+      flow: newFlow,
+      pressure: newFlow * 1.5,
+      targetFlow: targetFlow,
+      targetPressure: 0,
+      mixTemperature: _lastSnapshot.mixTemperature,
+      groupTemperature: _lastSnapshot.groupTemperature,
+      targetMixTemperature: _lastSnapshot.targetMixTemperature,
+      targetGroupTemperature: _lastSnapshot.targetGroupTemperature,
+      profileFrame: 0,
+      steamTemperature: _steamTemperature(substate, targetSteamTemp),
+    );
+  }
+
+  int _steamTemperature(MachineSubstate substate, double target) {
+    final current = _lastSnapshot.steamTemperature;
+    final pourStarted =
+        substate == MachineSubstate.pouring &&
+        _steamElapsedMs - _steamTickMs < _steamPrepareMs;
+    if (pourStarted) {
+      return max(0, current - _steamStartTemperatureDrop);
+    }
+    return _calculateTemperature(
+      current: current.toDouble(),
+      target: target,
+      rate: 2,
+    ).toInt();
+  }
+
   MachineSnapshot _fallbackEspressoSimulation(MachineSubstate substate) {
     return MachineSnapshot(
       timestamp: clock.now(),
@@ -632,6 +710,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
 
     _currentProfile = profile;
     _targetVolumeCountStart = profile.targetVolumeCountStart;
+    _tankTempThreshold = profile.tankTemperature.round();
 
     if (profile.steps.isNotEmpty) {
       _profileTargetTemperature = profile.steps.first.temperature;
@@ -654,8 +733,12 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     _profileStepElapsedTime = 0.0;
   }
 
+  int _refillLevel = 5;
+
   @override
-  Future<void> setRefillLevel(int newRefillLevel) async {}
+  Future<void> setRefillLevel(int newRefillLevel) async {
+    _refillLevel = newRefillLevel;
+  }
 
   final BehaviorSubject<De1ShotSettings> _shotSettingsController =
       BehaviorSubject.seeded(
@@ -683,7 +766,10 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   @override
   Stream<De1WaterLevels> get waterLevels =>
       Stream.periodic(Duration(seconds: 1), (_) {
-        return De1WaterLevels(currentLevel: 50.0, refillLevel: 5.0);
+        return De1WaterLevels(
+          currentLevel: 50.0,
+          refillLevel: _refillLevel.toDouble(),
+        );
       });
 
   final BehaviorSubject<ConnectionState> _connectionState =
@@ -739,29 +825,39 @@ class MockDe1 implements De1Interface, SimulatedDevice {
     _flushFlow = newFlow;
   }
 
+  double _flushTimeout = 10.0;
   @override
-  Future<void> setFlushTimeout(double newTimeout) async {}
+  Future<void> setFlushTimeout(double newTimeout) async {
+    _flushTimeout = newTimeout;
+  }
 
   @override
   Future<double> getFlushTimeout() async {
-    return 10.0;
+    return _flushTimeout;
   }
 
+  double _flushTemperature = 25.0;
   @override
   Future<double> getFlushTemperature() async {
-    return 25.0;
+    return _flushTemperature;
   }
 
   @override
-  Future<void> setFlushTemperature(double newTemp) async {}
+  Future<void> setFlushTemperature(double newTemp) async {
+    _flushTemperature = newTemp;
+  }
+
+  int _tankTempThreshold = 20;
 
   @override
   Future<int> getTankTempThreshold() async {
-    return 20;
+    return _tankTempThreshold;
   }
 
   @override
-  Future<void> setTankTempThreshold(int temp) async {}
+  Future<void> setTankTempThreshold(int temp) async {
+    _tankTempThreshold = temp;
+  }
 
   @override
   Stream<bool> get ready => Stream.value(true);
@@ -929,7 +1025,7 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   @override
   Future<void> sendUserPresent() async {}
 
-  De1HeaterVoltage _voltage = De1HeaterVoltage.v110;
+  De1HeaterVoltage _voltage;
   @override
   Future<De1HeaterVoltage> getHeaterVoltage() async {
     return _voltage;

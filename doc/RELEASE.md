@@ -21,6 +21,38 @@ Signing exceptions:
   choice before installation. There is no TestFlight/App Store upload.
 - **Windows/Linux:** unsigned.
 
+## 0.9.3 upgrade: extension-management protection becomes opt-in
+
+Decaid 0.9.2 gated plugin and skin management on an `extensions:manage` API
+token for every caller. 0.9.3 reverses that default: the management API is open
+again to any client that can reach the device, including other machines on the
+LAN such as Home Assistant and MCP clients, and the token gate now sits behind a
+native **Settings → Security → "Require authorization for extension
+management"** switch that ships **OFF** for new installations **and** for
+upgrades.
+
+The 0.9.3 release notes have to lead with this, in this order:
+
+1. **What changed.** Upgrading removes the always-on protection 0.9.2 shipped,
+   in both new and existing installations.
+2. **What it means while the switch is off.** Anyone who can reach the
+   management API on the device's network, or a plugin allowed to call it, can
+   install, modify, approve and remove extensions, approve permission
+   escalations and change extension settings. It is an explicit compatibility
+   tradeoff, not a security claim.
+3. **What to do.** Open Settings → Security, turn the switch on for a shared or
+   café device, and restrict network access to the device. The café hardening
+   and provisioning guide is
+   [github.com/decentespresso/decaid/issues/1192](https://github.com/decentespresso/decaid/issues/1192)
+   and is forthcoming.
+4. **What is separate.** The switch covers extension management only. Tokens
+   travel over plain HTTP on port 8080, so they are readable on a hostile LAN;
+   HTTPS is issue #925 and optional full REST/WS authentication is issue #1135.
+
+`fastlane/metadata/en-US/release_notes.txt` carries the same points for the App
+Store listing. The reference text is `doc/Api.md` ("Extension management
+authorization") and `doc/Plugins.md` ("Authorization").
+
 ## Creating a Release
 
 Decaid Lab uses git tags to trigger automatic releases. When you push a tag,
@@ -39,16 +71,26 @@ Each tagged release attaches these files:
 
 | Platform | Artifact | Install |
 | --- | --- | --- |
-| macOS (Intel + Apple Silicon) | `decaid-lab-macos-<version>.dmg` | Open the DMG and drag Decaid Lab to Applications. Unsigned; right-click > Open on first launch. |
-| macOS (portable) | `decaid-lab-macos-<version>.zip` | Extract and run `Decaid Lab.app`. |
-| Windows x64 | `decaid-lab-windows-x64-<version>.zip` | Extract the whole ZIP and run `Decaid-Lab.exe`. Portable and unsigned; the VC++ runtime is bundled. |
-| Linux x86_64 | `decaid-lab-linux-x86_64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
-| Linux ARM64 | `decaid-lab-linux-aarch64-<version>.AppImage` | `chmod +x` and run. No installation needed. |
-| Linux portable | `decaid-lab-linux-x64-<version>.tar.gz`, `decaid-lab-linux-arm64-<version>.tar.gz` | Extract and run `decaid-canary` from the bundle directory. |
-| Android | `decaid-lab-android-<version>.apk` | Install directly; it is signed with the canary key. |
-| iOS | `decaid-lab-ios-unsigned-<version>.ipa` | Sign with your own provisioning profile before installing. |
+| macOS (Intel + Apple Silicon) | `decaid-lab-macos-<tag>.dmg` | Open the DMG and drag Decaid Lab to Applications. Unsigned; right-click > Open on first launch. |
+| macOS (portable) | `decaid-lab-macos-<tag>.zip` | Extract and run `Decaid Lab.app`. |
+| Windows x64 | `decaid-lab-windows-x64-<tag>.zip` | Extract the whole ZIP and run `Decaid-Lab.exe`. Portable and unsigned; the VC++ runtime is bundled. |
+| Linux x86_64 | `decaid-lab-linux-x86_64-<tag>.AppImage` | `chmod +x` and run. No installation needed. |
+| Linux ARM64 | `decaid-lab-linux-aarch64-<tag>.AppImage` | `chmod +x` and run. No installation needed. |
+| Linux portable | `decaid-lab-linux-x64-<tag>.tar.gz`, `decaid-lab-linux-arm64-<tag>.tar.gz` | Extract and run `decaid-lab` from the bundle directory. |
+| Android | `decaid-lab-android-<tag>.apk` | Install directly; it is signed with the canary key. |
+| iOS | `decaid-lab-ios-unsigned-<tag>.ipa` | Sign with your own provisioning profile before installing. |
 
-All files are covered by `decaid-lab-<version>-SHA256SUMS.txt` in the release.
+`<tag>` is the full git tag, including its leading `v`: tag `v0.9.4` publishes
+`decaid-lab-android-v0.9.4.apk`, `decaid-lab-macos-v0.9.4.zip`, `decaid-lab-macos-v0.9.4.dmg`,
+`decaid-lab-windows-x64-v0.9.4.zip`, `decaid-lab-linux-x64-v0.9.4.tar.gz`,
+`decaid-lab-linux-x86_64-v0.9.4.AppImage`, `decaid-lab-linux-arm64-v0.9.4.tar.gz`,
+`decaid-lab-linux-aarch64-v0.9.4.AppImage` and `decaid-lab-ios-unsigned-v0.9.4.ipa`; a beta tag keeps
+the whole tag, so `v0.9.4-beta.1` publishes `decaid-lab-macos-v0.9.4-beta.1.zip`. Only filenames carry
+the tag: release titles, app versions and channel selection keep the bare `MAJOR.MINOR.PATCH`
+version. Releases published before this change kept the bare version in their filenames; those assets
+are not renamed and stay downloadable from their own tag.
+
+All files are covered by `decaid-lab-<tag>-SHA256SUMS.txt` in the release.
 
 Every file also ships as a `-latest` alias (`decaid-lab-android-latest.apk`,
 `decaid-lab-macos-latest.dmg`, `decaid-lab-linux-x86_64-latest.AppImage`, ...), so
@@ -56,31 +98,43 @@ Every file also ships as a `-latest` alias (`decaid-lab-android-latest.apk`,
 always points at the newest stable release. The aliases are covered by
 `decaid-lab-latest-SHA256SUMS.txt`.
 
+For the move from the old name, every alias also ships under the old
+`decaid-canary-` prefix (`decaid-canary-macos-latest.zip`, ...), covered by
+`decaid-canary-latest-SHA256SUMS.txt`, so the `/releases/latest/download/decaid-canary-*-latest.*`
+links of the 0.8.31 README keep working. Keep the old names in every release up
+to and including the first stable release after v0.8.31 that `release.yml`
+publishes as Latest; that is the first such release to ship the old names
+again, so users of the old links reach it. The next release after it may stop
+them: remove `LEGACY_PREFIX` from
+`scripts/create_release_aliases.sh`, the old manifest from `release.yml`, and
+the old set from `scripts/test_release_aliases.sh`.
+
 ### Verifying checksums
 
 ```bash
 # macOS / Linux
-curl -sL -O https://github.com/ChampionDesigns/Decaid-Lab/releases/download/v<version>/decaid-lab-<version>-SHA256SUMS.txt
-shasum -a 256 -c decaid-lab-<version>-SHA256SUMS.txt --ignore-missing
+curl -sL -O https://github.com/ChampionDesigns/Decaid-Lab/releases/download/<tag>/decaid-lab-<tag>-SHA256SUMS.txt
+shasum -a 256 -c decaid-lab-<tag>-SHA256SUMS.txt --ignore-missing
 # download every artifact into the same directory first, or use --ignore-missing
 ```
 
 ```powershell
 # Windows PowerShell
-curl.exe -L -O https://github.com/ChampionDesigns/Decaid-Lab/releases/download/v<version>/decaid-lab-<version>-SHA256SUMS.txt
-Get-FileHash decaid-lab-windows-x64-<version>.zip -Algorithm SHA256
+curl.exe -L -O https://github.com/ChampionDesigns/Decaid-Lab/releases/download/<tag>/decaid-lab-<tag>-SHA256SUMS.txt
+Get-FileHash decaid-lab-windows-x64-<tag>.zip -Algorithm SHA256
 # compare the hash against the manifest entry
 ```
 
 ### AppImage notes
 
 - Optional desktop integration (menu entry, icon) is handled by AppImageLauncher or `appimaged` when installed; the AppImage itself always runs standalone.
-- On systems without FUSE, run `./decaid-lab-linux-<arch>-<version>.AppImage --appimage-extract-and-run` instead.
+- On systems without FUSE, run `./decaid-lab-linux-<arch>-<tag>.AppImage --appimage-extract-and-run` instead.
 - Removal is deleting the file; the app stores its data under `~/.local/share` (or `$XDG_DATA_HOME`).
+- The program file is `decaid-lab`. At its first start, it moves data from an old `~/.local/share/decaid-canary` folder to `~/.local/share/com.decentespresso.decaid-canary` when only the old folder holds data.
 
 ### Windows notes
 
-The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decide`, not in the extraction folder, so deleting the extracted folder does not remove them.
+The Windows build is unsigned, so a clean machine may show an unknown-publisher warning when `Decaid-Lab.exe` is first launched. There is no installer; the ZIP is portable. Decaid Lab stores user data and logs under `%APPDATA%\net.tadel\Decaid Lab`, not in the extraction folder, so deleting the extracted folder does not remove them. At its first start, Decaid Lab moves the data of an earlier Decide build from `%APPDATA%\net.tadel\Decide` to that folder; close Decide before you start Decaid Lab. The skin keeps its web storage (WebView2 user data folder) in `%APPDATA%\net.tadel\Decaid Lab\WebView2`. At the first start, Decaid Lab moves a `Decide.exe.WebView2` folder that it finds next to `Decaid-Lab.exe` into it, so extract Decaid Lab into the folder that holds `Decide.exe`, or move `Decide.exe.WebView2` next to `Decaid-Lab.exe` first. Delete the old `Decide.exe` only after the first start.
 
 ### macOS notes
 
@@ -93,7 +147,7 @@ there is no Sparkle auto-update in the canary fork. Decaid Lab.app keeps the bun
 
 `Create Release` also accepts `workflow_dispatch`, which builds every platform job and then stops: `create-release` is guarded by `if: github.event_name == 'push'`, so a dispatch never creates a release or uploads assets to one. This is the way to validate a change to the workflow itself, or a new action/runtime version, without cutting a tag.
 
-Dispatch it on the branch that contains the workflow change and pass an optional `version` label (default `0.0.0-dryrun`) used only in the artifact filenames:
+Dispatch it on the branch that contains the workflow change and pass an optional `version` label (default `0.0.0-dryrun`). The job synthesizes the tag by prefixing `v` when the label does not already have one, so the dry run produces the same filenames a tag push would:
 
 ```bash
 gh workflow run "Create Release" --ref <branch> -f version=0.0.0-dryrun
@@ -194,3 +248,14 @@ Android CI requires the `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, and
 `ANDROID_KEY_PASSWORD` GitHub Actions secrets. There is no Apple certificate,
 provisioning profile, TestFlight/App Store Connect credential, or Sparkle EdDSA
 key in CI.
+
+## DE1 firmware validation scope (#1103)
+
+Release validation notes must distinguish the managed firmware no-replay policy
+from raw firmware writes, which may still reconnect and replay once after a BLE
+timeout. The #1103 Android BLE/ESP32 emulator checks used synthetic faults after
+successful real writes; physical DE1 firmware flashing and naturally lost
+acknowledgements remain unverified. Do not describe emulator results as proof of
+production bootloader safety. Physical DE1 checks require separate operator
+authorisation. See the [policy rationale, proposed raw-write follow-up and
+validation limits](plans/archive/1103-firmware-write-replay/README.md).

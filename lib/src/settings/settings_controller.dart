@@ -12,6 +12,8 @@ import 'package:reaprime/src/services/telemetry/telemetry_service.dart';
 
 import 'settings_service.dart';
 
+final _log = Logger('Settings');
+
 class SettingsController with ChangeNotifier {
   SettingsController(this._settingsService);
 
@@ -49,6 +51,9 @@ class SettingsController with ChangeNotifier {
 
   bool _automaticUpdateCheck = true;
 
+  bool _requireExtensionManagementAuthorization = true;
+  Future<void> _extensionManagementAuthorizationOps = Future.value();
+
   UpdateChannel _updateChannel = UpdateChannel.stable;
 
   bool _telemetryConsent = false;
@@ -72,9 +77,11 @@ class SettingsController with ChangeNotifier {
   bool _shotUploadStepSeen = false;
   bool _shotUploadOptIn = false;
   bool? _shotUploadPendingDecision;
+  bool? _shotUploadRecordedAnswer;
   bool _androidWarningDismissed = false;
   bool _showSkinExitInstructions = true;
   bool _enableSimulatedWebViews = false;
+  bool _mockDe1GhcPresent = false;
 
   final Map<FeatureFlag, bool> _featureFlags = {};
   Future<void> _featureFlagSave = Future.value();
@@ -97,6 +104,8 @@ class SettingsController with ChangeNotifier {
   String? get preferredGrinderDeviceId => _preferredGrinderDeviceId;
   String get defaultSkinId => _defaultSkinId;
   bool get automaticUpdateCheck => _automaticUpdateCheck;
+  bool get requireExtensionManagementAuthorization =>
+      _requireExtensionManagementAuthorization;
   UpdateChannel get updateChannel => _updateChannel;
   bool get telemetryConsent => _telemetryConsent;
   bool get telemetryPromptShown => _telemetryPromptShown;
@@ -114,10 +123,12 @@ class SettingsController with ChangeNotifier {
   bool get shotUploadStepSeen => _shotUploadStepSeen;
   bool get shotUploadOptIn => _shotUploadOptIn;
   bool? get shotUploadPendingDecision => _shotUploadPendingDecision;
+  bool? get shotUploadRecordedAnswer => _shotUploadRecordedAnswer;
   bool get accountStepSeen => _accountStepSeen;
   bool get androidWarningDismissed => _androidWarningDismissed;
   bool get showSkinExitInstructions => _showSkinExitInstructions;
   bool get enableSimulatedWebViews => _enableSimulatedWebViews;
+  bool get mockDe1GhcPresent => _mockDe1GhcPresent;
 
   bool isFeatureFlagEnabled(FeatureFlag flag) =>
       _featureFlags[flag] ?? defaultFeatureFlagValues[flag]!;
@@ -125,6 +136,7 @@ class SettingsController with ChangeNotifier {
   set telemetryService(TelemetryService service) => _telemetryService = service;
 
   Future<void> loadSettings() async {
+    await currentRequireExtensionManagementAuthorization();
     _themeMode = await _settingsService.themeMode();
     _gatewayMode = await _settingsService.gatewayMode();
     _logLevel = await _settingsService.logLevel();
@@ -168,10 +180,13 @@ class SettingsController with ChangeNotifier {
     _shotUploadOptIn = await _settingsService.shotUploadOptIn();
     _shotUploadPendingDecision = await _settingsService
         .shotUploadPendingDecision();
+    _shotUploadRecordedAnswer = await _settingsService
+        .shotUploadRecordedAnswer();
     _androidWarningDismissed = await _settingsService.androidWarningDismissed();
     _showSkinExitInstructions = await _settingsService
         .showSkinExitInstructions();
     _enableSimulatedWebViews = await _settingsService.enableSimulatedWebViews();
+    _mockDe1GhcPresent = await _settingsService.mockDe1GhcPresent();
 
     for (final flag in FeatureFlag.values) {
       final stored = await _settingsService.featureFlag(flag);
@@ -370,6 +385,45 @@ class SettingsController with ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> currentRequireExtensionManagementAuthorization() {
+    final read = _extensionManagementAuthorizationOps.then((_) async {
+      bool stored;
+      try {
+        stored = await _settingsService
+            .requireExtensionManagementAuthorization();
+      } catch (error, stackTrace) {
+        _log.warning(
+          'Reading requireExtensionManagementAuthorization failed; keeping '
+          'extension management protected',
+          error,
+          stackTrace,
+        );
+        stored = true;
+      }
+      if (stored != _requireExtensionManagementAuthorization) {
+        _requireExtensionManagementAuthorization = stored;
+        notifyListeners();
+      }
+      return stored;
+    });
+    _extensionManagementAuthorizationOps = read.then(
+      (_) {},
+      onError: (Object _) {},
+    );
+    return read;
+  }
+
+  Future<void> setRequireExtensionManagementAuthorization(bool value) {
+    final write = _extensionManagementAuthorizationOps.then((_) async {
+      if (value == _requireExtensionManagementAuthorization) return;
+      await _settingsService.setRequireExtensionManagementAuthorization(value);
+      _requireExtensionManagementAuthorization = value;
+      notifyListeners();
+    });
+    _extensionManagementAuthorizationOps = write.catchError((Object _) {});
+    return write;
+  }
+
   Future<void> setUpdateChannel(UpdateChannel channel) async {
     if (channel == _updateChannel) return;
     _updateChannel = channel;
@@ -471,6 +525,29 @@ class SettingsController with ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> resetOnboardingPresentationProgress() async {
+    await _settingsService.setOnboardingCompleted(false);
+    await _settingsService.setAccountStepSeen(false);
+    await _settingsService.setAndroidWarningDismissed(false);
+    await _settingsService.setShotUploadStepSeen(false);
+    _onboardingCompleted = false;
+    _accountStepSeen = false;
+    _androidWarningDismissed = false;
+    _shotUploadStepSeen = false;
+    notifyListeners();
+  }
+
+  Future<void> requestOnboardingReplay() async {
+    await _settingsService.setOnboardingReplayRequested(true);
+  }
+
+  Future<bool> consumeOnboardingReplayRequest() async {
+    if (!await _settingsService.onboardingReplayRequested()) return false;
+    await resetOnboardingPresentationProgress();
+    await _settingsService.setOnboardingReplayRequested(false);
+    return true;
+  }
+
   Future<void> setOnboardingCompleted(bool value) async {
     if (value == _onboardingCompleted) return;
     _onboardingCompleted = value;
@@ -505,6 +582,7 @@ class SettingsController with ChangeNotifier {
   Future<void> setShotUploadDecision(bool value) async {
     await _settingsService.setShotUploadDecision(value);
     _shotUploadPendingDecision = value;
+    _shotUploadRecordedAnswer = value;
     _shotUploadStepSeen = true;
     _shotUploadOptIn = value;
     notifyListeners();
@@ -541,6 +619,13 @@ class SettingsController with ChangeNotifier {
     if (value == _enableSimulatedWebViews) return;
     _enableSimulatedWebViews = value;
     await _settingsService.setEnableSimulatedWebViews(value);
+    notifyListeners();
+  }
+
+  Future<void> setMockDe1GhcPresent(bool value) async {
+    if (value == _mockDe1GhcPresent) return;
+    _mockDe1GhcPresent = value;
+    await _settingsService.setMockDe1GhcPresent(value);
     notifyListeners();
   }
 

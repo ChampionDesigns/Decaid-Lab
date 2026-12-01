@@ -10,6 +10,8 @@ import 'package:reaprime/src/settings/settings_controller.dart';
 import 'package:reaprime/src/settings/settings_service.dart';
 import 'package:reaprime/src/debug_feature/debug_item_list_view.dart';
 import 'package:reaprime/src/services/foreground_service.dart';
+import 'package:reaprime/src/services/github_credentials.dart';
+import 'package:reaprime/src/settings/github_token_section.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
 import 'dart:io';
@@ -19,11 +21,12 @@ import 'package:reaprime/src/settings/gateway_mode_info_dialog.dart';
 import 'package:reaprime/src/skin_feature/simulated_webview_device.dart';
 
 class AdvancedPage extends StatelessWidget {
-  const AdvancedPage({super.key, required this.controller});
+  const AdvancedPage({super.key, required this.controller, this.credentials});
 
   static const routeName = '/advanced';
 
   final SettingsController controller;
+  final GithubCredentialProvider? credentials;
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +65,6 @@ class AdvancedPage extends StatelessWidget {
                 ),
               ),
               const SettingsDivider(),
-
               SettingsTile(
                 icon: Icons.settings_remote_outlined,
                 label: 'Gateway Mode',
@@ -226,6 +228,17 @@ class AdvancedPage extends StatelessWidget {
                     ),
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: ShadSwitch(
+                  value: controller.mockDe1GhcPresent,
+                  onChanged: controller.setMockDe1GhcPresent,
+                  label: const Text('Mock DE1: GHC on'),
+                ),
+              ),
               if (Platform.isMacOS ||
                   Platform.isWindows ||
                   Platform.isLinux) ...[
@@ -298,9 +311,68 @@ class AdvancedPage extends StatelessWidget {
                     exit(0);
                   },
                 ),
+              const SettingsDivider(),
+              ListTile(
+                key: const Key('advanced-reset-onboarding'),
+                leading: const Icon(Icons.restart_alt),
+                title: const Text('Reset onboarding'),
+                subtitle: const Text(
+                  'Run the setup screens again on the next cold launch. Your '
+                  'account, consent, plugins, devices, skins and data are kept.',
+                ),
+                onTap: () => _confirmOnboardingReset(context),
+              ),
+              if (credentials != null) ...[
+                const SettingsDivider(),
+                GithubTokenSection(credentials: credentials!),
+              ],
             ],
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _confirmOnboardingReset(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset onboarding?'),
+        content: const Text(
+          'Setup screens will run on the next cold launch of Decaid Lab. Your '
+          'account, consent choices, plugins, devices, skins, profiles and data '
+          'are kept, and this session keeps running until you close the app.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('advanced-reset-onboarding-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            key: const Key('advanced-reset-onboarding-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Reset onboarding'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await controller.requestOnboardingReplay();
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not save the onboarding reset. Try again.'),
+        ),
+      );
+      return;
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Setup screens will run on the next cold launch.'),
       ),
     );
   }

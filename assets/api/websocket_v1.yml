@@ -125,6 +125,12 @@ channels:
       instance swap — see MachineSnapshot. Commands are delivered to the machine
       the socket is currently bound to, not the one present when the socket was
       opened.
+      For UnifiedDe1 transports, state info, DE1/Bengle shot samples, shot
+      settings, water levels and MMR notification frames are mirrored once at
+      BLE/serial ingress, independently of typed subscribers. Initial reads,
+      replayed values, serial settings seeds and local settings writes do not
+      emit notify frames. Firmware-map and calibration notifications retain
+      typed-only delivery. Raw command read/write receipts are unchanged.
     address: ws/v1/machine/raw
     messages:
       machineRawMessage:
@@ -167,7 +173,10 @@ channels:
     description: >
       Outgoing messages from Decent plugins. Plugin and endpoint IDs are opaque
       URI path components: clients percent-encode each once, and the route
-      decodes each once before lookup and subscription matching.
+      decodes each once before lookup and subscription matching. A new
+      connection first receives the last payload that the loaded plugin emitted
+      on that endpoint, if any, then each live emit. A plugin reload or a
+      settings change through the REST API drops the stored payload.
     address: ws/v1/plugins/{id}/{endpoint}
     parameters:
       id:
@@ -237,6 +246,12 @@ channels:
       - `{"command": "install"}` — on Android: auto-check if needed, then
         download + launch the system installer. On other platforms this is not
         supported and replies with a transient `{"error", "url"}`.
+        Android installation authorization is checked before metadata checks or
+        downloading. If missing, only the requesting client receives
+        `{"error":"Installation requires approval on the Android device",
+        "reason":"local_approval_required"}`. No settings activity, download,
+        global state change or rejection broadcast occurs. The client must
+        explicitly retry after permission is granted locally.
       Command-level problems (unknown command, unsupported platform or
       externally managed build) come back as a direct `{"error": ...}` reply;
       operational outcomes (download/install progress and failures) flow
@@ -246,6 +261,8 @@ channels:
         $ref: '#/components/messages/UpdateState'
       updateCommand:
         $ref: '#/components/messages/UpdateCommand'
+      updateRejection:
+        $ref: '#/components/messages/UpdateRejection'
 
 operations:
   machineSnapshot:
@@ -336,6 +353,7 @@ operations:
       $ref: '#/channels/Update'
     messages:
       - $ref: '#/channels/Update/messages/updateState'
+      - $ref: '#/channels/Update/messages/updateRejection'
   updateCommand:
     action: send
     channel:
@@ -464,6 +482,12 @@ components:
       summary: Command sent by the client to check for or install an app update.
       payload:
         $ref: '#/components/schemas/UpdateCommand'
+    UpdateRejection:
+      name: UpdateRejection
+      title: Update command rejected
+      summary: Transient reply sent only to the requesting connection.
+      payload:
+        $ref: '#/components/schemas/UpdateRejection'
   schemas:
     Error:
       type: object
@@ -520,6 +544,21 @@ components:
         command:
           type: string
           enum: [check, install]
+    UpdateRejection:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        reason:
+          type: string
+          enum: [local_approval_required]
+        url:
+          type: string
+          format: uri
+      examples:
+        - error: Installation requires approval on the Android device
+          reason: local_approval_required
     ConnectionError:
       type: object
       required: [kind, severity, timestamp, message]
@@ -709,7 +748,8 @@ components:
               enum: [advance, stop, abort, terminal, finalize]
               description: >
                 advance = profile moved to the next step; stop = pour ended;
-                abort = shot blocked before it ran; terminal = abnormal end
+                abort = shot blocked or cancelled before extraction (no scale, or no
+                confirmed scale zero by the time flow started); terminal = abnormal end
                 (error/disconnect); finalize = post-stop settling window
                 closed (not why the shot stopped).
             reason:
@@ -717,8 +757,8 @@ components:
               description: >
                 OPEN SET — tolerate unknown values from newer builds. Known:
                 targetWeight, targetVolume, apiStop, appStop, machineEnded,
-                profileAdvance, profileSkip, noScale, error, disconnected,
-                stoppingBackstop.
+                profileAdvance, profileSkip, noScale, tareUnconfirmed, error,
+                disconnected, stoppingBackstop.
             details:
               type: string
               nullable: true
@@ -1163,6 +1203,8 @@ components:
             restriction. A preferred scale sighting requests scan termination;
             connection begins only after successful teardown, without restarting
             exhaustive discovery. Ineligible requests retain full explicit scans.
+            The usb-hds:any family preference always waits for scan completion
+            to detect multiple matching scales.
             Failed or uncertain BLE teardown never starts an early connection.
             If an early-stop request fails but the scan later completes normally
             with BLE ownership released, normal post-scan connection policy applies.

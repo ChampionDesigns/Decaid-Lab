@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version label used in dry-run artifact names'
+        description: 'Version or tag used in dry-run artifact names (a missing v prefix is added)'
         type: string
         default: '0.0.0-dryrun'
         required: false
@@ -33,10 +33,14 @@ jobs:
         id: meta
         run: |
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
-            if [ -z "$VERSION" ]; then VERSION="0.0.0-dryrun"; fi
-            TAG=""
-            echo "Dry run: building $VERSION without publishing" >&2
+            INPUT="${{ inputs.version }}"
+            if [ -z "$INPUT" ]; then INPUT="0.0.0-dryrun"; fi
+            case "$INPUT" in
+              v*) TAG="$INPUT" ;;
+              *) TAG="v$INPUT" ;;
+            esac
+            VERSION="${TAG#v}"
+            echo "Dry run: building $VERSION as $TAG without publishing" >&2
           else
             TAG="${GITHUB_REF#refs/tags/}"
             case "$TAG" in
@@ -129,18 +133,18 @@ jobs:
           test -n "$ANDROID_KEY_PASSWORD"
           ./flutter_with_commit.sh build apk --release
 
-      - name: Rename APK with version
+      - name: Rename APK with release tag
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           test -f "$APK"
           mv "$APK" \
-             build/app/outputs/flutter-apk/decaid-lab-android-${{ needs.release-metadata.outputs.version }}.apk
+             build/app/outputs/flutter-apk/decaid-lab-android-${{ needs.release-metadata.outputs.tag }}.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v7
         with:
           name: android-apk
-          path: build/app/outputs/flutter-apk/decaid-lab-android-${{ needs.release-metadata.outputs.version }}.apk
+          path: build/app/outputs/flutter-apk/decaid-lab-android-${{ needs.release-metadata.outputs.tag }}.apk
 
   build-macos:
     needs: release-metadata
@@ -183,7 +187,7 @@ jobs:
       - name: Create release ZIP
         run: |
           cd build/macos/Build/Products/Release
-          ditto -c -k --keepParent "Decaid Lab.app" ../../../../../decaid-lab-macos-${{ needs.release-metadata.outputs.version }}.zip
+          ditto -c -k --keepParent "Decaid Lab.app" ../../../../../decaid-lab-macos-${{ needs.release-metadata.outputs.tag }}.zip
 
       # ---- DMG (unsigned) ----
       - name: Create DMG
@@ -198,12 +202,12 @@ jobs:
             -volname "Decaid Lab" \
             -srcfolder "$DMG_STAGE" \
             -ov -format UDZO \
-            decaid-lab-macos-${{ needs.release-metadata.outputs.version }}.dmg
+            decaid-lab-macos-${{ needs.release-metadata.outputs.tag }}.dmg
 
       - name: Verify DMG contents and launch
         run: |
           set -euo pipefail
-          DMG="decaid-lab-macos-${{ needs.release-metadata.outputs.version }}.dmg"
+          DMG="decaid-lab-macos-${{ needs.release-metadata.outputs.tag }}.dmg"
           MOUNT="$RUNNER_TEMP/dmg-mount"
           rm -rf "$MOUNT"
           mkdir -p "$MOUNT"
@@ -219,8 +223,8 @@ jobs:
         with:
           name: macos-app
           path: |
-            decaid-lab-macos-${{ needs.release-metadata.outputs.version }}.zip
-            decaid-lab-macos-${{ needs.release-metadata.outputs.version }}.dmg
+            decaid-lab-macos-${{ needs.release-metadata.outputs.tag }}.zip
+            decaid-lab-macos-${{ needs.release-metadata.outputs.tag }}.dmg
 
   build-linux:
     needs: release-metadata
@@ -265,26 +269,26 @@ jobs:
       - name: Create Linux archive
         run: |
           cd build/linux/x64/release
-          tar -czf ../../../../decaid-lab-linux-x64-${{ needs.release-metadata.outputs.version }}.tar.gz bundle
+          tar -czf ../../../../decaid-lab-linux-x64-${{ needs.release-metadata.outputs.tag }}.tar.gz bundle
 
       - name: Package Linux AppImage
         run: |
           scripts/package_appimage.sh \
             build/linux/x64/release/bundle \
-            x86_64 ${{ needs.release-metadata.outputs.version }} "$GITHUB_WORKSPACE"
+            x86_64 ${{ needs.release-metadata.outputs.tag }} "$GITHUB_WORKSPACE"
 
       - name: Verify Linux AppImage structure and launch
         run: |
           scripts/verify_appimage.sh \
-            decaid-lab-linux-x86_64-${{ needs.release-metadata.outputs.version }}.AppImage x86-64
+            decaid-lab-linux-x86_64-${{ needs.release-metadata.outputs.tag }}.AppImage x86-64
 
       - name: Upload Linux app artifacts
         uses: actions/upload-artifact@v7
         with:
           name: linux-app
           path: |
-            decaid-lab-linux-x64-${{ needs.release-metadata.outputs.version }}.tar.gz
-            decaid-lab-linux-x86_64-${{ needs.release-metadata.outputs.version }}.AppImage
+            decaid-lab-linux-x64-${{ needs.release-metadata.outputs.tag }}.tar.gz
+            decaid-lab-linux-x86_64-${{ needs.release-metadata.outputs.tag }}.AppImage
 
   build-raspberrypi:
     name: Build for Raspberry Pi (ARM64 / Pi 4+)
@@ -333,26 +337,26 @@ jobs:
       - name: Create Raspberry Pi archive
         run: |
           cd build/linux/arm64/release
-          tar -czf ../../../../decaid-lab-linux-arm64-${{ needs.release-metadata.outputs.version }}.tar.gz bundle
+          tar -czf ../../../../decaid-lab-linux-arm64-${{ needs.release-metadata.outputs.tag }}.tar.gz bundle
 
       - name: Package Raspberry Pi AppImage
         run: |
           scripts/package_appimage.sh \
             build/linux/arm64/release/bundle \
-            aarch64 ${{ needs.release-metadata.outputs.version }} "$GITHUB_WORKSPACE"
+            aarch64 ${{ needs.release-metadata.outputs.tag }} "$GITHUB_WORKSPACE"
 
       - name: Verify Raspberry Pi AppImage structure and launch
         run: |
           scripts/verify_appimage.sh \
-            decaid-lab-linux-aarch64-${{ needs.release-metadata.outputs.version }}.AppImage aarch64
+            decaid-lab-linux-aarch64-${{ needs.release-metadata.outputs.tag }}.AppImage aarch64
 
       - name: Upload Raspberry Pi build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: raspberrypi-linux-arm64-app
           path: |
-            decaid-lab-linux-arm64-${{ needs.release-metadata.outputs.version }}.tar.gz
-            decaid-lab-linux-aarch64-${{ needs.release-metadata.outputs.version }}.AppImage
+            decaid-lab-linux-arm64-${{ needs.release-metadata.outputs.tag }}.tar.gz
+            decaid-lab-linux-aarch64-${{ needs.release-metadata.outputs.tag }}.AppImage
 
   build-windows:
     needs: release-metadata
@@ -408,12 +412,47 @@ jobs:
       - name: Create Windows archive
         shell: pwsh
         run: |
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath decaid-lab-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip
+
+      - name: Verify the Decide data and WebView2 folders move to Decaid Lab
+        shell: pwsh
+        run: |
+          $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip'
+          $extract = Join-Path $env:LOCALAPPDATA 'decaid-lab-move-check'
+          if (Test-Path $extract) { throw "$extract exists before the check" }
+          if ([IO.Path]::GetPathRoot($extract) -ne [IO.Path]::GetPathRoot($env:APPDATA)) {
+            throw "$extract is not on the APPDATA volume"
+          }
+          $old = Join-Path $env:APPDATA 'net.tadel\Decide'
+          $new = Join-Path $env:APPDATA 'net.tadel\Decaid Lab'
+          if (Test-Path $new) { throw "$new exists before the check" }
+          try {
+            Expand-Archive -Path $zip -DestinationPath $extract
+            New-Item -ItemType Directory -Path $old -Force | Out-Null
+            Set-Content -Path (Join-Path $old 'move-marker.txt') -Value 'decide'
+            $oldWebView2 = Join-Path $extract 'Decide.exe.WebView2'
+            New-Item -ItemType Directory -Path $oldWebView2 -Force | Out-Null
+            Set-Content -Path (Join-Path $oldWebView2 'webview2-marker.txt') -Value 'decide'
+            $exe = Join-Path $extract 'Decaid-Lab.exe'
+            $proc = Start-Process -FilePath $exe -ArgumentList '--print-storage-paths' -NoNewWindow -PassThru
+            if (-not $proc.WaitForExit(60000)) {
+              $proc.Kill()
+              throw 'Decaid-Lab.exe did not exit within 60s'
+            }
+            if ($proc.ExitCode -ne 0) { throw "Decaid-Lab.exe exited with code $($proc.ExitCode)" }
+            if (-not (Test-Path (Join-Path $new 'move-marker.txt'))) { throw "marker not in $new" }
+            if (Test-Path $old) { throw "$old still exists" }
+            $newWebView2 = Join-Path $new 'WebView2'
+            if (-not (Test-Path (Join-Path $newWebView2 'webview2-marker.txt'))) { throw "WebView2 marker not in $newWebView2" }
+            if (Test-Path $oldWebView2) { throw "$oldWebView2 still exists" }
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $extract, $new
+          }
 
       - name: Verify ZIP clean extraction and launch
         shell: pwsh
         run: |
-          $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip'
+          $zip = 'decaid-lab-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip'
           $extract = Join-Path $env:RUNNER_TEMP 'decaid-lab-extracted'
           Expand-Archive -Path $zip -DestinationPath $extract
           # GUI-subsystem executables cannot be awaited with & or -Wait on the
@@ -433,7 +472,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: windows-app
-          path: decaid-lab-windows-x64-${{ needs.release-metadata.outputs.version }}.zip
+          path: decaid-lab-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip
 
   build-ios:
     needs: release-metadata
@@ -472,10 +511,15 @@ jobs:
       - name: Build IPA (unsigned)
         run: ./flutter_with_commit.sh build ipa --release --dart-define=APP_STORE=true --no-codesign
 
+      - name: Validate archived iOS location privacy declarations
+        run: |
+          python3 tool/ci/check_ios_location_privacy.py \
+            build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Info.plist
+
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
-          OUTPUT_PATH="$GITHUB_WORKSPACE/decaid-lab-ios-unsigned-${{ needs.release-metadata.outputs.version }}.ipa"
+          OUTPUT_PATH="$GITHUB_WORKSPACE/decaid-lab-ios-unsigned-${{ needs.release-metadata.outputs.tag }}.ipa"
           PACKAGE_DIR="$RUNNER_TEMP/unsigned-ipa"
 
           test -d "$APP_PATH"
@@ -491,7 +535,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ios-ipa-unsigned
-          path: decaid-lab-ios-unsigned-${{ needs.release-metadata.outputs.version }}.ipa
+          path: decaid-lab-ios-unsigned-${{ needs.release-metadata.outputs.tag }}.ipa
           if-no-files-found: error
 
   create-release:
@@ -519,17 +563,17 @@ jobs:
       - name: Assert expected release artifacts
         run: |
           set -euo pipefail
-          VERSION="${{ needs.release-metadata.outputs.version }}"
+          TAG="${{ needs.release-metadata.outputs.tag }}"
           EXPECTED=(
-            "release-artifacts/android-apk/decaid-lab-android-${VERSION}.apk"
-            "release-artifacts/macos-app/decaid-lab-macos-${VERSION}.zip"
-            "release-artifacts/macos-app/decaid-lab-macos-${VERSION}.dmg"
-            "release-artifacts/linux-app/decaid-lab-linux-x64-${VERSION}.tar.gz"
-            "release-artifacts/linux-app/decaid-lab-linux-x86_64-${VERSION}.AppImage"
-            "release-artifacts/raspberrypi-linux-arm64-app/decaid-lab-linux-arm64-${VERSION}.tar.gz"
-            "release-artifacts/raspberrypi-linux-arm64-app/decaid-lab-linux-aarch64-${VERSION}.AppImage"
-            "release-artifacts/windows-app/decaid-lab-windows-x64-${VERSION}.zip"
-            "release-artifacts/ios-ipa-unsigned/decaid-lab-ios-unsigned-${VERSION}.ipa"
+            "release-artifacts/android-apk/decaid-lab-android-${TAG}.apk"
+            "release-artifacts/macos-app/decaid-lab-macos-${TAG}.zip"
+            "release-artifacts/macos-app/decaid-lab-macos-${TAG}.dmg"
+            "release-artifacts/linux-app/decaid-lab-linux-x64-${TAG}.tar.gz"
+            "release-artifacts/linux-app/decaid-lab-linux-x86_64-${TAG}.AppImage"
+            "release-artifacts/raspberrypi-linux-arm64-app/decaid-lab-linux-arm64-${TAG}.tar.gz"
+            "release-artifacts/raspberrypi-linux-arm64-app/decaid-lab-linux-aarch64-${TAG}.AppImage"
+            "release-artifacts/windows-app/decaid-lab-windows-x64-${TAG}.zip"
+            "release-artifacts/ios-ipa-unsigned/decaid-lab-ios-unsigned-${TAG}.ipa"
           )
           for f in "${EXPECTED[@]}"; do
             [ -f "$f" ] || { echo "FAIL: missing $f" >&2; exit 1; }
@@ -538,17 +582,17 @@ jobs:
       - name: Generate SHA-256 manifest
         run: |
           set -euo pipefail
-          VERSION="${{ needs.release-metadata.outputs.version }}"
+          TAG="${{ needs.release-metadata.outputs.tag }}"
           cd release-artifacts
           find . -type f -print0 | sort -z | xargs -0 sha256sum \
-            | sed 's| \./[^/]*/| |' > "../decaid-lab-${VERSION}-SHA256SUMS.txt"
+            | sed 's| \./[^/]*/| |' > "../decaid-lab-${TAG}-SHA256SUMS.txt"
           cd ..
-          cat "decaid-lab-${VERSION}-SHA256SUMS.txt"
+          cat "decaid-lab-${TAG}-SHA256SUMS.txt"
 
       - name: Create stable aliases for every artifact
         env:
-          VERSION: ${{ needs.release-metadata.outputs.version }}
-        run: scripts/create_release_aliases.sh release-artifacts "$VERSION"
+          TAG: ${{ needs.release-metadata.outputs.tag }}
+        run: scripts/create_release_aliases.sh release-artifacts "$TAG"
 
       - name: Generate release notes
         run: |
@@ -569,8 +613,9 @@ jobs:
             release-artifacts/raspberrypi-linux-arm64-app/*
             release-artifacts/windows-app/*
             release-artifacts/ios-ipa-unsigned/*
-            decaid-lab-${{ needs.release-metadata.outputs.version }}-SHA256SUMS.txt
+            decaid-lab-${{ needs.release-metadata.outputs.tag }}-SHA256SUMS.txt
             decaid-lab-latest-SHA256SUMS.txt
+            decaid-canary-latest-SHA256SUMS.txt
           tag_name: ${{ needs.release-metadata.outputs.tag }}
           name: Decaid Lab ${{ needs.release-metadata.outputs.version }}
           draft: false

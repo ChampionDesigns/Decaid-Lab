@@ -40,6 +40,9 @@ Gotchas:
 - Log readers (feedback, export, import report, discovery views) read `<logs>/log.txt` via `AppDirectories.logs`.
 - `AppDirectories.logs` is the whole support/Documents root on mobile, so it is **not** a log-only directory: it also holds the database, the Hive store, plugins, and web-ui. Never walk it. Read `log.txt` and `webview_console.log` by literal name (`lib/src/services/export/support_package.dart`).
 - CI (`pr-checks.yml` Linux build smoke) runs the app with controlled `XDG_DATA_HOME`/`XDG_CONFIG_HOME`, asserts resolved paths, then fresh-starts the app and requires `log.txt` under `XDG_DATA_HOME`.
+- The desktop `<support>` folder name comes from the platform build files, not from Dart: Windows `path_provider_windows` and `flutter_secure_storage_windows` build `%APPDATA%\<CompanyName>\<ProductName>` from `windows/runner/Runner.rc`; Linux `path_provider_linux` uses `$XDG_DATA_HOME/<APPLICATION_ID>` and falls back to a folder named after the executable when only that one exists. `path_provider_linux` 2.2.2 or later is required: 2.2.1 opens `libgio-2.0.so`, which only the GLib development package installs, so on a normal desktop it always used the executable name; 2.2.2 opens `libgio-2.0.so.0`. `platform_folder_names_test.dart` checks the locked version. Changing `ProductName`, `CompanyName` or the Linux `BINARY_NAME` moves user data.
+- `data_folder_move.dart` renames the old support folder once at startup (Windows `net.tadel\Decide` to `net.tadel\Decaid Lab` under `%APPDATA%` and `%LOCALAPPDATA%`; Linux `decaid-canary` to the app id folder). It runs before `initializeWindowsPreferences()` and `--print-storage-paths`, because `path_provider` creates the new folder when it is first read. Windows reads the two roots from the Known Folders (`PathProviderWindows().getPath` with FOLDERID_RoamingAppData and FOLDERID_LocalAppData), the same source `path_provider_windows` uses, not from the environment. Linux skips the move as failed while any `/proc/*/exe` points to a `decaid-canary` binary, because two Linux instances may run at once and SQLite must not move under an open database. It never merges two non-empty folders and never deletes the old one; a failed rename shows `DataFolderMoveFailedApp` and stops. `release.yml` (Windows) and `scripts/verify_appimage.sh` (Linux) seed an old folder and assert the move on the real platforms.
+- The Windows skin WebView uses the WebView2 user data folder `<support>\WebView2` (`skin_webview_profile.dart`, through `WebViewEnvironment.create` with `userDataFolder`). Without it, WebView2 uses `<exe dir>\<exe file name>.WebView2`, so renaming the executable leaves the skin's local storage and cookies behind. At startup, the same move rules move `<exe dir>\Decide.exe.WebView2`, then `<exe dir>\Decaid-Lab.exe.WebView2`, into it; a failed move keeps the skin on the old folder, so nothing writes to the new one. A profile in another folder is not found.
 
 ## Storage Ownership
 
@@ -52,6 +55,20 @@ Gotchas:
 | File system | `StorageService` | Data export, log files, skin assets |
 
 Keep these stores independent. A settings reset must not clear account credentials unless explicitly requested.
+
+## Legacy Skin Port Assignments
+
+`webUISkinPorts` stores serving-path-to-port assignments. Skin discovery prefers
+the canonical directory when duplicate manifest IDs exist, but retains the
+same-ID legacy paths in memory. `WebUIService` transfers an existing legacy
+assignment to an unassigned canonical path before allocating or binding its
+port; `main.dart` wires the storage lookup into the service. The legacy key is
+removed from the saved map so ports stay unique. Existing canonical assignments
+and unrelated skins are unchanged. Failed persistence leaves the in-memory
+assignment usable and the unchanged persisted legacy mapping available for a
+retry after restart. No folder, browser profile, preferences key or Drift schema
+is migrated or deleted. This preserves the origin, not direct customizations to
+files replaced by a skin update.
 
 ## Native Notification Snapshot
 
@@ -240,11 +257,41 @@ This DE1-specific conversion constraint is documented in
 
 Settings persist via `SharedPreferencesSettingsService`. Key prefixes are flat strings. Feature flags use the `FeatureFlag` enum + `SettingsService.featureFlag/setFeatureFlag` + `SettingsController.isFeatureFlagEnabled/setFeatureFlag`.
 
+**Extension management protection (decaid#1191).** The native `Settings >
+Security` toggle persists `requireExtensionManagementAuthorization` through
+`SettingsService`. `requireExtensionManagementAuthorization()` reads it as
+`?? false`, so an absent key means compatibility mode (the shipped default for
+a fresh install and for an upgrade from a build that never stored it) and the
+presence of an old `extensions:manage` token is never inferred as protected.
+`SettingsController.currentRequireExtensionManagementAuthorization()` wraps that
+read:
+
+- it is called fresh for every API request through the
+  `requireExtensionManagementAuthorization` callback wired in
+  `buildWebServerHandler`, and again when the app resumes, so a toggle change
+  applies without a restart;
+- it fails closed. A throwing `SharedPreferences` read resolves to `true`
+  (protected) and logs a warning; that is the opposite default from a missing
+  key on purpose, so a storage fault cannot downgrade security;
+- reads and the native write share one serialized operation queue, so an
+  overlapping refresh cannot publish a stale value and the write persists
+  before it publishes.
+
+The key is native-only. `SettingsExportSection` never emits it and import, pull
+and two-way sync never read it, so a restored backup or a peer cannot change
+the policy; `POST /api/v1/settings` ignores it as an unknown key;
+`extensionManagementSettingsKeys`, `host.localApi` and the plugin KV store
+exclude it; `GET /api/v1/settings` does not return it.
+`lib/src/settings/security_page.dart` is the only writer.
+
 **First feature flag foundation (PR #371):** "Smart Step Advance" — the pattern for all future feature flags. Flag enum, settings service get/set, controller wrapper, UI toggle in Advanced Settings.
 
 App log sharing consent is stored by `AccountConsentStore` under
 `appLogUpload`. The `appLogUpload.` SharedPreferences prefix contains only
-presentation state and the cursor. The cursor stores the last uploaded log
+presentation state, the cursor, and `appLogUpload.enabledAt` (opt-in time in
+epoch milliseconds). Sharing turns itself off 7 days after `enabledAt`; opting
+out removes it, and a consent stored without it starts the window at the next
+check. The cursor stores the last uploaded log
 timestamp plus its line ordinal as one JSON value. Keep the timestamp and
 ordinal atomic so capped uploads cannot skip later lines with the same timestamp.
 Opting out clears the cursor, so a later opt-in starts with only the previous 24

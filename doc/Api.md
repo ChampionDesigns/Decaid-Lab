@@ -13,9 +13,21 @@ Decaid exposes REST and WebSocket APIs on port 8080. Full OpenAPI specs are in [
 {"api":"v1","docs":{"port":4001,"viewer":"/","openapi":"/rest_v1.yml","asyncapi":"/websocket_v1.yml"}}
 ```
 
-The `viewer`, `openapi`, and `asyncapi` paths use the same host as the API request with the manifest's `docs.port` (4001), not port 8080; the manifest does not guarantee that the separate docs listener is available. For example, reconstruct `http://decaid.local:4001/rest_v1.yml` or `http://decaid.local:4001/websocket_v1.yml` from the manifest. An unmatched API route returns JSON with `error: "Route not found"` and a `hint` naming the same-host docs port and the viewer/OpenAPI/AsyncAPI paths.
+The `viewer`, `openapi`, and `asyncapi` paths use the same host as the API request with the manifest's `docs.port` (4001), not port 8080; the manifest does not guarantee that the separate docs listener is available. For example, reconstruct `http://decaid.local:4001/rest_v1.yml` or `http://decaid.local:4001/websocket_v1.yml` from the manifest. The viewer then sends its own API calls to the host it was served from rather than to the `localhost` default the shipped spec carries, so a browser on another machine addresses the device. An unmatched API route returns JSON with `error: "Route not found"` and a `hint` naming the same-host docs port and the viewer/OpenAPI/AsyncAPI paths.
 
 For skin development, see [`doc/Skins.md`](Skins.md). For plugin development, see [`doc/Plugins.md`](Plugins.md).
+
+GitHub personal access tokens are stored in platform secure storage and are not
+part of the REST API or data exports. Android uses a dedicated secure-storage
+preferences file excluded from both cloud backup and device transfer; other
+application preferences remain eligible for backup. iOS uses a non-synchronizing,
+this-device-only keychain item. macOS stores the token in an encrypted file named
+`github_pat_secure_storage_v1.dat` in Application Support, using a device- and
+purpose-separated key; temporary and final files have mode 0600 from creation.
+An absent file means no PAT is configured. A corrupt or unreadable file blocks
+GitHub requests rather than falling back to another identity; native Advanced
+Settings offers explicit replacement or removal. No macOS keychain entitlement
+is required.
 
 External sensor IDs in REST and WebSocket paths are opaque URI path
 components. Clients percent-encode them once; the host decodes them once at
@@ -56,12 +68,31 @@ documented limits.
 ## Extension management authorization
 
 Routes that install, update, configure, enable, disable or remove plugins and
-skins, choose the default skin, or start and stop the skin server require
-`Authorization: Bearer <token>` with the scope `extensions:manage`. The rest of
-the API stays unauthenticated (general API authentication is tracked in #1135).
-The OpenAPI spec marks these operations with the `extensionsManage` security
-scheme, and the WebUI & Skins and Plugins route tables below mark them in a
-Token column.
+skins, choose the default skin, or start and stop the skin server are open to
+any client that can reach the API, by default. Decaid ships with **Settings →
+Security → "Require authorization for extension management" OFF**, which is
+compatibility mode: those operations behave as they did before decaid#1031,
+including requests from other devices on the LAN (Home Assistant, MCP
+clients), skins such as Streamline, and plugins calling the API with `fetch` or
+`host.transport`. A stale, revoked or wrong-scope `Authorization` header makes
+no difference there either.
+
+Turning the setting ON puts the decaid#1031 scoped-token policy in front of the
+same operations: each then needs `Authorization: Bearer <token>` with the scope
+`extensions:manage`, or an approved `manage.extensions` plugin calling
+`host.localApi` in process. There is no loopback, update-check or
+`automaticUpdateCheck` exception in either mode.
+
+The rest of the API is unchanged (general API authentication is tracked in
+#1135); this setting covers extension management only. Both modes run the same
+handlers with the same validation, manifest checks, pending-update rules,
+rollback and secure-value handling, so the setting changes authorization only.
+
+The OpenAPI spec lists both security alternatives on each of these operations
+(`{}` and `extensionsManage`), so a generated client treats the token as
+optional, and each operation describes the requirement as conditional on
+protection being ON. The WebUI & Skins and Plugins route tables below mark them
+in a Token column.
 
 | Method | Route |
 |---|---|
@@ -84,27 +115,33 @@ Token column.
 | POST | `/api/v1/webui/server/start` |
 | POST | `/api/v1/webui/server/stop` |
 
-Two more routes are gated by what the body contains:
+Two more routes are gated by what the body contains, and only while protection
+is ON:
 
-- `POST /api/v1/settings` needs the same token when the body contains
-  `webUiPath`, sets `defaultSkinId` to a skin other than the current default,
-  or sets `automaticUpdateCheck` to `true` while it is off (automatic checks
-  install plugin and skin updates, like `POST /api/v1/plugins/update` and
+- `POST /api/v1/settings` needs the token when the body contains `webUiPath`,
+  sets `defaultSkinId` to a skin other than the current default, or sets
+  `automaticUpdateCheck` to `true` while it is off (automatic checks install
+  plugin and skin updates, like `POST /api/v1/plugins/update` and
   `POST /api/v1/webui/skins/update`). Such a body is refused with 401 or 403
-  before any key is applied. Values already in effect, turning
-  `automaticUpdateCheck` off, and every other key need no token.
+  before any key is applied. In compatibility mode no token is needed for any
+  of them, and in both modes values already in effect, turning
+  `automaticUpdateCheck` off, and every other key need none.
 - `POST /api/v1/data/import` and a pulling `POST /api/v1/data/sync` (`pull`, or
   the pull phase of `two_way`) import everything else without a token, but skip
   a `defaultSkinId` that differs from the current one and an
   `automaticUpdateCheck: true` while automatic updates are off, reporting each
   as a warning in the `settings` section result. Restoring a backup or syncing
-  therefore no longer changes the default skin or turns on automatic updates
-  unless the request is authorized.
+  therefore cannot change the default skin or turn on automatic updates while
+  protection is ON unless the request is authorized; with protection OFF both
+  apply without a token.
 
 Read routes (`GET`), plugin-defined endpoints (`/api/v1/plugins/:id/:endpoint`,
-`/ws/v1/plugins/:id/:endpoint`) and `OPTIONS` are not gated.
+`/ws/v1/plugins/:id/:endpoint`) and `OPTIONS` are not gated in either mode; that
+is the credential gate only, and [browser origins](#browser-origins) still
+refuses an untrusted preflight for a guarded path.
 
-Responses on a gated route:
+While protection is ON, a protected route (including a gated settings body)
+answers:
 
 | Status | When | Body |
 |---|---|---|
@@ -114,13 +151,234 @@ Responses on a gated route:
 
 The scope is independent of the account-proxy scopes: an `extensions:manage`
 token cannot use `/api/v1/account/proxy/`, and an `account:proxy` token
-(including the skin token injected into served skin pages) gets 403 here.
+(including the skin token injected into served skin pages) gets 403 here while
+protection is ON. The account proxy keeps its own scopes in both modes.
 
-**Getting a token.** In the app, open the Decent Account page, go to "API
-access tokens", choose Create, name the token and turn on "Manage plugins and
-skins". The token is shown once; copy it then. No linked Decent account is
-needed. That is the way to provision a device in service: the token is named,
-can be revoked without a restart and is kept in the platform credential store.
+### Browser origins
+
+A browser page is also checked against its `Origin`, in both modes and
+independently of any credential. The check runs ahead of the general CORS
+middleware, the account-proxy CORS rule and the authentication middleware, and
+refuses with `403` and
+`{"error":"Extension management is not allowed from this browser origin"}`
+before any handler work, naming no internal configuration and applying nothing.
+A valid `extensions:manage` bearer, an approved `manage.extensions` plugin grant
+and compatibility mode all make no difference to it.
+
+Which requests it refuses:
+
+- The 18 routes in the table above, on every method and path pair.
+- `POST /api/v1/data/import`, refused whole before the archive is read: whether
+  an archive carries a gated settings key is only known after parsing it, so
+  the conservative answer applies to every import.
+- `POST /api/v1/settings`, refused when the body contains a gated key
+  (`webUiPath`, a changed `defaultSkinId`, `automaticUpdateCheck` turned on),
+  and none of that body's keys are applied. A safe body that reaches the
+  handler is unaffected; its preflight is refused before the body is known — see
+  [Deliberate limits of the setting](#deliberate-limits-of-the-setting).
+- A pulling `POST /api/v1/data/sync`, refused when the pull includes the
+  `settings` section (the default), before any network request or write. The
+  section list is part of the request body, so a pull or `two_way` sync that
+  excludes `settings`, a `push`, and any other section are not refused by this
+  check: it is an extension-management boundary, not a general data-import one.
+
+What counts as the device's own origin:
+
+| Trusted | Rejected |
+|---|---|
+| Scheme `http`, host `localhost`, `127.0.0.1`, `::1`, or a numeric address currently assigned to a local network interface, and a port equal to the live skin page port, the actual API listener port or the built-in API docs viewer port while its listener is bound | `Origin: null`, an empty value, `https` or any other scheme, a hostname such as `decaid.local`, another device's address, `user@host`, a path, query or fragment, a comma or a space in the value |
+
+A loopback origin is trusted only while the request's TCP socket peer is
+loopback or is exactly one of the addresses this device currently holds. A
+browser page on another machine that opens `http://localhost:<port>` presents a
+non-loopback peer, so it is refused in both modes even with a valid
+`extensions:manage` bearer; a peer that is missing, unreadable or not an
+`HttpConnectionInfo` is refused as well. That keeps an embedded WebView or
+another process on the device itself able to use `localhost`, and stops a page
+elsewhere from borrowing the name.
+
+The ports and the addresses come from the running services and never from the
+request itself: the skin port follows a skin switch, a restart and a dynamically
+allocated port, the API port is the one the listener actually bound, the docs
+viewer port is the one the docs listener actually bound (and is trusted only
+while that bind succeeded), and the address set is enumerated when a comparison
+needs it, so a moved or retired address is picked up without a restart or a skin
+serve. A port that is not live is not trusted, so `http://localhost:3000` is
+refused while the skin server is on another port. The port 3000 entry point only
+redirects to the active origin and an inactive skin's alias port only serves a
+redirect, so a skin page always runs, and posts, from its live origin. `Host`,
+`Referer`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `Forwarded` and
+DNS resolution are never consulted, so a name that resolves to the device (DNS
+rebinding) is not enough.
+
+#### Opening a built-in page through a name
+
+A name is still not authority, but a browser that reached a built-in page through
+one would otherwise keep a page it may not use: the page loads, and every
+management request it makes is then refused. So the two first-party pages Decaid
+serves are canonicalised once, at the page entry, before any handler, plugin or
+body work:
+
+| Request | Answer |
+|---|---|
+| `GET /` or `GET /index.html` on the API docs viewer port | `302` to the same path on the numeric local endpoint |
+| `GET /api/v1/plugins/settings.reaplugin/ui` on the API port | `302` to the same path on the numeric local endpoint |
+
+The destination carries only `http`, a numeric local address and the port the
+listener bound; a loopback client keeps `127.0.0.1` or `::1`, and a remote client
+gets the address the listener bound when that is concrete, otherwise the single
+usable current numeric address of the client's own address family. Addresses are
+compared as parsed values, so the IPv4, IPv4-mapped and compressed spellings of
+one interface count once. Wildcard, multicast and broadcast addresses, plus
+link-local or scoped IPv6 addresses, are never a destination. The name decides only whether a
+redirect is needed and never where it points. The redirect keeps neither the
+incoming query string nor any credentials, and the `Location` ends in an
+explicitly empty fragment: a browser inherits the fragment of the address it
+entered through whenever the redirect target has no fragment component, and that
+fragment is never sent to the server, so the redirect is the only place it can be
+cleared. The answer carries `Cache-Control: no-store` and
+`Referrer-Policy: no-referrer`. A device address
+that is not unique is not resolved by preference: when the device holds more
+than one current address of the client's address family, the page entry is
+refused with `403` and
+`{"error":"This page is only served from the device address"}`, so on a
+multi-interface device open the numeric address directly. The same refusal
+covers a listener that is not bound, a request without socket provenance and an
+absent or malformed `Host` header. A `Host` is malformed unless it is a numeric
+address, `localhost`, a bracketed IPv6 literal or dot-separated DNS labels, with
+an optional port in `1`-`65535`: `/`, `?`, `#`, `,`, `;`, `@`, whitespace inside
+the value, a control character, `[localhost]`, a bracketed IPv4 address, port `0`
+or a port above `65535` in the value is refused rather than treated as a name.
+
+Nothing else moves: every other route, the spec files, third-party plugin pages
+and every mutation keep their existing behaviour, an `Origin` that is a name stays
+refused in both modes even with a valid `extensions:manage` bearer, and a numeric
+or `localhost` entry is not redirected at all. The browser finishes on the
+numeric origin, which the rules above already trust, so the mutation is admitted
+by the existing policy rather than by the redirect.
+
+Requests without an `Origin` header are not affected at all: `curl`, Home
+Assistant, MCP clients, native app code, `host.localApi` (in process) and every
+other non-browser client keep the behaviour described in the rest of this
+section, in both modes.
+
+Preflights follow the same boundary. An `OPTIONS` from an untrusted origin for
+one of the guarded methods on a management path answers `403` with no
+`Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`,
+`Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`,
+`Access-Control-Expose-Headers` or `Access-Control-Max-Age` header, instead of
+the general preflight answer, and a preflight whose
+`Access-Control-Request-Method` is missing or unusable is refused on a
+management path because the method is then unknown. That includes the
+body-gated paths: `OPTIONS /api/v1/settings`, `OPTIONS /api/v1/data/import` and
+`OPTIONS /api/v1/data/sync` are refused for an untrusted origin without
+consulting a body they do not carry, so a browser page on an untrusted origin
+cannot send a safe settings write or a `push` sync as an ordinary JSON request,
+although the same requests are admitted when they arrive without a preflight. A
+preflight for a read-only method on a shared path
+(`GET /api/v1/plugins/:id/settings`, `GET /api/v1/webui/skins/default`,
+`GET /api/v1/settings`) and a preflight for a plugin-defined endpoint keep the
+general preflight answer. The handler-level
+refusals of the three body-gated routes carry no `access-control-*` headers
+either: withholding an allow-origin header after a mutation is never the
+protection.
+
+Origin is not authentication. A client that is not a browser can omit `Origin`
+or send any value, so direct LAN access stays exactly as exposed as the rest of
+this section describes, and originless LAN access (Home Assistant, MCP) remains
+intentional in compatibility mode. The check bounds browser pages and nothing
+else; enabling protected mode and restricting the network remain the controls
+for a shared or commercial deployment.
+
+### What each caller sees
+
+| Caller | Compatibility mode (OFF, default) | Protected mode (ON) |
+|---|---|---|
+| Tokenless localhost client | Legacy behaviour, no credential | Needs `extensions:manage` on every protected operation |
+| Tokenless LAN client, including Home Assistant and MCP | Legacy behaviour, no credential | Needs `extensions:manage` |
+| Skin or DYE2 page using `fetch`, no bearer | Legacy behaviour | 401 on protected operations |
+| Plugin with ordinary `api`, using `fetch` or `host.transport` | Legacy behaviour | 401/403 on protected operations |
+| Named token with `extensions:manage` | Allowed | Allowed |
+| Approved `manage.extensions` plugin via `host.localApi` | Allowed | Allowed |
+| Trusted native Flutter controls | Allowed | Allowed |
+| Decent account proxy | Existing account scopes | Same account scopes |
+| Other REST/WS APIs | Existing behaviour, no new gate | Existing behaviour, not protected by this setting |
+
+The rows assume a request that carries no untrusted browser `Origin`; the
+[browser-origin check](#browser-origins) refuses those before any of these
+decisions, in both modes.
+
+### Changing the setting
+
+The setting is a native Flutter control, persisted on the device through the
+normal settings storage. It is not writable over REST: a `POST
+/api/v1/settings` body that names the key is treated like any other unknown key
+(ignored, 200), backup import and pull/two-way sync skip it, the exported and
+pushed archives do not contain it, and neither the plugin settings API, the
+key-value store, `host.localApi` nor the account proxy can write it. `GET
+/api/v1/settings` does not expose it.
+
+- **Missing value means OFF.** A new installation and an upgrade from a build
+  that never stored the key both run in compatibility mode. The presence of an
+  old `extensions:manage` token is not treated as a reason to protect the
+  device.
+- **A storage read failure means ON.** If the persisted value cannot be read,
+  the management policy behaves as protected and logs a warning, rather than
+  silently downgrading security because storage failed.
+- **The current value is resolved per relevant request, once** (and refreshed
+  when the app resumes from the background). Only a request whose outcome can
+  depend on the mode reads it: the 18 routes, a gated settings body, an import,
+  and a `settings`-bearing pull or `two_way` sync. Everything else — machine
+  state, polling, the account proxy, read-only and plugin-defined routes and
+  ordinary settings bodies — never reads it. A change applies to the next
+  relevant request without an app restart, and the native screen publishes the
+  new value only after it is persisted.
+
+### Deliberate limits of the setting
+
+- **Authorization is not confidentiality.** The API listens over plain HTTP on
+  port 8080, so a bearer token can be observed on a hostile LAN. HTTPS is
+  proposed in #925; #1135 remains the separate, optional full REST/WS
+  authentication. Use a trusted network until then.
+- **The origin check does not tighten CORS in general.** Apart from the
+  refusals above, responses keep the pre-existing permissive echo of the request
+  `Origin` in both modes, `OPTIONS` keeps its pre-existing preflight answer on
+  unrelated and read-only paths, and the account proxy keeps its own restrictive
+  rule on top. So a browser page on any origin that can reach the device can
+  still read other API responses. The origin check is a browser boundary for
+  extension management, not authentication, and the setting still changes who is
+  authorized rather than what a browser may read.
+- **A preflight for a body-gated path is refused before its body exists.** A
+  preflight carries no body, so an untrusted `Origin` is refused for `OPTIONS
+  /api/v1/settings`, `OPTIONS /api/v1/data/import` and `OPTIONS
+  /api/v1/data/sync` whatever the eventual body would contain. Import and a
+  `settings`-bearing pull are refused on their content anyway, so the only
+  stricter outcomes are a safe `POST /api/v1/settings` body and a `push` sync: a
+  browser page on an untrusted origin cannot send either as an ordinary JSON
+  request, because the browser stops at the refused preflight. A body the
+  browser sends without one (a simple content type carrying the same JSON) and
+  any request from a non-browser client still reach the handler, are applied as
+  usual and keep the CORS echo. This is the conservative answer for a path whose
+  relevance depends on a body a preflight does not have.
+- **A plugin holding `manage.extensions` is full trust**, in both modes: it can
+  install or rewrite plugins, approve permission escalations and change
+  extension settings. Token rotation and revocation apply to named tokens
+  only, and a plugin's authority is bound to that plugin's current generation.
+- **Named tokens are independent of the Decent account.** They work whether or
+  not an account is linked or logged in, and in both modes.
+- **There is no per-operation confirmation prompt** (that direction is tracked
+  in #1164 and is not part of this setting).
+- **The bundled settings plugin page is unchanged.** Its management buttons work
+  in compatibility mode and, while protection is ON, report that the action
+  needs an `extensions:manage` token because the page holds none. It never asks
+  for a token.
+
+**Getting a token.** A token is only needed while protection is ON. In the app,
+open the Decent Account page, go to "API access tokens", choose Create, name
+the token and turn on "Manage plugins and skins". The token is shown once; copy
+it then. No linked Decent account is needed. That is the way to provision a
+device in service: the token is named, can be revoked without a restart and is
+kept in the platform credential store.
 
 For development, headless testing and automation, a token can instead be given
 at launch, in the `DECAID_EXTENSIONS_TOKEN` environment variable or with
@@ -164,14 +422,23 @@ update that adds the permission waits for approval. A plugin holding the
 permission can approve pending permission updates, including its own; a plugin
 without it cannot grant it to itself. See [`Plugins.md`](Plugins.md).
 
-**Compatibility.** Skins and web pages get no implicit authority. Clients that
-called these routes without a token now get 401: the bundled
-`settings.reaplugin` web page, Streamline's plugin enable, install, update,
-approve and settings calls and its skin switching over REST, and DYE2's
-dashboard when it saves Visualizer plugin settings. Such a client must send a
+**Compatibility and the upgrade.** The clients that decaid#1031 broke work
+again by default: the bundled `settings.reaplugin` web page, Streamline's
+plugin enable, install, update, approve and settings calls and its skin
+switching over REST, DYE2's dashboard when it saves Visualizer plugin settings,
+and Home Assistant or MCP style integrations on the LAN. Skins and web pages
+still get no implicit authority: with protection ON, such a client must send a
 user-created token, hand the operation to a plugin that holds
 `manage.extensions`, or leave it to the native settings screens.
-`window.decentApp.switchSkin(skinId)` inside the embedded WebView is unaffected.
+`window.decentApp.switchSkin(skinId)` inside the embedded WebView is unaffected
+in both modes.
+
+Decaid 0.9.2 shipped the decaid#1031 policy always on. 0.9.3 removes that
+always-on protection for both new and existing installations and makes it an
+opt-in setting, so upgrading is a deliberate security downgrade until the
+toggle is turned on. Fleet and café operators should turn the toggle on and
+restrict network access to the device; the provisioning guide is issue #1192
+and is not published yet.
 
 ---
 
@@ -215,9 +482,9 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
 | GET | `/api/v1/machine/settings/advanced` | Advanced heater/phase settings | |
 | POST | `/api/v1/machine/settings/advanced` | Update advanced settings (heater phase flows/timeouts, idle temp, `heaterVoltage`, `refillKitSetting`). `refillKitSetting` is an override (`0` force off, `1` force on, `2` auto) retained locally per machine across app restarts and reapplied after reconnect; without a saved override, the firmware's auto handoff is the only refill-kit write on connect. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. It is not detection: `GET /api/v1/machine/info` -> `extra.refillKit` reports what the machine detected | |
-| DELETE | `/api/v1/machine/settings/reset` | Reset the connected machine's settings to defaults (fan, heater idle/phase flows + ph2 timeout, refill kit auto, steam purge 0) and clear its retained fan/refill overrides — flow calibration is left untouched and its saved per-machine override is preserved; no calibration packet is sent and no unit multiplier is written; an acknowledgement is not evidence of factory restoration | |
-| GET | `/api/v1/machine/calibration` | Flow estimation calibration (`flowMultiplier`, calFlowEst MMR) | |
-| POST | `/api/v1/machine/calibration` | Update flow estimation calibration and persist the requested multiplier per machine for the next connection. The key is the raw serial, falling back to device ID; reset preserves the connected machine's override. | |
+| DELETE | `/api/v1/machine/settings/reset` | Reset the connected machine's settings to defaults (fan, heater idle/phase flows + ph2 timeout, refill kit auto, steam purge 0) and clear its retained fan/refill overrides — flow calibration is left untouched; no calibration packet is sent and no unit multiplier is written. A legacy per-machine saved multiplier is never replayed, so reset does not preserve a calibration override for a later connection; an acknowledgement is not evidence of factory restoration | |
+| GET | `/api/v1/machine/calibration` | Flow estimation calibration (`flowMultiplier`, calFlowEst MMR) read live from the machine on every request. A read failure returns 500 with an `error` and no `flowMultiplier`; the response is never a fabricated 1.0 | |
+| POST | `/api/v1/machine/calibration` | Write the flow estimation calibration multiplier to the machine (calFlowEst MMR) and update the session value. The write is explicit and session-only: nothing is persisted per machine and nothing is replayed on reconnect, app restart, or settings reset. The machine stays authoritative on every connection, and firmware retention of the value across a DE1 power cycle is unverified | |
 | GET | `/api/v1/machine/calibration/{target}` | Read DE1 sensor calibration for `flow`/`pressure`/`temperature`, `?source=current\|factory`. Read responses carry the calibration value in `measuredValue` (`de1ReportedValue` is 1.0 for flow/pressure, 0.0 for temperature) | |
 | PUT | `/api/v1/machine/calibration/{target}` | Write DE1 sensor calibration for `flow`/`pressure`/`temperature`. Writes are corrections, not sets: flow/pressure multiply the stored value by `measuredValue/de1ReportedValue`, temperature adds `measuredValue−de1ReportedValue`. To set an absolute value, read current `C` first, then write `{de1ReportedValue: C, measuredValue: X}` | |
 | POST | `/api/v1/machine/profile` | Upload profile to machine | |
@@ -397,9 +664,29 @@ SQL comparisons against a NULL rating never match. A `minEnjoyment` that is not
 a finite number, or falls outside inclusive `0..10`, is rejected with 400.
 The legacy `ids` parameter is mutually exclusive with every filter above:
 combining them is rejected with 400 rather than silently dropping either side.
+`beanId` resolves through the bean's live batches, so shots that recorded a
+batch of a bean deleted with `DELETE /api/v1/beans/:id` no longer match that
+filter; they stay in history and remain reachable through `beanBatchId`,
+`GET /api/v1/shots/:id`, and their recorded metadata.
+
+**List summary values.** Each paginated `GET /api/v1/shots` item carries three
+values computed from the shot samples. A shot sample is a sample whose machine
+state is `espresso` and whose substate is `preinfusion` or `pouring`; heating,
+preparation and `pouringDone` samples do not count.
+
+- `durationSeconds`: the latest minus the earliest shot sample time.
+- `peakPressureBar`: the highest finite pressure of the shot samples.
+- `averageFlowMlPerSecond`: the mean finite flow of the shot samples whose flow
+  is 0.2 mL/s or more; `null` when no shot sample reaches 0.2 mL/s.
+
+All three are `null` when the shot has no shot sample. The handler computes
+them from the samples that the list read already decodes, so they need no
+stored column. The legacy `ids` form returns full records without them.
 
 Newly recorded shots snapshot `serialNumber`, `model`, `firmwareVersion`, and
-`flowCalibration` under `workflow.machine`. Historical records may omit these
+`flowCalibration` under `workflow.machine`; `flowCalibration` is the multiplier
+read from (or explicitly written to) the machine in that session and is omitted
+when the machine did not report one. Historical records may omit these
 fields. Consumers must not infer missing capture-time identity from the machine
 that happens to be connected when a record is read.
 
@@ -457,14 +744,22 @@ change, remove or add it. The schema is `NativeShapingReport` in
 when the shot enters local storage; the extraction `timestamp` is the fallback
 for legacy records that predate the field. Both fields are system-managed: a
 `PUT /api/v1/shots/:id` body containing either is rejected with 400, so
-clients cannot spoof revision metadata. `updatedAt` advances only when shot
-*content* changes: `PUT /api/v1/shots/:id` bumps it iff the merged record
-differs outside the bookkeeping keys. The bookkeeping keys are
+clients cannot spoof revision metadata. The extraction `timestamp` itself is
+recorded data, not an annotation, and is not editable either: a `PUT` body with
+a top-level `timestamp` key is rejected with 400 even when the value is `null`
+or equals the stored one, because a rewrite would reorder every time-sorted
+list and detach the shot from its measurements' clock. A `timestamp` key nested
+inside `annotations.extras` is ordinary annotation data. `updatedAt` advances
+only when shot *content* changes: `PUT /api/v1/shots/:id` bumps it iff the
+merged record differs outside the bookkeeping keys. The bookkeeping keys are
 `uploaded_to_decent`, `decent_upload_rejected`, and `visualizerId` inside
 `annotations.extras` (the reserved scratch space for plugin sync state).
 Writes confined to those keys persist without touching `updatedAt`, so
 consumers can reconcile edits by comparing `updatedAt` against their own sync
-marker without feedback loops.
+marker without feedback loops. Rejection of a non-editable field is atomic for
+the whole request: a body mixing one with valid annotation edits changes no
+annotation, leaves the stored record and `updatedAt` untouched, and emits no
+`shotUpdated` event.
 
 **Clearing the note.** `annotations.espressoNotes: null` (and `annotations: null`,
 which clears every post-shot annotation) persists the cleared note as an empty
@@ -620,6 +915,12 @@ fields preserve stored values, explicit `null` clears nullable fields, and
 supplied values replace them. Explicit `null` for non-nullable fields returns
 `400`.
 
+`POST /api/v1/beans` requires `roaster` and `name`. Each must be a JSON string
+that is non-empty after trimming; a missing, `null`, non-string, empty or
+whitespace-only value returns `400` with
+`{"error":"Invalid request","message":"<field> is required"}` and creates no
+bean. Accepted values are stored as supplied, without trimming.
+
 | Method | Path | Description | Handler |
 |--------|------|-------------|---------|
 | GET | `/api/v1/beans` | List all beans | `beans_handler.dart` |
@@ -633,6 +934,13 @@ supplied values replace them. Explicit `null` for non-nullable fields returns
 | GET | `/api/v1/bean-batches/:id` | Get batch | |
 | PUT | `/api/v1/bean-batches/:id` | Update batch | |
 | DELETE | `/api/v1/bean-batches/:id` | Delete batch | |
+
+`DELETE /api/v1/beans/:id` deletes the bean and every batch it owns, archived
+batches included, in one transaction, so a failing statement rolls the whole
+deletion back. Foreign-key enforcement stays enabled and no schema migration is
+involved. Historical shots are preserved: their recorded `beanBatchId`,
+workflow, annotations, measurements, and timestamps are neither deleted nor
+rewritten, which keeps history serving a batch that no longer exists.
 
 ### Grinders
 
@@ -702,11 +1010,15 @@ from normal scan results; it is never a persisted `grinderId`.
 | Method | Path | Description | Handler |
 |--------|------|-------------|---------|
 | GET | `/api/v1/settings` | All app settings (gateway, theme, charging, devices, etc.) | `settings_handler.dart` |
-| POST | `/api/v1/settings` | Update settings (partial, key-by-key); `webUiPath`, a changed `defaultSkinId` and turning `automaticUpdateCheck` on need an `extensions:manage` token ([details](#extension-management-authorization)) | |
+| POST | `/api/v1/settings` | Update settings (partial, key-by-key); while extension management protection is ON, `webUiPath`, a changed `defaultSkinId` and turning `automaticUpdateCheck` on need an `extensions:manage` token ([details](#extension-management-authorization)) | |
 
 Settings fields include: `gatewayMode`, `themeMode`, `logLevel`, `weightFlowMultiplier`, `volumeFlowMultiplier`, `hotWaterFlowMultiplier`, `scalePowerMode`, `blockOnNoScale`, `blockTareDuringShot`, `stopHotWaterAtWeight`, `preferredMachineId`, `preferredScaleId`, `preferredGrinderDeviceId`, `defaultSkinId`, `automaticUpdateCheck`, `chargingMode`, `nightModeEnabled`, `nightModeSleepTime`, `nightModeMorningTime`, `lowBatteryBrightnessLimit`, `keepAwake`, `simulatedDevices`.
 
-Android session-only USB machine and scale IDs are usable for the current attachment but are not durable preferences. Writing one to `preferredMachineId` or `preferredScaleId` leaves the existing preference unchanged; `null` still clears it. Device inventory coalesces a remembered canonical USB record with a live session-only machine only after that attachment supplies the matching descriptor serial. The working session keeps its ID until a safe reconnect.
+Android session-only USB IDs are usable for the current attachment but are not durable device identities. Writing one to `preferredMachineId` leaves the existing preference unchanged. For `preferredScaleId`, a currently discovered, protocol-identified serial-less USB Half Decent Scale is saved as the durable family selector `usb-hds:any`; unsupported or absent session-only scale IDs return `400`. Clients may also save `usb-hds:any` directly without a connected scale. `null` still clears either preference.
+
+The USB HDS family preference auto-connects only when a completed scan finds exactly one matching scale not reserved as auxiliary. Multiple matches require explicit selection; early-connect optimizations do not choose the first family match. Stable USB serial identities, BLE scales and Wi-Fi scales retain exact-device preferences.
+
+For existing clients comparing settings and inventory IDs, `GET /api/v1/settings` presents the family preference as the current attachment ID when exactly one protocol-identified serial-less USB HDS is discovered. With none or multiple matches it returns `usb-hds:any`; this selector is not a device ID and must not be used in addressed routes. This readback is presentation only: stored settings and backups retain `usb-hds:any`, device inventory IDs remain unchanged, and no connection role is assigned. Device inventory coalesces a remembered canonical USB record with a live session-only machine only after that attachment supplies the matching descriptor serial. The working session keeps its ID until a safe reconnect.
 
 
 `stopHotWaterAtWeight` (boolean, default `true`): when on and a scale is connected, hot-water dispensing tares the scale and stops at the configured hot-water `volume` target treated as grams (mirrors the espresso stop-at-weight). The machine's own volume/time stop remains a backstop, and the value is ignored in `full` gateway mode (a skin owns the machine). `hotWaterFlowMultiplier` (number, default `0.3`) is the seconds-of-lookahead applied to scale weight flow for that stop — separate from `weightFlowMultiplier` because hot water dispenses with a different pump/flow profile than espresso. See [DeviceManagement.md](DeviceManagement.md#hot-water-stop-at-weight).
@@ -725,13 +1037,35 @@ Android session-only USB machine and scale IDs are usable for the current attach
 | POST | `/api/v1/webui/skins/install/github-branch` | Install from GitHub branch and persist its source for update checks | | required |
 | POST | `/api/v1/webui/skins/install/url` | Install from ZIP URL | | required |
 | DELETE | `/api/v1/webui/skins/:id` | Remove installed skin | | required |
-| POST | `/api/v1/webui/skins/update` | Check all skins for updates from remote sources | | required |
+| POST | `/api/v1/webui/skins/update` | Check the configured and recorded skin sources for updates; returns per-item `results` | | required |
 | GET | `/api/v1/webui/server/status` | Server status (`{serving, path, port, ip}`) | | |
 | POST | `/api/v1/webui/server/start` | Start serving default skin through the port 3000 entry point | | required |
 | POST | `/api/v1/webui/server/stop` | Stop serving | | required |
 | GET | `/api/v1/webui/skin-assets/:id/:filepath` | Fetch a file from another installed skin (cross-skin asset sharing) | | |
 
-Rows marked `required` need a bearer token scoped `extensions:manage`; see [Extension management authorization](#extension-management-authorization).
+Rows marked `required` need a bearer token scoped `extensions:manage` while extension management protection is ON, and need none while it is OFF (the default); see [Extension management authorization](#extension-management-authorization).
+
+`POST /api/v1/webui/skins/update` returns `200` with `{message, results}` when the
+check runs to completion, even if some skins fail. Each `results` entry has
+`item`, `status` (`updated`, `alreadyCurrent`, or `failed`), and an `error`
+string only when `status` is `failed`. A `500` now means the check itself could
+not run, not that some items failed. A manual call answers regardless of the
+`automaticUpdateCheck` setting, which governs only the app's own scheduled
+checks.
+
+`GET /api/v1/webui/skins` and `GET /api/v1/webui/skins/:id` report installed
+state only. `version` is read from the installed skin's `skin-manifest.json`
+(falling back to `manifest.json`) and is `null` when the manifest omits it, so a
+client shows an unknown version instead of inferring one from a release tag,
+`sourceUrl`, `commitHash`, an `ETag` / `Last-Modified` header or
+`reaMetadata.lastChecked`. Both GET routes are strictly read-only: they never
+contact GitHub or another source and never install anything, and they keep
+reporting the installed version immediately after an update and across an app
+restart. `POST /api/v1/webui/skins/update` is the only skin API operation that
+checks the configured sources and recorded user sources for updates and
+installs eligible changes. The individual install routes
+(`/install/github-release`, `/install/github-branch`, `/install/url`) install
+one explicitly requested source rather than running the batch update check.
 
 ### Plugins
 
@@ -747,12 +1081,18 @@ Rows marked `required` need a bearer token scoped `extensions:manage`; see [Exte
 | POST | `/api/v1/plugins/install` | Not supported — returns 501 naming the GitHub endpoints | | required |
 | POST | `/api/v1/plugins/install/github-release` | Install from a GitHub release asset; tag must equal the manifest version | | required |
 | POST | `/api/v1/plugins/install/github-branch` | Install from a GitHub branch; the resolved commit drives updates | | required |
-| POST | `/api/v1/plugins/update` | Check every GitHub-backed plugin for updates | | required |
+| POST | `/api/v1/plugins/update` | Check every GitHub-backed plugin for updates; returns per-item `results` | | required |
 | POST | `/api/v1/plugins/:id/update/approve` | Install an update that asks for new permissions | | required |
 | ANY | `/api/v1/plugins/:id/:endpoint` | Plugin HTTP endpoint; requires `api` and returns 403 without it | | |
 | WS | `/ws/v1/plugins/:id/:endpoint` | Plugin WebSocket endpoint | | |
 
-Rows marked `required` need a bearer token scoped `extensions:manage`; see [Extension management authorization](#extension-management-authorization).
+Rows marked `required` need a bearer token scoped `extensions:manage` while extension management protection is ON, and need none while it is OFF (the default); see [Extension management authorization](#extension-management-authorization).
+
+`POST /api/v1/plugins/update` returns `200` with `{message, results}` when the
+check runs to completion, even if some plugins fail. Each `results` entry has
+`item`, `status` (`updated`, `alreadyCurrent`, `pendingApproval`, or `failed`),
+and an `error` string only when `status` is `failed`. A `500` now means the
+check itself could not run, not that some items failed.
 
 For plugin HTTP and WebSocket endpoint routes, `id` and `endpoint` are opaque
 URI path components. Clients percent-encode each once; the handler decodes each
@@ -982,9 +1322,9 @@ archive is also bounded by the 2 GiB import request limit.
 | POST | `/api/v1/account/proxy/<path>` | Auth-enriching write proxy (relays body) | `account_proxy_handler.dart` |
 | PUT | `/api/v1/account/proxy/<path>` | Auth-enriching write proxy (relays body) | `account_proxy_handler.dart` |
 
-Linking/unlinking a Decent account is **native-only** — there are no network login/logout routes. Apart from the account proxy and extension management, the webserver is unauthenticated, and it sends `Access-Control-Allow-Origin: *`, so exposing credential operations would let any LAN client or browser origin store attacker credentials or unlink the account. The status response omits the linked email (PII).
+Linking/unlinking a Decent account is **native-only** — there are no network login/logout routes. Apart from the account proxy and extension management, the webserver is unauthenticated, and it echoes `Access-Control-Allow-Origin` for whatever origin a request presents (extension management additionally refuses untrusted browser origins, see [Browser origins](#browser-origins)), so exposing credential operations would let any LAN client or browser origin store attacker credentials or unlink the account. The status response omits the linked email (PII).
 
-The **proxy** lets clients *use* the account without ever seeing the credentials: it attaches the linked account's Basic auth server-side, forwards to `decentespresso.com`, and relays the upstream status + body verbatim. It requires `Authorization: Bearer <token>`. The account proxy and [extension management](#extension-management-authorization) are the two authenticated surfaces, and their scopes are independent: an `extensions:manage` token cannot use the proxy, and an account-proxy token cannot manage extensions. `GET` requires `account:proxy` (including the skin token injected into served skin pages); `POST`/`PUT` require the stronger `account:proxy:write` scope, so the read-only skin token cannot write. Forwarding is restricted to the `support/api/` prefix. The OpenAPI spec documents the generated-client-safe `/support/api/{endpoint}` form; use this raw catch-all route when a Decent backend path contains additional slashes. Each served skin generation gets a fresh token bound to that skin's immutable consent key; switching or stopping the skin server revokes the previous token. The skin's origin normally remains stable across restarts, with a temporary fallback if its assigned port is occupied; see [Skin Origins and Browser Storage](Skins.md#skin-origins-and-browser-storage). The stable port 3000 entry point redirects without caching to the active origin and is the address to bookmark. The first request from each skin, plugin, or named API client pauses for native approval on the Decaid device. Explicit allow and deny decisions are remembered; a 30-second timeout denies only that request. Responses: 401 (missing/invalid token or no linked account), 403 (token unscoped, path not allowed, or account access not granted). Write-scoped tokens are minted from the account page's API-token UI by enabling "Allow write access". Headless operators can grant session-only access with `--trust-consent=<caller-key>` or `--trust-all-consent`.
+The **proxy** lets clients *use* the account without ever seeing the credentials: it attaches the linked account's Basic auth server-side, forwards to `decentespresso.com`, and relays the upstream status + body verbatim. It requires `Authorization: Bearer <token>`. The account proxy's scopes are independent of [extension management](#extension-management-authorization), which is the other surface with a scope of its own (and needs it only while extension management protection is ON): an `extensions:manage` token cannot use the proxy, and an account-proxy token cannot manage extensions. `GET` requires `account:proxy` (including the skin token injected into served skin pages); `POST`/`PUT` require the stronger `account:proxy:write` scope, so the read-only skin token cannot write. Forwarding is restricted to the `support/api/` prefix. The OpenAPI spec documents the generated-client-safe `/support/api/{endpoint}` form; use this raw catch-all route when a Decent backend path contains additional slashes. Each served skin generation gets a fresh token bound to that skin's immutable consent key; switching or stopping the skin server revokes the previous token. The skin's origin normally remains stable across restarts, with a temporary fallback if its assigned port is occupied; see [Skin Origins and Browser Storage](Skins.md#skin-origins-and-browser-storage). The stable port 3000 entry point redirects without caching to the active origin and is the address to bookmark. The first request from each skin, plugin, or named API client pauses for native approval on the Decaid device. Explicit allow and deny decisions are remembered; a 30-second timeout denies only that request. Responses: 401 (missing/invalid token or no linked account), 403 (token unscoped, path not allowed, or account access not granted). Write-scoped tokens are minted from the account page's API-token UI by enabling "Allow write access". Headless operators can grant session-only access with `--trust-consent=<caller-key>` or `--trust-all-consent`.
 
 **Inactive skin ports redirect to the entry point.** The active skin is served on its own stable origin; a persisted port whose skin is inactive answers only with a `307` `Cache-Control: no-store` redirect back to the port 3000 entry point, preserving host, path and query. That listener serves no skin files and no token, and its origin is never added to the account-proxy allowlist, so an older per-skin bookmark lands on whichever skin is active instead of becoming a dead address. Temporary fallback origins are unstable and are never aliased; see [Skin Origins and Browser Storage](Skins.md#skin-origins-and-browser-storage).
 
@@ -992,10 +1332,10 @@ The **proxy** lets clients *use* the account without ever seeing the credentials
 
 | Method | Path | Description | Handler |
 |--------|------|-------------|---------|
-| GET | `/api/v1/info` | Build metadata (version, commit, branch) + gateway LAN IP (`localIp`) | `info_handler.dart` |
+| GET | `/api/v1/info` | Build metadata (version, commit, branch) + gateway LAN IP (`localIp`); responses also carry the additive `x-decaid-listener-id` diagnostic header while this listener is bound | `info_handler.dart` |
 | GET | `/api/v1/diagnostics/ble` | Read-only BLE adapter, scan/watch ownership, reconnect policy, cache, and advertisement diagnostics | `ble_diagnostics_handler.dart` |
 | GET | `/api/v1/update` | App-update state snapshot (`phase`, `latestVersion`, `releaseNotes`, `releaseUrl`, `installable`). Pure read — no network call; force a re-check via `/ws/v1/update`. | `update_handler.dart` |
-| POST | `/api/v1/feedback` | Submit feedback with an authenticated Decent account (creates GitHub issue) | `feedback_handler.dart` |
+| POST | `/api/v1/feedback` | Submit feedback with an authenticated Decent account (creates GitHub issue; optional Support-link status) | `feedback_handler.dart` |
 | GET | `/api/v1/logs` | Recent log entries, newest first. Live log + rotated files `log.txt.1..N` are always stitched chronologically; response is a size-bounded tail window (`?kb=N`, default 1024 KB, clamped to 4096 KB). `?order=asc` for original chronological order | `logs_handler.dart` |
 | GET | `/api/v1/webview/logs` | WebView console log forwarding, newest first (`?order=asc` for original chronological order) | `webview_logs_handler.dart` |
 | POST | `/api/v1/derek/answers/stream` | Relay to the Derek RAG assistant: forwards the JSON body verbatim to `derek.decentespresso.com/api/answers/stream` and pipes the SSE response back unbuffered. No auth (public data). Exists so browser skins avoid Derek's failing CORS preflight. | `derek_handler.dart` |
@@ -1005,12 +1345,27 @@ connection failures return plain-language guidance. Transport/parser details sta
 in logs. Timeouts and secure-connection failures have distinct messages; connection
 errors never assert Wi-Fi is off. JSON fields and upstream passthrough are unchanged.
 Plugin validation and downgrade failures retain HTTP 400 and 409, respectively.
+
+Native Android updates download before requesting installation authorization.
+If permission is missing, Decaid opens Android's per-source installation settings
+directly and resumes the same in-memory attempt when that native activity returns.
+Granting permission opens the installer once; denial retains neutral Retry guidance
+and the cached APK. Archive preflight checks package and compatible signing identity,
+including single-signer forward rotation. Missing or unusable cached files are
+rechecked after permission returns; the next Retry downloads a replacement when
+validation fails. Android's package installer remains the authority for full APK
+integrity and update policy. Pending installation does not survive process restart,
+closing its owner cancels the attempt, and launching the installer does not mean
+installation has completed.
+
 Missing or incorrectly typed GitHub release, asset, or commit fields are
 validation failures (HTTP 400), including when the response is valid JSON.
 
-Skin/plugin batches attempt all items and retain successes. Any failure returns
-HTTP 500 with an `error` describing complete or partial failure. Background checks
-stay quiet; retries are manual.
+Skin/plugin batches attempt all items and retain successes. Both update
+endpoints return HTTP 200 with per-item `results` (`updated`, `alreadyCurrent`,
+`failed`, `pendingApproval`) even when some items fail. HTTP 500 means the overall
+checking machinery could not run, not an individual item failure. Background
+checks stay quiet; retries are manual.
 Failure to persist a plugin's diagnostic `lastError` is logged without stopping
 the remaining updates or replacing the original failure in the aggregate.
 
@@ -1023,12 +1378,44 @@ points offer feedback only while logged in; otherwise they direct users to
 Decent Account. Submission always re-verifies credentials, with a 30-second
 deadline covering credential reads and the complete upstream response. A timeout
 returns `400`, aborts the verification request, and ignores late replies.
+Feedback uses the configured native GitHub PAT for GitHub API requests when
+present; otherwise it uses the build-supplied feedback credential. PAT failures
+never fall back to another identity and advise replacing or removing the PAT in
+Advanced Settings. The PAT is never exposed through this API. It is managed only in native
+Advanced Settings and stored in the platform secure credential store under a
+separate Decaid GitHub namespace; it is not included in SharedPreferences,
+settings responses, exports, logs, diagnostics, skins, or plugins. A token is
+optional: without one, public metadata requests remain anonymous and feedback
+uses the build-supplied credential. With one, GitHub API requests use the
+current token immediately, while release archives, ZIPs, and CDN downloads
+remain unauthenticated. The token owner is the GitHub identity shown on native
+feedback issues and attachment gists. Secure-storage read failures are surfaced
+in native settings and do not block app startup; requests retry loading later.
+
+For feedback from outside the Decaid organization, use a personal access token
+(classic) with `public_repo`, plus `gist` only for logs/screenshots. The broader
+`repo` scope includes public-repository access but also grants private-repository
+access and is unnecessary for Decaid. Fine-grained tokens may authenticate and
+read metadata, but GitHub restricts their public-organization issue writes for
+non-members. Use an expiry and keep tokens private.
+
+Native **Test token** checks an unsaved draft first, otherwise the saved user
+PAT, using read-only `GET https://api.github.com/user`. Success verifies
+authentication and identity only, not permission to create issues or Gists.
+Testing never saves a draft or changes active credentials. No token is required
+for public update metadata, and no PAT-testing API is exposed to skins/plugins.
+
 Account failures take precedence over missing GitHub configuration: `503` only
 applies after successful account verification. Other submission failures remain
 `500`. Trusted-LAN callers use the host's account without separate caller
 authentication.
 After issue creation, Support linking is best-effort: only the returned
 `messageId` is appended to the latest issue body as `**Support message:**`.
+Issue creation is submission success even when Support linking fails. A normal
+full success returns `201`; if linking fails, the API returns `200` with the
+same issue reference plus optional `supportLink: "failed"` and a safe `warning`.
+A successful link may include `supportLink: "linked"`; it is omitted when no
+Support reference receipt is available.
 The Support response contract is `{"messageId":67890}`; no user ID is requested
 or retained. The proposed ID format is a positive JSON integer or an ASCII
 decimal string of 1-256 digits without leading zeros. The value `1` is reserved
@@ -1085,7 +1472,7 @@ All WebSocket endpoints are on port 8080 at `/ws/v1/...`. See [`assets/api/webso
 | `/ws/v1/logs` | App log stream | Timestamped log entries |
 | `/ws/v1/webview/logs` | WebView console log stream | WebView console messages |
 | `/ws/v1/display` | Display state changes | Brightness, wakelock |
-| `/ws/v1/update` | App-update state stream. Also accepts `{"command":"check"}` (refused on macOS and on externally managed App Store/TestFlight builds, where the store owns app updates) and `{"command":"install"}` (Android installs; refused elsewhere). Either refusal replies `{"error","url"}` carrying `releaseUrl` — the release tag when one is known, otherwise the releases page. | `phase`, `progress`, `latestVersion`, `installable` |
+| `/ws/v1/update` | App-update state stream. Also accepts `{"command":"check"}` (refused on macOS and on externally managed App Store/TestFlight builds, where the store owns app updates) and `{"command":"install"}` (Android installs; refused elsewhere). Unsupported-platform/build refusals reply `{"error","url"}` carrying `releaseUrl`. Missing Android installation authorization replies only to the requesting client with `{"error":"Installation requires approval on the Android device","reason":"local_approval_required"}`, before any download or settings navigation, without changing the shared update state. Retry explicitly after granting permission locally. | `phase`, `progress`, `latestVersion`, `installable` |
 
 ### Machine sockets re-bind across a reconnect
 
@@ -1123,6 +1510,16 @@ For clients this means:
 Machine sockets opened before the first machine connection behave like any later disconnected gap:
 the socket stays open and remains silent until a machine attaches. No error or status frame is emitted
 on the typed telemetry sockets.
+
+### Raw notification semantics
+
+For UnifiedDe1 transports, `/ws/v1/machine/raw` mirrors incoming state info,
+DE1/Bengle shot samples, shot settings, water levels and MMR notifications once
+at BLE/serial ingress, independently of typed subscribers. Replaying a typed
+value, reading an initial characteristic, seeding serial settings or writing
+local settings does not synthesize a `notify` frame. Firmware-map and calibration
+notifications retain typed-only delivery. Raw command read/write receipts keep
+their existing operation types and payload shape.
 
 ### Sensor sockets follow replacement
 
@@ -1168,7 +1565,9 @@ so a late joiner gets a coherent view from any single frame; `decision` is non-n
   `targetVolume` (app-side targets), `profileSkip` (app-issued weight skip), `profileAdvance`
   (firmware-natural step exit), `apiStop` / `appStop` (stop command attributed to a REST client /
   the in-app Stop button), `machineEnded` (GHC stop or natural profile completion —
-  indistinguishable), `noScale` (blocked by `blockOnNoScale`), `error` / `disconnected` (abnormal
+  indistinguishable), `noScale` (blocked by `blockOnNoScale`), `tareUnconfirmed` (with `blockOnNoScale`, the scale
+  had not confirmed a zero reading when flow started, so the shot was aborted before liquid reached the cup and
+  not saved), `error` / `disconnected` (abnormal
   endings, `event: "terminal"`), `stoppingBackstop` (post-stop settling window closed by the safety
   timer; never the stop reason itself).
 - Coverage: the feed reflects app-side sequencing only. In full gateway mode with the app
@@ -1200,7 +1599,7 @@ See [`assets/api/websocket_v1.yml`](../assets/api/websocket_v1.yml) for the full
 
 ### Settings Plugin (`settings.reaplugin`)
 
-Built-in settings dashboard accessible at `/api/v1/plugins/settings.reaplugin/ui`. Provides a web-based interface for app settings, data and more. Its skin and plugin management controls are still shown but are refused (see **Management actions** below).
+Built-in settings dashboard accessible at `/api/v1/plugins/settings.reaplugin/ui`. Provides a web-based interface for app settings, data and more. Its skin and plugin management controls work while extension management protection is OFF and report that they need a token while it is ON (see **Management actions** below).
 
 **Query parameters:**
 - `backName` — customizes the back button label. E.g., `/api/v1/plugins/settings.reaplugin/ui?backName=Extracto` shows "Back to Extracto" instead of "Back to WebUI".
@@ -1209,7 +1608,7 @@ Built-in settings dashboard accessible at `/api/v1/plugins/settings.reaplugin/ui
 
 **Self-protection:** The plugin management section prevents disabling or removing `settings.reaplugin` itself (UI guard).
 
-**Management actions:** The page's skin and plugin management buttons call routes that need an `extensions:manage` token (see [Extension management authorization](#extension-management-authorization)). The page holds no token and does not ask for one, so those actions are refused with a message; use the settings in the Decaid app or call the API with a token.
+**Management actions:** The page's skin and plugin management buttons call routes that need an `extensions:manage` token only while extension management protection is ON (see [Extension management authorization](#extension-management-authorization)). The page holds no token and does not ask for one, so in compatibility mode the buttons apply, and while protection is ON each refused request shows the page's help text asking for the app's own settings or an API token. That includes the skin and plugin **update check** buttons.
 
 ### DYE2 Plugin (`dye2.reaplugin`)
 
