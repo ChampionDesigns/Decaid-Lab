@@ -939,12 +939,18 @@ paths:
         platform removed and a known mass on either load cell; the
         firmware auto-detects the cell, run once per cell) or `abort`.
         `weightGrams` is required for `latch` (1..10000 g, fractional
-        grams allowed). The firmware stages commands asynchronously and
-        rejects them while the cal machine is busy or a shot is in
-        progress; a rejected command leaves the step unchanged and
-        answers 409. Quick tare is deliberately not exposed here — use
-        the integrated-scale tare path. Returns 404 when the connected
-        machine is not a Bengle.
+        grams allowed). A `zero` or `latch` is refused before anything is
+        written unless the machine state is `idle`, with 409 reason
+        `notReady`; `abort` is always sent. The firmware starts a step on
+        its next main-loop pass, so after the write the host re-reads the
+        state every 100 ms for up to 1.5 s. The command is accepted (202)
+        when the step changes (`abort`: when the step reads `idle`). The
+        firmware ignores a start without an error while the cal machine is
+        busy, during a shot, or outside its idle wait state; then the step
+        does not change and the answer is 409 reason `notStarted`. A 409
+        leaves the step unchanged and returns the current state. Quick tare
+        is deliberately not exposed here — use the integrated-scale tare
+        path. Returns 404 when the connected machine is not a Bengle.
       tags: [Machine]
       requestBody:
         required: true
@@ -964,7 +970,7 @@ paths:
         "404":
           description: Machine connected but does not support scale calibration
         "409":
-          description: Command rejected (machine busy or shot in progress), returns the current state
+          description: Command rejected (`notReady` or `notStarted`), returns the current state
           content:
             application/json:
               schema:
@@ -7469,7 +7475,11 @@ components:
           enum: [rejected]
         reason:
           type: string
-          description: machine busy or shot in progress
+          enum: [notReady, notStarted]
+          description: |
+            `notReady`: the machine state was not `idle`; nothing was
+            written. `notStarted`: the command was written but the step did
+            not change within the bounded re-read.
         state:
           $ref: "#/components/schemas/ScaleCalibrationState"
 

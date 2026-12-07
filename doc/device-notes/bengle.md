@@ -91,10 +91,17 @@ endpoints 404 only on non-Bengle machines.
   either load cell, `latch` run once per cell; the firmware auto-detects the
   loaded cell and the second distinct-cell latch solves and persists the
   calibration.
-- Commands are staged asynchronously; a non-zero command is ignored while
-  the cal machine is busy or a shot is in progress. Acceptance is therefore
-  observed: the polled step leaving its previous value (abort always lands
-  on Idle and is never rejected).
+- Commands are staged asynchronously: the firmware starts a step on its
+  next main-loop pass, so a read just after the write can still show the
+  old step. A non-zero command is ignored, with no error, while the cal
+  machine is busy, during a shot, or outside the shot machine's idle wait
+  state (which reports the API state Idle). Acceptance is therefore
+  observed: after the write the host re-reads ScaleCalState every 100 ms
+  for up to 1.5 s and accepts when the step leaves its previous value
+  (abort: when the step reads Idle). The command is never written twice.
+- Zero and latch are refused before any write unless the latest
+  machine state is `idle` (REST 409 `notReady`). A command written but
+  not taken is REST 409 `notStarted`.
 - ScaleCalState packing: step bits 31-24, cell bits 23-20 (0 none, 1 A,
   2 B), sub-state bits 19-16, seconds remaining bits 15-8, status bits 7-0
   (0xFF = none/in-progress; mirrors C_LoadCellCal::E_CalStatus).

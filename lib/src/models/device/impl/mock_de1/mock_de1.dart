@@ -81,6 +81,8 @@ class MockDe1 implements De1Interface, SimulatedDevice {
   );
 
   MachineState _currentState = MachineState.booting;
+
+  MachineState get simulatedState => _currentState;
   _SimulationType _simulationType = _SimulationType.idle;
 
   Profile? _currentProfile;

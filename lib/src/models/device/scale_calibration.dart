@@ -87,6 +87,8 @@ enum ScaleCalibrationCommand {
   final int wireValue;
 }
 
+enum ScaleCalibrationStartResult { accepted, notReady, notStarted }
+
 class ScaleCalibrationState {
   const ScaleCalibrationState({
     required this.step,

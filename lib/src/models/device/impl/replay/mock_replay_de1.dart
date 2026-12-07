@@ -323,10 +323,10 @@ class MockReplayDe1 implements BengleInterface, SimulatedDevice {
       );
 
   @override
-  Future<bool> startScaleCalibration(
+  Future<ScaleCalibrationStartResult> startScaleCalibration(
     ScaleCalibrationCommand command, {
     double? weightGrams,
-  }) async => true;
+  }) async => ScaleCalibrationStartResult.accepted;
 
   double _stopAtTemp = 0.0;
   final BehaviorSubject<double> _stopAtTempSubject = BehaviorSubject.seeded(
