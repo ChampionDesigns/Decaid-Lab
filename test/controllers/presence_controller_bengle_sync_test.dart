@@ -118,10 +118,10 @@ class _FakeBengle extends MockDe1 implements BengleInterface {
         status: ScaleCalibrationStatus.none,
       );
   @override
-  Future<bool> startScaleCalibration(
+  Future<ScaleCalibrationStartResult> startScaleCalibration(
     ScaleCalibrationCommand command, {
     double? weightGrams,
-  }) async => true;
+  }) async => ScaleCalibrationStartResult.accepted;
   @override
   Stream<ScaleSnapshot> get weightSnapshot => const Stream.empty();
   @override

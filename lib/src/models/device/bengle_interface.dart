@@ -13,7 +13,7 @@ class LedStripStateUnavailableException extends StateError {
 abstract class BengleInterface extends De1Interface {
   Future<ScaleCalibrationState> getScaleCalibrationState();
 
-  Future<bool> startScaleCalibration(
+  Future<ScaleCalibrationStartResult> startScaleCalibration(
     ScaleCalibrationCommand command, {
     double? weightGrams,
   });

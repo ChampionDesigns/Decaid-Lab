@@ -121,10 +121,10 @@ class _TestBengle extends TestDe1 implements BengleInterface {
       );
 
   @override
-  Future<bool> startScaleCalibration(
+  Future<ScaleCalibrationStartResult> startScaleCalibration(
     ScaleCalibrationCommand command, {
     double? weightGrams,
-  }) async => true;
+  }) async => ScaleCalibrationStartResult.accepted;
 }
 
 class _FakeDiscoveryService extends DeviceDiscoveryService {
