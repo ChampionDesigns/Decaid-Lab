@@ -378,6 +378,26 @@ void main() {
           });
         }
 
+        test('abort that never reaches idle is notStarted', () async {
+          transport.queueMmrResponseIntSequence(
+            BengleMmr.scaleCalState,
+            List.filled(
+              60,
+              _packed(step: ScaleCalibrationStep.zeroing, secondsRemaining: 9),
+            ),
+          );
+          transport.writes.clear();
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.abort,
+          );
+
+          expect(result, ScaleCalibrationStartResult.notStarted);
+          expect(addressesOf(Endpoint.writeToMMR.uuid), [
+            low24(BengleMmr.scaleCalCmd),
+          ]);
+        });
+
         test('abort while sleeping still writes the abort', () async {
           transport.emitNotification(Endpoint.stateInfo, [0x00, 0]);
           await pumpEventQueue();
