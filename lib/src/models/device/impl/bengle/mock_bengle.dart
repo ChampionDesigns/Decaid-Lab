@@ -45,10 +45,14 @@ class MockBengle extends MockDe1 implements BengleInterface, SimulatedDevice {
   Future<ScaleCalibrationState> getScaleCalibrationState() async => _calState;
 
   @override
-  Future<bool> startScaleCalibration(
+  Future<ScaleCalibrationStartResult> startScaleCalibration(
     ScaleCalibrationCommand command, {
     double? weightGrams,
   }) async {
+    if (command != ScaleCalibrationCommand.abort &&
+        simulatedState != MachineState.idle) {
+      return ScaleCalibrationStartResult.notReady;
+    }
     switch (command) {
       case ScaleCalibrationCommand.abort:
         _calState = const ScaleCalibrationState(
@@ -75,7 +79,7 @@ class MockBengle extends MockDe1 implements BengleInterface, SimulatedDevice {
           status: ScaleCalibrationStatus.none,
         );
     }
-    return true;
+    return ScaleCalibrationStartResult.accepted;
   }
 
   double _cupWarmerTemp = 0.0;

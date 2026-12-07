@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
 
 import '../../helpers/fake_ble_transport.dart';
@@ -32,6 +34,8 @@ void main() {
       transport.queueOnConnectResponses(v13Model: 128);
       transport.queuePaletteHydrationResponses();
       await bengle.onConnect();
+      transport.emitNotification(Endpoint.stateInfo, [0x02, 0]);
+      await pumpEventQueue();
     });
 
     tearDown(() {
@@ -135,12 +139,12 @@ void main() {
           ]);
           transport.writes.clear();
 
-          final accepted = await bengle.startScaleCalibration(
+          final result = await bengle.startScaleCalibration(
             ScaleCalibrationCommand.latch,
             weightGrams: 45.5,
           );
 
-          expect(accepted, isTrue);
+          expect(result, ScaleCalibrationStartResult.accepted);
 
           final mmrWrites = transport.writes.where(
             (w) => w.characteristicUUID == Endpoint.writeToMMR.uuid,
@@ -175,29 +179,32 @@ void main() {
             subState: ScaleCalibrationSubState.done,
             status: ScaleCalibrationStatus.ok,
           );
-          transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
-            terminal,
-            terminal,
-          ]);
+          transport.queueMmrResponseIntSequence(
+            BengleMmr.scaleCalState,
+            List.filled(40, terminal),
+          );
 
-          final accepted = await bengle.startScaleCalibration(
+          final result = await bengle.startScaleCalibration(
             ScaleCalibrationCommand.zero,
           );
-          expect(accepted, isFalse);
+          expect(result, ScaleCalibrationStartResult.notStarted);
         },
       );
 
       test('abort is accepted even when already idle', () async {
         transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [0, 0]);
 
-        final accepted = await bengle.startScaleCalibration(
+        final result = await bengle.startScaleCalibration(
           ScaleCalibrationCommand.abort,
         );
-        expect(accepted, isTrue);
+        expect(result, ScaleCalibrationStartResult.accepted);
       });
 
       test('latch clamps the reference weight to 1..10000 g', () async {
-        transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [0, 0]);
+        transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
+          0,
+          2 << 24,
+        ]);
         transport.writes.clear();
 
         await bengle.startScaleCalibration(
@@ -227,7 +234,188 @@ void main() {
             weightGrams: 100,
           ),
         ]);
-        expect(results, [true, true]);
+        expect(results, [
+          ScaleCalibrationStartResult.accepted,
+          ScaleCalibrationStartResult.accepted,
+        ]);
+      });
+
+      group('firmware starts the step one loop later', () {
+        final complete = _packed(
+          step: ScaleCalibrationStep.complete,
+          subState: ScaleCalibrationSubState.done,
+          status: ScaleCalibrationStatus.none,
+        );
+
+        List<int> addressesOf(String uuid) => transport.writes
+            .where((w) => w.characteristicUUID == uuid)
+            .map((w) => (w.data[1] << 16) | (w.data[2] << 8) | w.data[3])
+            .toList();
+
+        int low24(MmrAddress a) => a.address & 0xFFFFFF;
+
+        test('zero is accepted when the second read shows zeroing', () async {
+          transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
+            0,
+            0,
+            _packed(step: ScaleCalibrationStep.zeroing, secondsRemaining: 15),
+          ]);
+          transport.writes.clear();
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.zero,
+          );
+
+          expect(result, ScaleCalibrationStartResult.accepted);
+          expect(addressesOf(Endpoint.writeToMMR.uuid), [
+            low24(BengleMmr.scaleCalCmd),
+          ]);
+          expect(
+            addressesOf(Endpoint.readFromMMR.uuid)
+                .where((a) => a == low24(BengleMmr.scaleCalState))
+                .length,
+            3,
+          );
+        });
+
+        test(
+          'latch from complete with status none is accepted on calLatch',
+          () async {
+            transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
+              complete,
+              complete,
+              _packed(
+                step: ScaleCalibrationStep.calLatch,
+                secondsRemaining: 15,
+              ),
+            ]);
+            transport.writes.clear();
+
+            final result = await bengle.startScaleCalibration(
+              ScaleCalibrationCommand.latch,
+              weightGrams: 200,
+            );
+
+            expect(result, ScaleCalibrationStartResult.accepted);
+            expect(addressesOf(Endpoint.writeToMMR.uuid), [
+              low24(BengleMmr.scaleCalWeight),
+              low24(BengleMmr.scaleCalCmd),
+            ]);
+          },
+        );
+
+        test('a step that never changes is notStarted after a bounded wait '
+            'that re-reads the state and writes the command once', () async {
+          transport.queueMmrResponseIntSequence(
+            BengleMmr.scaleCalState,
+            List.filled(60, complete),
+          );
+          transport.writes.clear();
+          final clock = Stopwatch()..start();
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.zero,
+          );
+          clock.stop();
+
+          expect(result, ScaleCalibrationStartResult.notStarted);
+          expect(
+            clock.elapsed,
+            greaterThanOrEqualTo(
+              ScaleCalibrationCapability.scaleCalibrationStartWait,
+            ),
+          );
+          expect(clock.elapsed, lessThan(const Duration(seconds: 5)));
+          expect(addressesOf(Endpoint.writeToMMR.uuid), [
+            low24(BengleMmr.scaleCalCmd),
+          ]);
+          final stateReads = addressesOf(Endpoint.readFromMMR.uuid)
+              .where((a) => a == low24(BengleMmr.scaleCalState))
+              .length;
+          expect(stateReads, greaterThan(2));
+          expect(stateReads, lessThanOrEqualTo(18));
+        });
+
+        test('abort is accepted when a later read shows idle', () async {
+          final zeroing = _packed(
+            step: ScaleCalibrationStep.zeroing,
+            secondsRemaining: 9,
+          );
+          transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
+            zeroing,
+            zeroing,
+            0,
+          ]);
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.abort,
+          );
+
+          expect(result, ScaleCalibrationStartResult.accepted);
+        });
+
+        for (final (label, stateByte) in [
+          ('sleeping', 0x00),
+          ('espresso', 0x04),
+          ('busy', 0x03),
+        ]) {
+          test('a start while $label is notReady and writes nothing', () async {
+            transport.emitNotification(Endpoint.stateInfo, [stateByte, 0]);
+            await pumpEventQueue();
+            transport.writes.clear();
+
+            for (final command in [
+              ScaleCalibrationCommand.zero,
+              ScaleCalibrationCommand.latch,
+            ]) {
+              final result = await bengle.startScaleCalibration(
+                command,
+                weightGrams: 200,
+              );
+              expect(result, ScaleCalibrationStartResult.notReady);
+            }
+            expect(addressesOf(Endpoint.writeToMMR.uuid), isEmpty);
+          });
+        }
+
+        test('abort that never reaches idle is notStarted', () async {
+          transport.queueMmrResponseIntSequence(
+            BengleMmr.scaleCalState,
+            List.filled(
+              60,
+              _packed(step: ScaleCalibrationStep.zeroing, secondsRemaining: 9),
+            ),
+          );
+          transport.writes.clear();
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.abort,
+          );
+
+          expect(result, ScaleCalibrationStartResult.notStarted);
+          expect(addressesOf(Endpoint.writeToMMR.uuid), [
+            low24(BengleMmr.scaleCalCmd),
+          ]);
+        });
+
+        test('abort while sleeping still writes the abort', () async {
+          transport.emitNotification(Endpoint.stateInfo, [0x00, 0]);
+          await pumpEventQueue();
+          transport.queueMmrResponseIntSequence(BengleMmr.scaleCalState, [
+            0,
+            0,
+          ]);
+          transport.writes.clear();
+
+          final result = await bengle.startScaleCalibration(
+            ScaleCalibrationCommand.abort,
+          );
+
+          expect(result, ScaleCalibrationStartResult.accepted);
+          expect(addressesOf(Endpoint.writeToMMR.uuid), [
+            low24(BengleMmr.scaleCalCmd),
+          ]);
+        });
       });
     });
 

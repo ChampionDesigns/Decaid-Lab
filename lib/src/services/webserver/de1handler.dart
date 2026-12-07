@@ -403,17 +403,17 @@ class De1Handler {
         final gate = _bengleFirmwareGate(de1, 'scaleCalibration');
         if (gate != null) return gate;
         final bengle = de1 as BengleInterface;
-        final accepted = await bengle.startScaleCalibration(
+        final result = await bengle.startScaleCalibration(
           command,
           weightGrams: weightGrams,
         );
         final state = await bengle.getScaleCalibrationState();
-        if (accepted) {
+        if (result == ScaleCalibrationStartResult.accepted) {
           return jsonAccepted({'status': 'accepted', 'state': state.toJson()});
         }
         return jsonConflict({
           'status': 'rejected',
-          'reason': 'machine busy or shot in progress',
+          'reason': result.name,
           'state': state.toJson(),
         });
       });
