@@ -348,19 +348,30 @@ cancellation.
 This behavior depends on DE1 firmware. See
 [`device-notes/de1.md`](device-notes/de1.md#usb-charger-deduplication).
 
-## Footgun #4: Watch Scan Silent Death (fork SafeScanner)
+## Footgun #4: Watch Scan Silent Death (fork SafeScanner, Android scan timeout)
 
 **Symptom:** background scale watch armed (`Background device watch started` in the log) but the preferred scale never auto-connects; a manual scan connects it immediately. No error anywhere.
 
-**Root cause (two mechanisms in the universal_ble fork's Android code):**
+**Root cause (three mechanisms; each leaves the watch armed while no scan results arrive):**
 1. `SafeScanner`'s scan-frequency throttle (>5 starts/30s) silently swallows a start: the Dart call returns success while the real start is deferred via `handler.postDelayed`, and any `stopScan` in between cancels the deferral (`removeCallbacksAndMessages(null)`). Scan churn (bursts + watch pause/resume around machine reconnects) is the trigger.
-2. `onScanFailed` is logged Kotlin-side and never surfaced to Dart, so a scan Android kills post-start is invisible.
+2. Android fails a scan after a successful start (`onScanFailed`). At the pinned fork revision (`7c8b6f86`) `SafeScanner` clears its scanning flag, the plugin forwards the failure through Pigeon, and Dart exposes it as `UniversalBle.scanFailureStream`. Decaid does not consume that stream, so nothing reacts to the failure itself; the watch learns of it from its next `isScanning()` probe.
+3. Android's scan timeout. `ScanManager.regularScanTimeout` moves an **unfiltered** scan that has run longer than `scan_timeout_millis` to `SCAN_MODE_OPPORTUNISTIC`: the scanner stays registered, the fork's `isScanning()` stays true, and results arrive only while some other app is scanning. A filtered scan is downgraded instead of silenced, but the fork applies only service-UUID and manufacturer-data filters at OS level (no name or address filter), so the watch scans unfiltered. The timeout counts from the app's scan start and a stop/start resets it. AOSP defaults are 30 minutes through Android 13 and 10 minutes from Android 14, and the value is a `DeviceConfig` flag (namespace `bluetooth`) that can differ per device.
 
-**Fix:** `UniversalBleDiscoveryService` probes `UniversalBle.isScanning()` every 90s while the watch scan is believed running (`_armWatchLiveness`). Dead scan → teardown + restart through `_restartWatchOrReportFailure`, so a failing restart reports on `deviceWatchFailures` and `ScaleWatch` activates the legacy backoff. Probe errors fail open — an unprovable probe must not churn the session; ownership is re-checked after the await (a burst may have taken the session).
+**Field evidence for mechanism 3 (2026-12-02, Teclast M50 Mini on Android 14, Bookoo Mini Scale, DE1):** on the two wakes where the scale stayed off for longer than 5 minutes, the `advertisements[*].lastSeen` values in `GET /api/v1/diagnostics/ble` stopped about 5 minutes after `Background device watch started` (4m57s and 5m00s), with the watch still reported active and nothing logged; the scale stayed disconnected for another 6 and 9 minutes until a manual burst sighted it within 150ms. On the three wakes in the same log where the scale was powered on inside 5 minutes, the watch connected it within seconds. The timeout mechanism is read from AOSP source, and the tablet's own setting matches the observed value: `adb shell device_config get bluetooth scan_timeout_millis` returned `300000`. With the fix on the same tablet the same day: the watch restarted every 4 minutes (30-50ms between stop and start), a scale powered on 5m32s after the wake was sighted and connected 2.5s later, and a second watch heard advertisements for its whole 9m20s with no gap over 1s.
 
-**Coverage limit:** `isScanning()` reflects SafeScanner's *host-side bookkeeping*, not adapter truth. Mechanism 1 is caught (bookkeeping never went true). Mechanism 2 is NOT (bookkeeping stays true after `onScanFailed`) — bounded by the 25-min refresh until the fork updates SafeScanner state in `onScanFailed` / emits a scan-state event (candidate fork follow-up).
+**Fix:** two guards in `UniversalBleDiscoveryService`. Both restart through `_restartWatchOrReportFailure`, so a failing restart reports on `deviceWatchFailures` and `ScaleWatch` activates the legacy backoff. The refresh and the silence restart stop the native scan first (`_recycleWatchScan`). If that stop fails, the watch reports one failure, drops its request and leaves scan ownership faulted: no scan starts while the previous one may still be registered, and the adapter off/on boundary is what resets ownership. The request is dropped so that boundary does not bring back a watch that `ScaleWatch` was already told is dead.
+- `_armWatchRefresh` stops and restarts the watch scan every 4 minutes, inside the shortest scan timeout observed. The original 25-minute interval assumed the 30-minute default; against the 10-minute default it leaves the watch deaf from minute 10 to minute 25 of every cycle on Android 14 and later.
+- `_armWatchLiveness` runs every 30s. It probes `UniversalBle.isScanning()`, which is false after a swallowed start and after `onScanFailed` (mechanisms 1 and 2), and it treats a scan that was hearing advertisements and then heard none for a whole probe interval as silenced (mechanism 3, wherever other BLE devices advertise in range). A scan that has heard nothing since it started is left alone: a quiet neighbourhood or a screen-off suspension is not evidence of death, and restarting on it would only churn the scanner. Probe errors fail open — an unprovable probe must not churn the session; ownership is re-checked after the await (a burst may have taken the session).
 
-**Field triage:** `ScaleWatch` logs sightings at INFO. `Background device watch started` with no `Preferred scale … sighted` → scan/screen problem (this footgun, or unfiltered-scan screen-off suspension). `sighted` with no connect → connect-path problem.
+**Coverage limit:** `isScanning()` reflects SafeScanner's *host-side bookkeeping*, not adapter truth. The bookkeeping is false for mechanisms 1 and 2, so the probe catches both within one interval. Mechanism 3 leaves it true, because Android reports nothing when it demotes a scan: the silence check catches it within two probe intervals where there is ambient traffic, and it is otherwise bounded by the 4-minute refresh. A device with a shorter scan timeout and no BLE neighbours is still deaf for part of each cycle. Not done here: consuming `UniversalBle.scanFailureStream` to react to a failed scan at once, and an OS-level device-address filter in the fork so the watch is never an unfiltered scan.
+
+**Field triage:** `ScaleWatch` logs sightings at INFO. `Background device watch started` with no `Preferred scale … sighted` → scan/screen problem (this footgun, or unfiltered-scan screen-off suspension). `sighted` with no connect → connect-path problem. To tell mechanism 3 apart, compare the `advertisements[*].lastSeen` values in `GET /api/v1/diagnostics/ble` with the watch start time: a cluster that ends a fixed interval after the start while `scan.nativeIsScanning` is true is the scan timeout, and `adb shell device_config get bluetooth scan_timeout_millis` reads that device's timeout directly. `Watch scan stopped hearing advertisements; restarting` (INFO) marks the silence guard firing; seeing it at a steady period means the device's scan timeout is shorter than the refresh interval.
+
+**Watch diagnostics (#1334, INFO):** these lines separate the causes behind a watch that never sights the scale.
+- `Scale watch started: app=<state>, preferred=<id>, cached=<state>` follows each watch scan start. `app` is the Flutter lifecycle state, so `paused` or `hidden` means Android may be suppressing an unfiltered background scan. `cached` is the connection state of the discovery cache's device for the preferred ID, or `none`. A plugin-backed preference (`plugin:<pluginId>:<driverId>:<physicalId>`) is matched against the physical BLE ID that advertisements and the cache use, so `preferredHeard` and the ignore lines below cover plugin scales too; the ignore lines name the physical ID.
+- `Watch interval: advertisements=<n>, preferredHeard=<bool>` comes from the 30s liveness probe. It is logged for the first probe after each watch scan start and then only when whether anything was heard, or whether the preferred scale was heard, changes, so a long standby adds about one line per 4-minute refresh. Zero advertisements across intervals while backgrounded points at scan suppression; advertisements with `preferredHeard=false` mean the scan works but the scale is not advertising or not in range.
+- `Ignoring preferred device <id>: <reason>` is logged once per reason per watch scan start, when discovery drops an observation of the preferred scale. A cached state other than `disconnected` here means the cache, not the scan, blocks reconnection.
+- `OS scan start #<n> (owner: watch|burst)` and `OS scan stop (owner: ...)` wrap every native scan call. More than five starts in 30 seconds means `SafeScanner` throttling (mechanism 1) is likely.
 
 ## Decent Scale / HDS Profile Negotiation (#839)
 
@@ -723,3 +734,28 @@ fallback percentage.
 ## Keeping Notes Fresh
 
 Add lessons that would have saved debugging time: new footguns, thread-safety constraints, connection-lifecycle changes, non-obvious symptoms, and cross-transport dependencies. Prune stale claims. Prefer fewer, sharper notes over long background.
+
+
+## Desktop serial worker ownership
+
+Desktop serial uses one reader and one FIFO writer isolate per open port.
+`SerialWriter` copies admitted commands and bounds pending work to 32 requests /
+64 KiB; the worker owns native writes, drain polling and platform pacing. A write
+future covers the complete sequence. Shutdown rejects new writes and joins both
+workers before closing the shared native handle; only dispose frees it.
+
+The libserialport reader must provide an awaited `close()` that finishes after
+worker exit. Its constructor accepts only `1..0xfffffffe` milliseconds: zero
+disables native timeouts, `0xffffffff` is reserved on Windows, and larger Dart
+integers can wrap during FFI conversion. Killing an isolate or merely calling
+subscription cancellation is not a native-I/O lifetime barrier. Reader
+pause/resume must join the old worker before starting another. Desktop
+connect/disconnect/dispose serialize through the transport's lifecycle future;
+reader callbacks are checked against the currently owned reader.
+
+Linux physical testing found that closing a serial endpoint after a failed write
+can block while the driver drains unsent bytes. Shutdown flushes remaining output
+and performs close off the UI isolate, after the workers have exited. The normal
+write path keeps the existing bounded drain and Linux/macOS pacing. Native
+loopback regression commands are in `tool/serial_test/README.md`; PTYs do not
+reproduce all USB driver behavior.

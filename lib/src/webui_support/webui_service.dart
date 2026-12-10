@@ -9,7 +9,9 @@ import 'package:logging/logging.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 import 'package:shelf_plus/shelf_plus.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:reaprime/src/services/app_events_service.dart';
 import 'package:reaprime/src/services/webserver/listener_health.dart';
+import 'package:reaprime/src/util/safe_path.dart';
 
 @immutable
 class SkinOverride {
@@ -162,6 +164,7 @@ Future<List<String>> _listDeviceAddresses() async {
 
 class WebUIService implements SkinServingSelectionSource {
   final _log = Logger("WebUIService");
+  final AppEventsService appEvents = AppEventsService();
   final Future<List<String>> Function() _listLocalAddresses;
   final Future<Map<String, int>> Function()? _loadSkinPortAssignments;
   final Future<void> Function(Map<String, int>)? _saveSkinPortAssignments;
@@ -182,12 +185,17 @@ class WebUIService implements SkinServingSelectionSource {
   String? _servedPath;
   String? _localIP;
   String? _activeSkinIdentity;
+  ({HttpServer server, String? skinId, int port})? _announcedServing;
   String? _skinListenerId;
   String? _entryListenerId;
   Handler? _handler;
   int? _servingVersion;
+  final Set<Completer<void>> _pendingShutdowns = {};
   Future<void>? _recovery;
   ({int version, String? identity})? _pendingRecoveryGeneration;
+
+  @visibleForTesting
+  void Function(Future<void> pendingShutdown)? pendingShutdownJoinObserver;
 
   @visibleForTesting
   static Future<String?> Function() resolveWifiIP = NetworkInfo().getWifiIP;
@@ -201,6 +209,15 @@ class WebUIService implements SkinServingSelectionSource {
 
   @visibleForTesting
   static Future<void> Function()? aliasBindBarrier;
+
+  @visibleForTesting
+  static Future<void> Function()? servingShutdownBarrier;
+
+  @visibleForTesting
+  static Future<void> Function()? entryCloseBarrier;
+
+  @visibleForTesting
+  static Future<void> Function()? failedCleanupBarrier;
 
   @visibleForTesting
   static int skinPortRangeStart = 24800;
@@ -241,6 +258,7 @@ class WebUIService implements SkinServingSelectionSource {
   String? Function(String path)? skinProxyTokenProvider;
   void Function()? skinProxyTokenRevoker;
   String? Function(String path)? skinIdentityProvider;
+  String? Function(String path)? publicSkinIdProvider;
   Iterable<String> Function(String path)? legacySkinPathsProvider;
 
   Future<bool> _isDeviceAddress(String host) async {
@@ -306,14 +324,30 @@ class WebUIService implements SkinServingSelectionSource {
     _pendingRecoveryGeneration = null;
     _servingVersion = version;
     final previousServer = _server;
+    final previousServing = _announcedServing;
     _server = null;
     _servedPath = null;
+    _announcedServing = null;
     if (previousServer != null) {
-      await previousServer.close(force: true);
+      await _withPendingShutdown(() async {
+        await previousServer.close(force: true);
+        if (previousServing != null &&
+            identical(previousServing.server, previousServer)) {
+          _publishServerStopped(
+            skinId: previousServing.skinId,
+            stoppedPort: previousServing.port,
+          );
+        }
+      });
       if (version != _lifecycleVersion) {
         if (_servingVersion == version) _servingVersion = null;
         return;
       }
+    }
+    await _awaitPendingShutdown();
+    if (version != _lifecycleVersion) {
+      if (_servingVersion == version) _servingVersion = null;
+      return;
     }
     _resolvedHosts.clear();
     final tokenProvider = skinProxyTokenProvider;
@@ -449,25 +483,83 @@ class WebUIService implements SkinServingSelectionSource {
       if (_servingVersion == version) _servingVersion = null;
       _log.fine("serving $path");
       _path = path;
+      final skinId = _publicSkinId(path);
       _serveGeneration.value++;
+      if (version != _lifecycleVersion) return;
+      _announcedServing = (
+        server: activeServer,
+        skinId: skinId,
+        port: this.port,
+      );
+      _publishServerReady(skinId: skinId);
     } catch (e, st) {
       if (version == _lifecycleVersion) {
-        await _server?.close(force: true);
-        await _entryServer?.close(force: true);
-        await _closeAliasServers();
-        _server = null;
-        _entryServer = null;
-        _servedPath = null;
-        _activeSkinIdentity = null;
-        _skinListenerId = null;
-        _entryListenerId = null;
-        _handler = null;
+        final failedServer = _server;
+        final failedEntryServer = _entryServer;
+        final failedAliases = Map<int, HttpServer>.from(_aliasServers);
+        final failedToken = skinProxyToken;
+        _aliasServers.removeWhere(
+          (port, server) => identical(failedAliases[port], server),
+        );
+        await _withPendingShutdown(() async {
+          await failedServer?.close(force: true);
+          await failedEntryServer?.close(force: true);
+          for (final server in failedAliases.values) {
+            await server.close(force: true);
+          }
+        });
+        final barrier = failedCleanupBarrier;
+        if (barrier != null) await barrier();
+        if (version == _lifecycleVersion) {
+          _server = null;
+          _entryServer = null;
+          _servedPath = null;
+          _activeSkinIdentity = null;
+          _announcedServing = null;
+          _skinListenerId = null;
+          _entryListenerId = null;
+          _handler = null;
+        }
         if (_servingVersion == version) _servingVersion = null;
-        _revokeSkinProxyToken();
+        if (version == _lifecycleVersion &&
+            identical(skinProxyToken, failedToken)) {
+          _revokeSkinProxyToken();
+        }
       }
       _log.severe("failed to start serving", e, st);
       rethrow;
     }
+  }
+
+  String? _publicSkinId(String path) {
+    final provider = publicSkinIdProvider;
+    final provided = provider == null ? null : provider(path);
+    if (provided != null && isSafePathComponent(provided)) return provided;
+    final override = skinOverride;
+    final overrideId = override.value;
+    if (override.source == SkinSource.id &&
+        overrideId != null &&
+        isSafePathComponent(overrideId)) {
+      return overrideId;
+    }
+    return null;
+  }
+
+  void _publishServerReady({required String? skinId}) {
+    appEvents.publish(
+      event: AppEventNames.webuiServerReady,
+      data: {'skinId': ?skinId, 'port': port},
+    );
+  }
+
+  void _publishServerStopped({
+    required String? skinId,
+    required int stoppedPort,
+  }) {
+    appEvents.publish(
+      event: AppEventNames.webuiServerStopped,
+      data: {'skinId': ?skinId, 'port': stoppedPort},
+    );
   }
 
   void _revokeSkinProxyToken() {
@@ -658,10 +750,21 @@ class WebUIService implements SkinServingSelectionSource {
     bool Function()? isCancelled,
   }) async {
     final version = _lifecycleVersion;
-    if (_entryServer != null && _entryPort == requestedPort) return;
-    _entryPort = requestedPort;
+    if (_entryServer != null &&
+        _entryPort == requestedPort &&
+        await _entryListenerServing(requestedPort)) {
+      return;
+    }
     if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) return;
-    await _entryServer?.close(force: true);
+    _entryPort = requestedPort;
+    final closing = _entryServer;
+    await closing?.close(force: true);
+    final barrier = entryCloseBarrier;
+    if (barrier != null) await barrier();
+    if (identical(_entryServer, closing)) {
+      _entryServer = null;
+      _entryListenerId = null;
+    }
     if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) return;
     final listenerId = newListenerIdentity();
     Future<Response> boundHandler(Request request) async {
@@ -683,17 +786,48 @@ class WebUIService implements SkinServingSelectionSource {
     entryStartCount++;
   }
 
+  Future<bool> _entryListenerServing(int entryPort) {
+    final listenerId = _entryListenerId;
+    if (listenerId == null || listenerId.isEmpty) return Future.value(false);
+    return ListenerHealth.probe(
+      Uri(scheme: 'http', host: '127.0.0.1', port: entryPort, path: '/'),
+      expectedStatus: HttpStatus.temporaryRedirect,
+      expectedLocation: Uri(
+        scheme: 'http',
+        host: '127.0.0.1',
+        port: port,
+        path: '/',
+      ).toString(),
+      expectedListenerId: listenerId,
+    );
+  }
+
+  Future<void> _withPendingShutdown(Future<void> Function() shutdown) async {
+    final pending = Completer<void>();
+    _pendingShutdowns.add(pending);
+    try {
+      await shutdown();
+      final barrier = servingShutdownBarrier;
+      if (barrier != null) await barrier();
+    } finally {
+      _pendingShutdowns.remove(pending);
+      if (!pending.isCompleted) pending.complete();
+    }
+  }
+
+  Future<void> _awaitPendingShutdown() async {
+    while (_pendingShutdowns.isNotEmpty) {
+      final aggregate = Future.wait([
+        for (final pending in _pendingShutdowns) pending.future,
+      ]);
+      pendingShutdownJoinObserver?.call(aggregate);
+      await aggregate;
+    }
+  }
+
   Future<void> _closeAliasServer(int aliasPort) async {
     final server = _aliasServers.remove(aliasPort);
     await server?.close(force: true);
-  }
-
-  Future<void> _closeAliasServers() async {
-    final servers = _aliasServers.values.toList();
-    _aliasServers.clear();
-    for (final server in servers) {
-      await server.close(force: true);
-    }
   }
 
   Future<void> _reconcileAliasServers({bool Function()? isCancelled}) async {
@@ -841,6 +975,7 @@ class WebUIService implements SkinServingSelectionSource {
         if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) {
           return;
         }
+        final announced = _announcedServing;
         await skinServer?.close(force: true);
         if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) {
           return;
@@ -848,6 +983,13 @@ class WebUIService implements SkinServingSelectionSource {
         if (identical(_server, skinServer)) {
           _server = null;
           _servedPath = null;
+          _announcedServing = null;
+          if (announced != null && identical(announced.server, skinServer)) {
+            _publishServerStopped(
+              skinId: announced.skinId,
+              stoppedPort: announced.port,
+            );
+          }
         }
         final replacement = await _serveStable(handler, identity);
         if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) {
@@ -903,7 +1045,16 @@ class WebUIService implements SkinServingSelectionSource {
           return;
         }
         _pendingRecoveryGeneration = null;
+        final skinId = _publicSkinId(path);
         _serveGeneration.value++;
+        if (version != _lifecycleVersion || (isCancelled?.call() ?? false)) {
+          return;
+        }
+        final serving = _server;
+        if (serving != null) {
+          _announcedServing = (server: serving, skinId: skinId, port: port);
+        }
+        _publishServerReady(skinId: skinId);
       }
     } finally {
       if ((isCancelled?.call() ?? false) && version == _lifecycleVersion) {
@@ -917,6 +1068,7 @@ class WebUIService implements SkinServingSelectionSource {
             (!identical(skin, previousSkin) || pendingGeneration)) {
           _server = null;
           _servedPath = null;
+          _announcedServing = null;
           cancelledServers.add(skin);
         }
         final entry = _entryServer;
@@ -976,23 +1128,35 @@ class WebUIService implements SkinServingSelectionSource {
     final server = _server;
     final entryServer = _entryServer;
     final aliasServers = _aliasServers.values.toList();
+    final announced = _announcedServing;
     _aliasServers.clear();
     _server = null;
     _entryServer = null;
     _servedPath = null;
     _path = "";
     _activeSkinIdentity = null;
+    _announcedServing = null;
     _skinListenerId = null;
     _entryListenerId = null;
     _handler = null;
     _servingVersion = null;
     if (server != null || entryServer != null || aliasServers.isNotEmpty) {
       _log.info('Stopping WebUI server on port $port');
-      await server?.close(force: true);
-      await entryServer?.close(force: true);
-      for (final aliasServer in aliasServers) {
-        await aliasServer.close(force: true);
-      }
+      await _withPendingShutdown(() async {
+        if (server != null) {
+          await server.close(force: true);
+          if (announced != null && identical(announced.server, server)) {
+            _publishServerStopped(
+              skinId: announced.skinId,
+              stoppedPort: announced.port,
+            );
+          }
+        }
+        await entryServer?.close(force: true);
+        for (final aliasServer in aliasServers) {
+          await aliasServer.close(force: true);
+        }
+      });
       _log.info('WebUI server stopped');
     }
     _resolvedHosts.clear();

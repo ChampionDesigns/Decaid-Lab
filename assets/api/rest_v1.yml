@@ -533,7 +533,16 @@ paths:
   /api/v1/machine/profile:
     post:
       summary: Set Machine Profile
-      description: Uploads a new brewing profile to the machine.
+      description: >-
+        Uploads a new brewing profile to the machine. A pressure-controlled step
+        whose limiter is missing, null, or has a value of 0 is sent with a
+        requested wire flow limiter of 8.0 mL/s and a limiter range of
+        1.0 mL/s, or the authored positive range when one is set, on both DE1
+        and Bengle. Flow-controlled steps are sent unchanged. Send an explicit
+        nonzero limiter to request a different flow limit (for example
+        20.0 mL/s on Bengle). The stored profile, its content hash and the
+        returned representation are not modified, so an unset limiter still
+        reads back as unset.
       tags: [Machine]
       requestBody:
         required: true
@@ -1832,6 +1841,12 @@ paths:
         coffee information, and all machine settings (steam, hot water, rinse).
         
         This is the recommended way to get all brewing parameters in a single call.
+
+        The response also carries a top-level `profileHash`: the host-computed content
+        hash of the embedded `profile` in this same response, in the existing
+        `profile:<20 lowercase hex>` identity format. The same field appears in the
+        shared workflow serialization published by the app-events WebSocket and by the
+        plugin `workflowUpdated` event, so all three observations agree.
       tags: [Workflow]
       responses:
         "200":
@@ -1878,6 +1893,10 @@ paths:
 
         Bodies are limited to 1 MiB. At most eight workflow requests may be active or queued,
         and a request that waits more than 30 seconds for its turn is skipped.
+
+        A `profileHash` supplied in the request body is ignored: the response hash is
+        always derived from the `profile` this request leaves in the workflow, never
+        from the supplied value or from a stored profile record.
 
         You can update the complete workflow or just specific fields:
         - **context**: Set dose, grinder, coffee, and people metadata (recommended)
@@ -3400,6 +3419,29 @@ paths:
                     additionalProperties: true
         "304":
           description: Returned for a `?full=1` request whose `If-None-Match` matches the current namespace ETag.
+        "500":
+          description: >-
+            The storage backend failed, or a stored value cannot be encoded as
+            JSON (`error` is `storage_error`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "503":
+          description: >-
+            The namespace is held by a backup restore (`maintenance`) or already
+            has 32 outstanding storage operations (`capacity`); retry later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "504":
+          description: >-
+            The read did not finish within 5 seconds (`timeout`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
 
   /api/v1/store/{namespace}/{key}:
     get:
@@ -3425,6 +3467,36 @@ paths:
               schema: {}
         "404":
           description: Key not found
+        "400":
+          description: >-
+            The key is longer than 255 bytes of UTF-8 (`invalid_key`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "500":
+          description: >-
+            The storage backend failed, or a stored value cannot be encoded as
+            JSON (`error` is `storage_error`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "503":
+          description: >-
+            The namespace is held by a backup restore (`maintenance`) or already
+            has 32 outstanding storage operations (`capacity`); retry later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "504":
+          description: >-
+            The read did not finish within 5 seconds (`timeout`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
 
     post:
       summary: Set value for a key
@@ -3447,8 +3519,46 @@ paths:
           application/json:
             schema: {}
       responses:
-        "204":
-          description: Successfully stored
+        "200":
+          description: Successfully stored; the body is an empty JSON object.
+          content:
+            application/json:
+              schema:
+                type: object
+                maxProperties: 0
+        "400":
+          description: >-
+            The key is longer than 255 bytes of UTF-8 (`invalid_key`). Nothing was
+            written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "500":
+          description: The storage backend failed (`error` is `storage_error`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "503":
+          description: >-
+            The namespace is held by a backup restore (`maintenance`), the key has
+            an earlier write that has not settled (`quarantined`), or the namespace
+            already has 32 outstanding storage operations (`capacity`). Nothing was
+            written; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "504":
+          description: >-
+            The write did not settle within 5 seconds. `timeout` means it never
+            started and was not applied; `write_indeterminate` means it may still be
+            applied and the key is quarantined until it settles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
 
     delete:
       summary: Delete key
@@ -3467,16 +3577,47 @@ paths:
             type: string
       responses:
         "200":
-          description: Key deleted
+          description: >-
+            The key is absent after the call, whether or not it existed; the body
+            is an empty JSON object.
           content:
             application/json:
               schema:
                 type: object
-                properties:
-                  deleted:
-                    type: boolean
-        "404":
-          description: Key not found
+                maxProperties: 0
+        "400":
+          description: >-
+            The key is longer than 255 bytes of UTF-8 (`invalid_key`). Nothing was
+            written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "500":
+          description: The storage backend failed (`error` is `storage_error`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "503":
+          description: >-
+            The namespace is held by a backup restore (`maintenance`), the key has
+            an earlier write that has not settled (`quarantined`), or the namespace
+            already has 32 outstanding storage operations (`capacity`). Nothing was
+            written; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
+        "504":
+          description: >-
+            The write did not settle within 5 seconds. `timeout` means it never
+            started and was not applied; `write_indeterminate` means it may still be
+            applied and the key is quarantined until it settles.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreError"
 
   /api/v1/plugins:
     get:
@@ -5837,6 +5978,13 @@ paths:
         onConflict parameter to control how duplicate records are handled.
 
         A 200 response means every processed section completed without errors.
+        A 202 response means the selected import was deferred as one pending
+        session-scoped operation because plugin storage could not yet be safely
+        restored. The response includes a temporary importId; no section is
+        applied before the deferred operation executes. Poll the status route
+        and use its cancel route when needed. The server revalidates current
+        authorization and safety before execution; it does not persist the
+        archive or credentials across an application restart.
         A 207 response means recognized sections were processed but at least
         one section returned or encountered an error, including when all
         recognized sections failed. Warnings and conflict skips do not cause
@@ -5919,6 +6067,23 @@ paths:
                     $ref: "#/components/schemas/SectionImportResult"
                   grinders:
                     $ref: "#/components/schemas/SectionImportResult"
+        "202":
+          description: Import accepted for one pending session-scoped deferred operation; poll the status route with the returned importId
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, importId]
+                properties:
+                  status:
+                    type: string
+                    enum: [pending]
+                  importId:
+                    type: string
+                    description: Temporary opaque identifier for this application session
+                  message:
+                    type: string
+                    description: Non-sensitive explanation of the pending state
         "207":
           description: Recognized sections were processed, but one or more sections contain errors
           content:
@@ -5953,6 +6118,92 @@ paths:
           description: Import request body stopped arriving for 30 seconds
         "500":
           description: Internal server error
+  /api/v1/data/import/{id}:
+    get:
+      summary: Get deferred import status
+      description: |
+        Returns the status of a temporary deferred import. Status is one of
+        `pending`, `completed`, `cancelled`, or `failed`. A pending operation
+        returns 202; terminal outcomes return 200 and never claim completion
+        for a cancelled or failed import. While a dispatched write is settling,
+        a pending response may include `cancellationRequested: true`; terminal
+        outcomes use the section result status and counts to report incomplete
+        progress. Status and cancellation require the current
+        extension-management authorization policy.
+      tags: [Data Management]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          description: Temporary opaque import identifier
+      responses:
+        "200":
+          description: Terminal deferred import status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeferredImportStatus"
+        "202":
+          description: Deferred import is still pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeferredImportStatus"
+        "401":
+          description: Missing, invalid, or incorrectly scoped extension-management credential
+        "403":
+          description: Current extension-management authorization refused the status request
+        "404":
+          description: Import identifier is unknown in this application session
+    delete:
+      summary: Cancel deferred import
+      description: Cancels a pending import. Cancellation is session-scoped and is not reported as completion.
+      tags: [Data Management]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current cancelled or terminal import status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeferredImportStatus"
+        "401":
+          description: Missing, invalid, or incorrectly scoped extension-management credential
+        "403":
+          description: Current extension-management authorization refused cancellation
+        "404":
+          description: Import identifier is unknown in this application session
+  /api/v1/data/import/{id}/cancel:
+    post:
+      summary: Cancel deferred import
+      description: Equivalent to DELETE /api/v1/data/import/{id}.
+      tags: [Data Management]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current cancelled or terminal import status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeferredImportStatus"
+        "401":
+          description: Missing, invalid, or incorrectly scoped extension-management credential
+        "403":
+          description: Current extension-management authorization refused cancellation
+        "404":
+          description: Import identifier is unknown in this application session
   /api/v1/data/sync:
     post:
       summary: Sync data between Decaid Lab instances
@@ -5970,7 +6221,10 @@ paths:
         unknown names return 400. Semantic status is derived from section
         results rather than HTTP 200 alone. Existing direct section maps stay
         under pull and push; phase metadata is additive under phases. Legacy
-        remote import result maps are supported.
+        remote import result maps, including a pending pull outcome, are
+        supported. A pending pull is never treated as a successful pull and
+        two_way never starts push for it, even when continueOnPullFailure is
+        true.
 
         Pull responses are streamed to a temporary ZIP before import; push
         requests stream a locally built temporary ZIP with a known content
@@ -6050,11 +6304,18 @@ paths:
                   default: false
                   description: |
                     Two_way only. When true, allows push after pull is partial
-                    or failed. It is false by default and is not inferred from
-                    overwrite conflict handling.
+                    or failed, but never after a pending pull. It is false by
+                    default and is not inferred from overwrite conflict
+                    handling.
       responses:
         "200":
           description: Sync completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncResult"
+        "202":
+          description: Pull or two-way synchronization is pending; no two-way push is started while pull remains pending
           content:
             application/json:
               schema:
@@ -6810,6 +7071,18 @@ components:
         token is not confidential on the local network: HTTPS is proposed in
         #925 and separate full API authentication in #1135.
   schemas:
+    StoreError:
+      type: object
+      description: >-
+        Bounded storage coordination error. `message` is a fixed host string and
+        never contains stored values, paths or exception details.
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [invalid_key, maintenance, quarantined, capacity, timeout, write_indeterminate, storage_error]
+        message:
+          type: string
     ScaleCommandError:
       type: object
       required: [error]
@@ -8001,7 +8274,14 @@ components:
         Safety limiter for a step (caps the non-controlled variable). Both
         fields are required numbers: a profile upload whose limiter has a
         missing, null, non-numeric or non-finite (NaN or infinite) `value` or
-        `range` is refused with a 400 that names the field.
+        `range` is refused with a 400 that names the field. On a
+        pressure-controlled step, a missing limiter or a value of 0 is uploaded
+        as a requested wire flow limiter of 8.0 mL/s with a 1.0 mL/s range (an
+        authored positive range is preserved) on both DE1 and Bengle; a Bengle
+        pressure step with a HOLD transition keeps no flow cap. Explicit
+        nonzero values are sent unchanged. The stored and returned profile
+        keeps the value it was given; the default exists only in the frames
+        sent to the machine.
       required:
         - value
         - range
@@ -8674,6 +8954,25 @@ components:
           type: string
         description:
           type: string
+        profileHash:
+          type: string
+          readOnly: true
+          description: |
+            Content hash of the `profile` embedded in this same object, derived by
+            the host on every response with the existing profile identity
+            algorithm and in the same format as `ProfileRecord.id`:
+            `profile:` followed by 20 lowercase hexadecimal characters. It is not
+            a workflow ID, not a metadata or compound hash, and not a stored-record
+            lookup; unsaved, edited and imported workflows are described by the
+            profile content they currently carry. Title, author and notes edits
+            keep the value; any execution-field edit (steps, temperatures, targets,
+            version, beverage type) changes it. The host never stores it as
+            authority or trusts one supplied by a client: a `profileHash` in a `PUT` body is
+            ignored and recomputed. Stored shot and steam workflows may carry the
+            value captured with them, and older records omit it, so readers must
+            tolerate its absence. A consumer that needs the exact profile identity
+            reads this field rather than matching on a title.
+          example: "profile:a3f2c8b4d1e6f9a21c7d"
         profile:
           $ref: "#/components/schemas/Profile"
         context:
@@ -8704,6 +9003,8 @@ components:
         explicit `null`. The `context` object is non-nullable as well; inside it,
         only `targetYield` is non-nullable, and every other context field still
         accepts an explicit `null` to clear it. See `WorkflowContextPatch`.
+        `profileHash` is not part of the patch contract: it is derived on every
+        response, so a supplied value is ignored rather than applied.
       properties:
         name:
           type: string
@@ -9797,7 +10098,7 @@ components:
       properties:
         status:
           type: string
-          enum: [complete, partial, failed, skipped]
+          enum: [complete, partial, failed, pending, skipped]
         complete:
           type: boolean
         partial:
@@ -9811,16 +10112,21 @@ components:
         statusCode:
           type: integer
           format: int32
+        omissions:
+          type: array
+          items:
+            type: string
+          description: Generic non-sensitive markers for data omitted from the phase
 
     SyncLegacyPhaseResult:
       type: object
       required: [error, message]
-      description: Fatal phase details preserved at the legacy pull or push path
+      description: Fatal or pending phase details preserved at the legacy pull or push path
       properties:
         status:
           oneOf:
             - type: string
-              enum: [complete, partial, failed, skipped]
+              enum: [complete, partial, failed, pending, skipped]
             - type: integer
               format: int32
         complete:
@@ -9837,17 +10143,41 @@ components:
           type: integer
           format: int32
 
+    DeferredImportStatus:
+      type: object
+      required: [status, importId]
+      properties:
+        status:
+          type: string
+          enum: [pending, completed, cancelled, failed]
+        importId:
+          type: string
+          description: Temporary opaque identifier retained only for this application session
+        complete:
+          type: boolean
+          description: Present only when an underlying phase result supplies it; false or absent for cancelled and failed outcomes
+        message:
+          type: string
+        error:
+          type: string
+        reason:
+          type: string
+        cancellationRequested:
+          type: boolean
+          description: True only while cancellation has been requested for a pending operation whose dispatched write is still settling.
+
     SyncResult:
       type: object
       required: [status, complete, partial, mode, phases]
       description: |
         Semantic result of a data sync operation. Direct section results are
         preserved under pull and push for compatibility. Phase metadata is
-        additive under phases.
+        additive under phases. Pending means a pull or two_way operation has
+        not reached a terminal outcome.
       properties:
         status:
           type: string
-          enum: [complete, partial, failed]
+          enum: [complete, partial, failed, pending]
         complete:
           type: boolean
         partial:

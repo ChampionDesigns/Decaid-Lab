@@ -409,6 +409,7 @@ class FirmwareHandler {
     return Response.ok(
       progressController.stream,
       headers: {'Content-Type': 'application/x-ndjson'},
+      context: const {'shelf.io.buffer_output': false},
     );
   }
 }

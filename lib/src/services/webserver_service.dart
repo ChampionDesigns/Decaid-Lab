@@ -33,6 +33,11 @@ import 'package:reaprime/src/plugins/plugin_manifest.dart';
 import 'package:reaprime/src/plugins/plugin_source.dart';
 import 'package:reaprime/src/plugins/plugin_source_service.dart';
 import 'package:reaprime/src/services/storage/hive_store_service.dart';
+import 'package:reaprime/src/services/app_events_service.dart';
+import 'package:reaprime/src/services/storage/kv_store_service.dart';
+import 'package:reaprime/src/services/storage/plugin_storage_ownership.dart';
+import 'package:reaprime/src/services/storage/storage_operation_coordinator.dart';
+import 'package:reaprime/src/services/device_operation_admission.dart';
 import 'package:reaprime/src/services/webserver/json_response.dart';
 import 'package:reaprime/src/services/webserver/opaque_path_component.dart';
 import 'package:reaprime/src/services/webserver/bounded_request_body.dart';
@@ -44,6 +49,7 @@ import 'package:reaprime/src/services/webserver/data_sync_handler.dart';
 import 'package:reaprime/src/services/webserver/firmware_handler.dart';
 import 'package:reaprime/src/services/webserver/data_export/profile_export_section.dart';
 import 'package:reaprime/src/services/webserver/data_export/backup_data_sources.dart';
+import 'package:reaprime/src/services/webserver/data_export/data_export_section.dart';
 import 'package:reaprime/src/services/webserver/data_export/shot_export_section.dart';
 import 'package:reaprime/src/services/webserver/data_export/steam_export_section.dart';
 import 'package:reaprime/src/services/webserver/data_export/workflow_export_section.dart';
@@ -139,6 +145,7 @@ part 'webserver/account_handler.dart';
 part 'webserver/account_proxy_handler.dart';
 part 'webserver/derek_handler.dart';
 part 'webserver/update_handler.dart';
+part 'webserver/app_events_handler.dart';
 part 'webserver/admission_control.dart';
 
 const _corsExposedResponseHeaders = [
@@ -150,6 +157,20 @@ const _corsExposedResponseHeaders = [
 ];
 
 final log = Logger("Webservice");
+
+DataExportHandler createProductionDataExportHandler({
+  required DeviceOperationAdmission admission,
+  required bool Function(Set<String> pluginIds) pluginStorageSessionActive,
+  required Future<bool> Function() pluginStorageRestoreSafe,
+  required List<DataExportSection> sections,
+  Directory? tempDirParent,
+}) => DataExportHandler(
+  admission: admission,
+  pluginStorageSessionActive: pluginStorageSessionActive,
+  pluginStorageRestoreSafe: pluginStorageRestoreSafe,
+  sections: sections,
+  tempDirParent: tempDirParent,
+);
 
 Future<ApiListener> startWebServer(
   DeviceController deviceController,
@@ -273,6 +294,11 @@ Future<ApiListener> startWebServer(
     webViewLogService: webViewLogService,
   );
 
+  final appEventsHandler = AppEventsHandler(
+    controller: workflowController,
+    events: webUIService.appEvents,
+  );
+
   PresenceHandler? presenceHandler;
   if (presenceController != null) {
     presenceHandler = PresenceHandler(
@@ -296,10 +322,47 @@ Future<ApiListener> startWebServer(
     grindersHandler = GrindersHandler(storage: grinderStorage);
   }
 
-  final kvStoreHandler = KvStoreHandler();
+  final kvStoreHandler = KvStoreHandler(
+    coordinator: pluginService.pluginManager.storageCoordinator,
+    ownership: pluginService.ownershipRegistry,
+  );
   await kvStoreHandler.store.initialize();
 
-  final dataExportHandler = DataExportHandler(
+  final dataExportHandler = createProductionDataExportHandler(
+    admission: pluginService.pluginManager.admission,
+    pluginStorageSessionActive: (pluginIds) =>
+        pluginService.pluginManager.hasLiveRestorationSession(pluginIds),
+    pluginStorageRestoreSafe: () async {
+      try {
+        final admission = pluginService.pluginManager.admission;
+        if (admission.isClosing ||
+            admission.isClosed ||
+            de1Controller.currentShotState.state != ShotState.idle) {
+          return false;
+        }
+        final nativeGrinder = connectionManager.grinderController;
+        if (nativeGrinder.currentConnectionState == ConnectionState.connected &&
+            nativeGrinder.currentSnapshot?.state != GrinderState.idle) {
+          return false;
+        }
+        for (final grinder
+            in pluginService.pluginManager.deviceService.registeredGrinders) {
+          if (await grinder.connectionState.first ==
+                  ConnectionState.connected &&
+              grinder.latestSnapshot?.state != GrinderState.idle) {
+            return false;
+          }
+        }
+        return true;
+      } catch (error, stackTrace) {
+        log.warning(
+          'Could not establish plugin restore safety',
+          error,
+          stackTrace,
+        );
+        return false;
+      }
+    },
     sections: [
       ProfileExportSection(controller: profileController),
       ShotExportSection(
@@ -322,7 +385,18 @@ Future<ApiListener> startWebServer(
       ),
       WorkflowExportSection(controller: workflowController),
       SettingsExportSection(controller: settingsController),
-      KvStoreExportSection(store: kvStoreHandler.store),
+      KvStoreExportSection(
+        store: kvStoreHandler.store,
+        pluginStore: pluginService.pluginStorageStore,
+        ownership: pluginService.ownershipRegistry,
+        coordinator: pluginService.pluginManager.storageCoordinator,
+        admission: pluginService.pluginManager.admission,
+        runtimeMaintenance:
+            pluginService.pluginManager.lifecycle ==
+                PluginManagerLifecycle.active
+            ? pluginService.runStorageMaintenance
+            : null,
+      ),
       if (beanStorage != null)
         BeanExportSection(
           storage: beanStorage,
@@ -402,6 +476,7 @@ Future<ApiListener> startWebServer(
     feedbackHandler,
     logsHandler,
     webViewLogsHandler,
+    appEventsHandler,
     presenceHandler,
     displayHandler,
     accountHandler,
@@ -431,8 +506,20 @@ Future<ApiListener> startWebServer(
     updateHandler,
   );
   pluginService.pluginManager.attachLocalApi(handler);
-  final apiListener = ApiListener(handler: handler, port: 8080);
-  await apiListener.start();
+  final apiListener = ApiListener(
+    handler: handler,
+    port: 8080,
+    onStopped: () {
+      appEventsHandler.dispose();
+      unawaited(dataExportHandler.dispose());
+    },
+  );
+  try {
+    await apiListener.start();
+  } catch (error) {
+    appEventsHandler.dispose();
+    rethrow;
+  }
   apiListenerPort = apiListener.port;
   apiListenerAddress = apiListener.addressString;
   log.info(
@@ -465,6 +552,7 @@ Handler _init(
   FeedbackHandler feedbackHandler,
   LogsHandler logsHandler,
   WebViewLogsHandler webViewLogsHandler,
+  AppEventsHandler appEventsHandler,
   PresenceHandler? presenceHandler,
   DisplayHandler? displayHandler,
   AccountHandler? accountHandler,
@@ -506,6 +594,7 @@ Handler _init(
   feedbackHandler.addRoutes(app);
   logsHandler.addRoutes(app);
   webViewLogsHandler.addRoutes(app);
+  appEventsHandler.addRoutes(app);
   if (presenceHandler != null) {
     presenceHandler.addRoutes(app);
   }

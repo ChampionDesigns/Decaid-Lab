@@ -437,8 +437,8 @@ Decaid 0.9.2 shipped the decaid#1031 policy always on. 0.9.3 removes that
 always-on protection for both new and existing installations and makes it an
 opt-in setting, so upgrading is a deliberate security downgrade until the
 toggle is turned on. Fleet and café operators should turn the toggle on and
-restrict network access to the device; the provisioning guide is issue #1192
-and is not published yet.
+restrict network access to the device, following
+[Café and commercial device provisioning](deployment/cafe-provisioning.md).
 
 ---
 
@@ -908,6 +908,31 @@ those encoding limits are not API validity claims. See
 [workflow-numeric-limits.md](workflow-numeric-limits.md) for the field inventory
 and evidence.
 
+#### Workflow profile hash
+
+The workflow JSON returned by `GET` and `PUT /api/v1/workflow`, by the
+`/ws/v1/app/events` `workflow` payload, and by the plugin `workflowUpdated`
+event is one serialization, so all of them agree. It carries a top-level
+`profileHash`: the content hash of the `profile` embedded in that same object,
+computed by the host with the existing profile identity algorithm and in the
+existing record-ID format (`profile:` plus 20 lowercase hexadecimal characters,
+see [Profiles.md](Profiles.md#hash-types)). It is not a workflow ID, not the
+metadata or compound hash, and not a lookup of a stored profile record: an
+unsaved, edited or imported workflow is described by the profile content it
+currently carries.
+
+Because the hash covers execution fields only, renaming the profile or editing
+its `title`, `author` or `notes` keeps the value, while changing `steps`,
+temperatures, targets, `version` or `beverage_type` changes it. Two workflows
+whose profiles differ only in presentation therefore share one `profileHash`.
+The value is derived, never stored as authority: hosts ignore a `profileHash`
+supplied in a `PUT` body and recompute it from the resulting `profile`, and a
+missing or malformed `profile` still fails the existing validation instead of
+producing a hash. Stored shot and steam records may carry the value captured
+with them, and older records omit it, so readers must tolerate its absence.
+A consumer that needs the exact profile identity reads this field instead of
+matching on a title or guessing a stored-record identity.
+
 ### Beans
 
 Bean, bean-batch, and grinder updates use tri-state patch semantics: omitted
@@ -1223,23 +1248,46 @@ single-owner: no other reader may hold the port while Decaid owns it.
 
 `GET /api/v1/store/:namespace?full=1` returns the entire namespace as a `{key: value}` map in one request instead of one GET per key. It sends an `ETag`, so a repeat request with `If-None-Match` returns `304 Not Modified` when nothing changed — cheap to poll. Without the flag the endpoint returns just the array of keys.
 
+Every `/api/v1/store` route shares plugin storage's coordinator (`host.storage` uses the plugin id as its namespace; namespaces are matched by the Hive box they open, so case-insensitively, and `default` is the same namespace as `kvStore`). A write runs after earlier writes to the same key, including plugin writes. When a request cannot run, nothing is read or written and the response is `{"error": <code>, "message": <fixed text>}`:
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_key` | The key is longer than 255 bytes of UTF-8, which Hive cannot store. |
+| 503 | `maintenance` | A backup import or data sync is restoring this namespace; retry later. |
+| 503 | `quarantined` | An earlier write to this key timed out and has not settled; retry later. |
+| 503 | `capacity` | The namespace already has 32 outstanding storage operations. |
+| 504 | `timeout` | A read did not finish within 5 seconds, or a write could not start within 5 seconds and was not applied. |
+| 504 | `write_indeterminate` | The write started but did not settle within 5 seconds; it may still be applied, and the key stays quarantined until it settles. |
+| 500 | `storage_error` | The storage backend failed, or a `GET` value cannot be encoded as JSON. |
+
+`GET` routes report `maintenance`, `capacity`, `timeout` and `storage_error` the same way, and `invalid_key` for a single key. A `GET` admitted before a restore started is not waited for and can observe the namespace while it is restored.
+
 ### Data Management
 
 | Method | Path | Description | Handler |
 |--------|------|-------------|---------|
 | GET | `/api/v1/data/export` | Export full backup as ZIP | `data_export_handler.dart` |
 | POST | `/api/v1/data/import` | Import from ZIP (raw bytes, `Content-Type: application/zip`) | |
+| GET | `/api/v1/data/import/:id` | Poll temporary deferred import status | `data_export_handler.dart` |
+| DELETE | `/api/v1/data/import/:id` | Cancel temporary deferred import | `data_export_handler.dart` |
+| POST | `/api/v1/data/import/:id/cancel` | Cancel temporary deferred import (alias) | `data_export_handler.dart` |
 | POST | `/api/v1/data/sync` | Sync with another Bridge instance | `data_sync_handler.dart` |
 
 Sync accepts `target` (URL), `mode` (`pull`, `push`, `two_way`), `onConflict` (`skip` or `overwrite`), and `sections` (profiles, shots, workflow, settings, store, steams, beans, grinders). The `target` must be an HTTP/HTTPS origin with no path, query, or fragment; a trailing slash is accepted and equivalent, and IPv4, hostname, and IPv6 hosts are supported. Other forms return `400` before any network request. `sections` is optional for all three modes; omission means all locally registered sections. An explicitly empty or malformed list, or unknown section, returns `400` before any network request. Duplicate names are deduplicated in first-occurrence order.
 
 Sync responses use semantic results rather than transport status alone. Each direct section under `pull.<section>` and `push.<section>` remains available and gains `status` (`complete`, `partial`, or `failed`). Additive phase metadata is under `phases.<phase>` with `status`, `complete`, and `partial`; fatal phase details remain available at the legacy `pull` or `push` path and are repeated under `phases`. Skipped-push reasons are reported under `phases`. A phase is complete only when every expected section is represented without errors. Warnings, conflict skips, and zero imported records do not make a valid section partial. Section errors with progress are partial; errors without progress are failed. Partial imports are not transactional.
 
-In `two_way` mode, push runs only after every expected pull section completes by default. Set `continueOnPullFailure: true` to explicitly continue after a partial or failed pull; the option is limited to `two_way` and is never inferred from overwrite handling. A complete operation returns `200`, an incomplete single-direction operation returns `502`, and an incomplete two-way operation with meaningful progress returns `207`; a two-way operation with no complete or partial phase returns `502` (its body may still report `partial` only when meaningful progress exists). Legacy flat and structured remote import responses are supported, but malformed, contradictory, hybrid, missing-section, and HTTP `200` responses with embedded errors are not treated as success.
+In `two_way` mode, push runs only after every expected pull section completes by default. Set `continueOnPullFailure: true` to explicitly continue after a partial or failed pull; a pending pull is never eligible for push, even with continuation enabled. The option is limited to `two_way` and is never inferred from overwrite handling. A complete operation returns `200`, a pending pull or two-way operation returns `202`, an incomplete single-direction operation returns `502`, and an incomplete two-way operation with meaningful progress returns `207`; a two-way operation with no complete or partial phase returns `502` (its body may still report `partial` only when meaningful progress exists). Legacy flat and structured remote import responses, including legacy pending pull outcomes, are supported, but malformed, contradictory, hybrid, missing-section, and HTTP `200` responses with embedded errors are not treated as success.
 
 Backups are ZIP archives with one JSON file per registered section:
 `profiles.json`, `shots.json`, `workflow.json`, `settings.json`, `store.json`,
-`steams.json`, `beans.json`, and `grinders.json`. Import matches files by their
+`steams.json`, `beans.json`, and `grinders.json`. `store.json` retains its
+namespace map and may add an `ownership` array containing validated plugin ID
+and namespace claims. Ownership metadata is additive and is not trusted until
+validated; legacy archives without it remain importable. Ordinary plugin
+storage is eligible for backup and may contain sensitive values, so archives
+must be handled accordingly. The separate secure credential store, including
+secure plugin settings, is never exported or restored. Import matches files by their
 registered section names; unknown files are ignored, but an archive must contain
 at least one recognized selected section. `metadata.json` is not payload:
 metadata-only, empty, and unknown-only archives return `400`. Metadata is
@@ -1249,19 +1297,64 @@ structural JSON are validated for every selected section before storage is
 mutated; any failure returns `400` without importing a section. Semantic record
 errors are processed independently and are not transactional, so successful
 sections are not rolled back when another section reports semantic errors.
+`store.json` is imported first and holds plugin storage's maintenance boundary
+for the namespaces it restores. If that boundary is refused, because a write to
+one of those namespaces is still unresolved, no section is imported and every
+selected section reports the refusal; retry once plugin storage settles or after
+restarting the app. Previously running plugins that reload after a successful
+restore are restricted generations: registration, logging, storage, timers and
+passive events remain available, but restore-triggered startup code and delayed
+continuations cannot use fetch, local API, Decent proxy, or unscoped transport
+to initiate device or machine actions. A distinct host-admitted device
+connect may use only its existing invocation/session-scoped capability; it does
+not permanently authorize the restored generation. Cleanup retains its normal
+stop, abort, disconnect and transport-settlement behavior.
 Export is atomic: if any requested
 section fails to export, the request returns an error identifying the failed
-section(s) and no partial ZIP is returned.
+section(s) and no partial ZIP is returned. In protected mode, plugin-owned
+storage that the caller is not authorized to read is omitted from `store.json`
+and reported only by the generic `omissions: ["protected_plugin_storage"]`
+flag; no protected namespace or value is disclosed. A resulting import or sync
+that cannot complete all selected work reports an incomplete status rather than
+success. Export authorization is linearized by reading the ownership snapshot
+and authorization decision before section serialization; the ZIP is serialized
+against that snapshot. Ownership is rechecked after ZIP finalization and again
+immediately before HTTP response delivery (after the file-length await) or
+before a sync push starts its request body. A post-serialization ownership
+change disposes the temporary archive and refuses delivery with retryable
+`409` / `ownership_changed` and the generic message `ownership changed during
+export; retry`; no protected value, namespace, or plugin identity is included.
 
 `POST /api/v1/data/import` preserves its section-keyed response body. `200`
 means at least one recognized section was processed and every processed section
-completed without errors. `207 Multi-Status` means at least one processed
-section contains errors; successful sections, counts, warnings, and errors are
-all retained. Warnings and conflict-strategy skips alone still return `200`.
-Clients must inspect both the HTTP status and each section result. Invalid
-backup archives return `400` with `error` and `message`. Only an archive that
-exceeds the 4096-entry safety limit includes `reason: "too_many_entries"`;
-other invalid archives and `400` responses omit `reason`.
+completed without errors. `202 Accepted` means the selected import was deferred
+as one pending session-scoped operation because plugin storage was not yet safe
+to restore; this includes an affected plugin generation with a live
+host-admitted driver connection or session. Live sessions remain open and are
+never interrupted, disconnected, or replayed. The body contains a temporary
+opaque `importId` and a non-sensitive message that does not disclose protected
+plugin identities. No section is applied before execution. Poll
+`GET /api/v1/data/import/:id` (202 while pending, 200 at a terminal outcome) and
+cancel with `DELETE /api/v1/data/import/:id` or
+`POST /api/v1/data/import/:id/cancel`. Only one pending archive is retained;
+status and bearer credentials are session-only, and current authorization,
+ownership, eligibility, and safety are revalidated before execution. While a
+pending dispatched write is settling, the status response may include
+`cancellationRequested: true`; terminal outcomes remain `completed`, `cancelled`,
+or `failed`. A failed terminal outcome may retain section-level `partial`
+progress and imported/skipped counts; cancelled and failed imports never claim
+success. Missing, invalid, or incorrectly scoped credentials return
+401 on status and cancellation routes; browser-origin refusals remain 403.
+Unknown IDs are 404 and the status/cancel routes use the current
+extension-management authorization policy.
+
+`207 Multi-Status` means at least one processed section contains errors;
+successful sections, counts, warnings, and errors are all retained. Warnings
+and conflict-strategy skips alone still return `200`. Clients must inspect both
+the HTTP status and each section result. Invalid backup archives return `400`
+with `error` and `message`. Only an archive that exceeds the 4096-entry safety
+limit includes `reason: "too_many_entries"`; other invalid archives and `400`
+responses omit `reason`.
 
 Data sync preserves the same phase distinction. A complete pull or push is
 represented by `200`. An incomplete single-direction sync returns `502`, even
@@ -1290,7 +1383,10 @@ pass begins. ZIP bombs, duplicate names, encrypted/unsupported entries, CRC
 failures, truncation, Zip64, and malformed JSON all fail safely. A 30-second
 idle request body is cancelled with `408`.
 - **Sync** pulls stream the remote response into a temporary ZIP; pushes
-export locally and stream the file with a known content length.
+export locally and stream the file with a known content length. The push uses
+this same ownership snapshot linearization: ownership is read before section
+serialization, checked after ZIP finalization, and checked again immediately
+before the request body is sent.
 - **Native transfer** downloads the localhost export into a temporary file
 (validating HTTP status and `application/zip` before presenting a
 destination), shares it via the OS share sheet on iOS/Android, and streams
@@ -1473,6 +1569,68 @@ All WebSocket endpoints are on port 8080 at `/ws/v1/...`. See [`assets/api/webso
 | `/ws/v1/webview/logs` | WebView console log stream | WebView console messages |
 | `/ws/v1/display` | Display state changes | Brightness, wakelock |
 | `/ws/v1/update` | App-update state stream. Also accepts `{"command":"check"}` (refused on macOS and on externally managed App Store/TestFlight builds, where the store owns app updates) and `{"command":"install"}` (Android installs; refused elsewhere). Unsupported-platform/build refusals reply `{"error","url"}` carrying `releaseUrl`. Missing Android installation authorization replies only to the requesting client with `{"error":"Installation requires approval on the Android device","reason":"local_approval_required"}`, before any download or settings navigation, without changing the shared update state. Retry explicitly after granting permission locally. | `phase`, `progress`, `latestVersion`, `installable` |
+| `/ws/v1/app/events` | Read-only, versioned app lifecycle feed: workflow snapshots/updates and WebUI server readiness. Nothing a client sends is dispatched. See [App lifecycle events](#app-lifecycle-events). | `version`, `id`, `event`, `timestamp`, optional `data` |
+
+### App lifecycle events
+
+`/ws/v1/app/events` is a read-only v1 feed for skins and external API clients. It is not a command
+channel: inbound frames are ignored, and subscribing never authorizes skin switching, WebView control
+or any other state change. Every frame is one envelope:
+
+```json
+{
+  "version": 1,
+  "id": "b8c5b8a0-9c6a-4a29-8102-73c02ab463e5",
+  "event": "webui.server.ready",
+  "timestamp": "2026-11-06T07:10:00Z",
+  "data": {"skinId": "streamline", "port": 43210}
+}
+```
+
+- `version` is the envelope schema version (currently `1`); additive `data` fields do not bump it and
+  a breaking envelope change does. `id` identifies this occurrence — one live occurrence uses the same
+  `id`, `timestamp`, `event` and `data` on every connection. `timestamp` is UTC RFC 3339 at emission.
+  `data` is omitted when the occurrence has no payload.
+
+| Event | `data` | When it is published |
+|-------|--------|----------------------|
+| `workflow.snapshot` | `revision`, `workflow` | Once per subscription, before any live occurrence, with the complete current workflow |
+| `workflow.updated` | `revision`, `workflow` | After each committed `WorkflowController` revision, from any source (REST `PUT`, native UI, plugins) |
+| `webui.server.ready` | `skinId`, `port` | After the active skin listener and the entry redirect actually serve this generation |
+| `webui.server.stopped` | `skinId`, `port` | After the previously serving skin listener actually closed: an explicit stop, replacement, or confirmed closure during recovery |
+
+`revision` is the existing process-local `WorkflowController` revision, which also increments for a
+no-op `PUT /api/v1/workflow`; revisions are strictly increasing on one connection and restart from the
+new snapshot after an app restart. `workflow` is the same complete JSON the workflow resource exposes.
+`skinId` is the authoritative public ID of the served skin from the installed-skin registry (or an
+explicit skin ID override) and is omitted when the served directory has no known public ID;
+filesystem paths and directory names are never published.
+
+Delivery is best-effort live broadcast. There is no stored history, replay or exactly-once guarantee: an
+occurrence published before a subscription is never replayed, and a connection-specific snapshot is not
+replay. On reconnect, take the new `workflow.snapshot` as authoritative instead of assuming missed
+occurrences, then apply `workflow.updated` in revision order; a dropped connection is recovered by
+reconnecting (or by reading `GET /api/v1/workflow`).
+
+Lifecycle accuracy: `webui.server.ready` is never published before both listeners serve — a failed bind
+publishes no readiness, and a superseded generation reports no readiness at all. `webui.server.stopped`
+carries the skin and port that were actually serving before the shutdown and is published only after that
+listener closed: on an explicit stop, on an intentional replacement (the previous server stops before the
+new `ready`), and on a replacement that fails and leaves nothing serving (the previous server stops with
+no new `ready`). A generation that never became active, or an attempt whose cleanup never served,
+reports no stop, and a losing attempt never publishes a stop for the generation that won. Recovery that
+only repairs the entry redirect emits no skin lifecycle events. Recovery that confirms closure of a
+previously serving skin listener publishes `webui.server.stopped` with its previous identity and port,
+then `webui.server.ready` after the replacement serves, even when it reuses the same port. A failed
+recovery bind publishes no readiness; retries do not repeat the previous shutdown. Timestamps describe
+emission/observation, not an inferred earlier loss time. `webui.server.ready` means the HTTP skin server and entry
+redirect serve — not that an embedded WebView adopted the port. No native SkinView readiness event is
+defined.
+
+Forward compatibility: consumers must tolerate unknown `event` values, unknown fields inside `data` and
+absent optional fields. The catalogue is intentionally small and grows only by additive events.
+Existing plugin delivery (`events.machine`, `events.shots`, `events.workflow` including
+`workflowUpdated`), other typed WebSocket channels and admission limits are unchanged by this feed.
 
 ### Machine sockets re-bind across a reconnect
 
@@ -1612,7 +1770,7 @@ Built-in settings dashboard accessible at `/api/v1/plugins/settings.reaplugin/ui
 
 ### DYE2 Plugin (`dye2.reaplugin`)
 
-Bean and grinder management. See [`packages/dye2-plugin/README.md`](../packages/dye2-plugin/README.md).
+Bean and grinder management. Source and documentation: [decentespresso/dye2](https://github.com/decentespresso/dye2).
 
 ### Scale information
 
