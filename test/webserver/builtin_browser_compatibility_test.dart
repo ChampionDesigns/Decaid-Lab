@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/plugins/plugin_loader_service.dart';
+import 'package:reaprime/src/plugins/plugin_manifest.dart';
 import 'package:reaprime/src/plugins/plugin_source_service.dart';
 import 'package:reaprime/src/services/account/proxy_token_service.dart';
 import 'package:reaprime/src/services/webserver/extension_management_auth.dart';
@@ -22,8 +23,10 @@ import '../plugins/plugin_test_helpers.dart';
 const _settingsPluginId = 'settings.reaplugin';
 const _settingsPagePath = '/api/v1/plugins/$_settingsPluginId/ui';
 const _fixturePluginId = 'alias-fixture.reaplugin';
-const _thirdPartyPagePath = '/api/v1/plugins/$_fixturePluginId/ui';
+const _fixturePagePath = '/api/v1/plugins/$_fixturePluginId/ui';
 const _fixturePageBody = 'alias fixture page';
+const _thirdPartyPluginId = 'browser-control.reaplugin';
+const _thirdPartyPagePath = '/api/v1/plugins/$_thirdPartyPluginId/ui';
 const _skinUpdatePath = '/api/v1/webui/skins/update';
 const _settingsPath = '/api/v1/settings';
 const _aliasHost = 'de1tablet.home';
@@ -1203,7 +1206,7 @@ void main() {
 
       final reply = await surface.get(
         surface.aliasPageOrigin,
-        _thirdPartyPagePath,
+        _fixturePagePath,
       );
       expect(
         reply.status,
@@ -1211,20 +1214,20 @@ void main() {
         reason:
             'only the bundled settings page is canonicalised; a third-party '
             'plugin page keeps its own behaviour.\n'
-            '${_evidence('GET $_thirdPartyPagePath', reply)}',
+            '${_evidence('GET $_fixturePagePath', reply)}',
       );
       expect(
         reply.status,
         200,
         reason:
             'the alias request must reach the plugin page itself.\n'
-            '${_evidence('GET $_thirdPartyPagePath', reply)}',
+            '${_evidence('GET $_fixturePagePath', reply)}',
       );
       expect(reply.body, _fixturePageBody);
 
       final numeric = await surface.get(
         surface.numericPageOrigin,
-        _thirdPartyPagePath,
+        _fixturePagePath,
       );
       expect(
         (reply.status, reply.header('location')),
@@ -1232,9 +1235,71 @@ void main() {
         reason:
             'the alias Host must answer a third-party plugin page exactly as '
             'the numeric host does.\n'
-            '${_evidence('GET $_thirdPartyPagePath via alias', reply)}\n'
-            '${_evidence('GET $_thirdPartyPagePath via numeric host', numeric)}',
+            '${_evidence('GET $_fixturePagePath via alias', reply)}\n'
+            '${_evidence('GET $_fixturePagePath via numeric host', numeric)}',
       );
+    });
+
+    test('the alias Host preserves third-party page responses', () async {
+      final manager = surface.loader.pluginManager;
+      await manager.loadPlugin(
+        id: _thirdPartyPluginId,
+        manifest: testManifest(
+          _thirdPartyPluginId,
+          permissions: {PluginPermissions.api},
+          api: PluginApi(
+            endpoints: [
+              ApiEndpoint(id: 'ui', type: ApiEndpointType.http, data: {}),
+            ],
+          ),
+        ),
+        settings: {},
+        jsCode:
+            '''
+          function createPlugin() {
+            return {
+              id: ${jsonEncode(_thirdPartyPluginId)},
+              handleHttpRequest(request) {
+                if (request.query.redirect === '1') {
+                  return {
+                    status: 302,
+                    headers: {Location: '/plugin-owned-page'},
+                    body: 'plugin redirect'
+                  };
+                }
+                return {status: 200, body: 'third-party page'};
+              }
+            };
+          }
+        ''',
+      );
+      addTearDown(() => manager.unloadPlugin(_thirdPartyPluginId));
+
+      for (final origin in [
+        surface.numericPageOrigin,
+        surface.aliasPageOrigin,
+      ]) {
+        final page = await surface.get(origin, _thirdPartyPagePath);
+        expect(
+          page.status,
+          200,
+          reason: _evidence('GET third-party page', page),
+        );
+        expect(page.body, 'third-party page');
+        expect(page.header('location'), isNull);
+
+        final redirect = await surface.get(
+          origin,
+          '$_thirdPartyPagePath?redirect=1',
+        );
+        expect(
+          redirect.status,
+          302,
+          reason: _evidence('GET plugin-owned redirect', redirect),
+        );
+        expect(redirect.header('location'), '/plugin-owned-page');
+        expect(redirect.body, 'plugin redirect');
+      }
     });
 
     test('the alias Host does not redirect API routes or mutations', () async {

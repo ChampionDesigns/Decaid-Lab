@@ -56,6 +56,8 @@ part 'cup_warmer_capability.dart';
 part 'wake_schedule_capability.dart';
 part 'puck_estimator_capability.dart';
 
+enum _ProfileUploadPolicy { standard, maintenance }
+
 final class _FirmwareCancellationToken {
   final Completer<void> _cancelled = Completer<void>();
 
@@ -785,7 +787,10 @@ class UnifiedDe1
       'applying onestep_cold workaround (1C profile, tank threshold 0 via '
       'profile.tankTemperature)',
     );
-    await setProfile(_onestepColdProfile);
+    await _enqueueProfileUpload(
+      _onestepColdProfile,
+      _ProfileUploadPolicy.maintenance,
+    );
     await Future.delayed(const Duration(seconds: 1));
   }
 
@@ -845,12 +850,20 @@ class UnifiedDe1
 
   Profile? _currentProfile;
 
+  _ProfileUploadPolicy? _currentProfilePolicy;
+
   Future<void> _profileUploadQueue = Future.value();
 
   @override
-  Future<void> setProfile(Profile profile) {
+  Future<void> setProfile(Profile profile) =>
+      _enqueueProfileUpload(profile, _ProfileUploadPolicy.standard);
+
+  Future<void> _enqueueProfileUpload(
+    Profile profile,
+    _ProfileUploadPolicy policy,
+  ) {
     final upload = _profileUploadQueue.then(
-      (_) => _uploadProfileLocked(profile),
+      (_) => _uploadProfileLocked(profile, policy),
     );
     _profileUploadQueue = upload.catchError((_) {});
     return upload;
@@ -952,15 +965,22 @@ class UnifiedDe1
     );
   }
 
-  Future<void> _uploadProfileLocked(Profile profile) async {
+  Future<void> _uploadProfileLocked(
+    Profile profile,
+    _ProfileUploadPolicy policy,
+  ) async {
     _assertProfileModeSupported(profile);
-    if (_currentProfile == profile) {
+    if (_currentProfile == profile && _currentProfilePolicy == policy) {
       return;
     }
     _currentProfile = null;
+    _currentProfilePolicy = null;
     final rawProfileWrites = _rawProfileWrites;
-    await _sendProfile(profile);
-    if (rawProfileWrites == _rawProfileWrites) _currentProfile = profile;
+    await _sendProfile(profile, policy);
+    if (rawProfileWrites == _rawProfileWrites) {
+      _currentProfile = profile;
+      _currentProfilePolicy = policy;
+    }
     const guard = ConnectionTimings.profileDownloadGuard;
     await Future.wait([
       Future<void>.delayed(guard),

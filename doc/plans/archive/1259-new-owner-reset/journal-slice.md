@@ -9,13 +9,20 @@ Since [the recovery-admission slice](recovery-admission-slice.md), the journal a
 caller: `main()` opens it through `NewOwnerRecoveryStartup` before Firebase and every normal service,
 and a blocked admission presents `NewOwnerRecoveryApp` instead of starting them. That slice adds the
 owned on-disk location, the cross-process lock, the per-process identity claim, the ambiguity-safe
-file store and the kernel-backed process-session identity; the schema and transition contract below
-is unchanged.
+file store and the kernel-backed process-session identity. The transition contract below is unchanged;
+[slice 5](slice-5-retained-journal-payload.md) adds a strict v2 retained payload while preserving v1
+reads and version-preserving transitions.
 
 ## State contract
 
-Schema version 1 contains only state, outstanding stage, retained machine/scale IDs, optional skin
-ID/package reference, and the opaque session ID that acknowledged handoff. Unknown fields at every
+Legacy schema version 1 contains only state, outstanding stage, retained machine/scale IDs, optional
+skin ID/package reference, and the opaque session ID that acknowledged handoff. Schema version 2
+also carries the selected devices' implementation/transport metadata and requires a selected skin
+with a build-bundled asset key in the existing package reference. Payload completeness distinguishes
+structurally complete v2 data from legacy v1 data; it is not reset eligibility, revalidated provenance
+or package preservation. The pure conversion accepts existing preflight and clean-source observations;
+no production caller or marker arming is added. Legacy records retain v1 through every transition;
+loading does not migrate or invent metadata. Unknown fields at every
 level, missing fields, wrong types, unknown versions/states/stages and inconsistent state fields
 fail closed. Typed outbound configuration is validated before journal transitions write or publish.
 The low-level file store is an internal persistence seam; transition validation belongs to the
@@ -54,6 +61,21 @@ kernel sources the launch still runs and reports the absence instead of skipping
 re-run on a Linux `aarch64` host, where one parent and two child launches produced three distinct
 `proc:<boot id>:<pid>:<ticks>` values sharing one boot id. An earlier revision expected a child to
 resolve the parent's identity, which is false by construction.
+
+## Distinct opt-in prepared envelope (Slice 8)
+
+[Slice 8](slice-8-journal-bound-snapshot.md) adds an internal v3
+`retentionPrepared` envelope in this same fixed file, with its own bounded
+reader and package-first preparation method on the existing file-store owner.
+It is not a new ordinary reset state: the ordinary parser remains v1/v2 only,
+rejects v3 and cannot mutate it; unchanged admission reports uncertain. No
+legacy upgrade, backfill, ready transition or production wiring is added.
+The envelope binds the complete v2 selection to acquisition-derived exact
+package evidence. Fresh root-only readback needs no independently carried
+handle. This changes neither the ordinary transition contract above nor its
+filesystem semantics below. A package-only interruption before envelope
+publication has no marker and does not guard startup. Digest consistency grants
+no authenticity, restore authority or cross-upgrade trust.
 
 ## Filesystem boundary and limits
 
