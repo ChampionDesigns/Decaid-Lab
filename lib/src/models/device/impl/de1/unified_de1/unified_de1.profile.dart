@@ -244,10 +244,10 @@ extension UnifiedDe1Profile on UnifiedDe1 {
           );
         }
         if (step is ProfileStepPressure) {
-          final limiter = step.limiter;
+          final limiter = _uploadStepLimiter(step, policy, scale);
           final hasFlowCap = limiter != null && limiter.value != 0;
-          data[1] = hasFlowCap ? _encodeFlowPressure(limiter.value) : 0;
-          data[2] = hasFlowCap ? _encodeFlowPressure(limiter.range) : 0;
+          data[1] = hasFlowCap ? _encodeLimiterByte(limiter.value) : 0;
+          data[2] = hasFlowCap ? _encodeLimiterByte(limiter.range) : 0;
           data[3] = 3; // Mode = HOLD-pressure
           data[4] = 0;
           data[5] = 0;
