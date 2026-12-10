@@ -2264,6 +2264,7 @@ void main() {
         'NilsBruch/NSX': 'NSX-skin',
         'Sabotage1/WorkFlow-Skin': 'workflow-skin',
         'decentespresso/insight-js': 'insight',
+        'ChampionDesigns/decal': 'decal',
       },
     );
   });

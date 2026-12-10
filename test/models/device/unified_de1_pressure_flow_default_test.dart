@@ -665,23 +665,18 @@ void main() {
         targetVolumeCountStart: 0,
         tankTemperature: 93,
       );
-      for (final build in <UnifiedDe1 Function(ProfileUploadBleTransport)>[
-        _de1,
-        _bengle,
-      ]) {
-        final transport = ProfileUploadBleTransport();
-        addTearDown(transport.dispose);
-        await expectLater(
-          build(transport).setProfile(profile),
-          throwsA(isA<UnsupportedError>()),
-          reason:
-              'the pre-existing encoding error is not turned into a '
-              'default',
-        );
+      for (final (name, build, valueByte)
+          in <(String, UnifiedDe1 Function(ProfileUploadBleTransport), int)>[
+            ('DE1', _de1, 64),
+            ('Bengle', _bengle, 40),
+          ]) {
         expect(
-          extensionFramesOf(bleProfilePayloads(transport)),
-          isEmpty,
-          reason: 'no 8.0 / 1.0 default replaces the malformed explicit pair',
+          await upload(build, profile),
+          {0: limiterFrame(valueByte, 255)},
+          reason:
+              '$name: the explicit 4.0 value is sent as authored and the '
+              'malformed range saturates; no 8.0 / 1.0 default replaces '
+              'the explicit pair',
         );
       }
     });
