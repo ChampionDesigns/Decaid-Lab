@@ -108,6 +108,18 @@ final class _SleepReconnectDe1 extends UnifiedDe1 {
   }
 }
 
+final class _UpdateModeDe1 extends UnifiedDe1 {
+  _UpdateModeDe1({required super.transport})
+    : super(
+        firmwareEraseTimeout: const Duration(milliseconds: 100),
+        firmwareVerificationTimeout: const Duration(milliseconds: 100),
+      );
+
+  @override
+  Future<void> beforeFirmwareUpload() =>
+      requestFirmwareState(MachineState.fwUpgrade);
+}
+
 final class _ReportedSerialDe1 extends UnifiedDe1 {
   _ReportedSerialDe1({required super.transport, required this.reportedSerial})
     : super(
@@ -544,6 +556,39 @@ void main() {
       expect(stateWrites(), hasLength(1));
       expect(stateWrites().single.data, [
         De1StateEnum.fromMachineState(MachineState.sleeping).hexValue,
+      ]);
+      expect(guardCalls, 0);
+      expect(_eraseWrites(transport), isEmpty);
+      expect(_imageWrites(transport), isEmpty);
+    });
+
+    test('a timed-out update-mode request is not retried on a new '
+        'session', () async {
+      final machine = _UpdateModeDe1(transport: transport);
+      addTearDown(machine.dispose);
+      await machine.onConnect();
+      transport.writes.clear();
+      final reconnectsBefore = transport.reconnectAttempts;
+      var checks = 0;
+      var guardCalls = 0;
+
+      await expectLater(
+        machine.updateFirmwareManaged(
+          Uint8List(16),
+          onProgress: (_) {},
+          dispatchCheck: (_) {
+            if (++checks == 2) transport.timeoutNextRequestedStateWrite = true;
+          },
+          guard: (_) => guardCalls++,
+        ),
+        throwsA(anything),
+      );
+
+      expect(checks, 2);
+      expect(transport.reconnectAttempts, reconnectsBefore);
+      expect(stateWrites().map((write) => write.data), [
+        [De1StateEnum.fromMachineState(MachineState.sleeping).hexValue],
+        [De1StateEnum.fromMachineState(MachineState.fwUpgrade).hexValue],
       ]);
       expect(guardCalls, 0);
       expect(_eraseWrites(transport), isEmpty);
