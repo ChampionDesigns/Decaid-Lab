@@ -27,6 +27,8 @@ MmrWriteBound bengleWriteBound(MmrAddress address) =>
     (min: address.min, max: address.max);
 
 enum BengleMmr implements MmrAddress {
+  firmwareSource(0x00800014, 4, MmrValueKind.int32, 'FirmwareSource'),
+
   matSetPoint(
     0x00803874,
     4,
