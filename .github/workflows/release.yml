@@ -217,7 +217,12 @@ jobs:
           test -L "$MOUNT/Applications"
           mkdir -p "$RUNNER_TEMP/Applications"
           cp -R "$MOUNT/Decaid Lab.app" "$RUNNER_TEMP/Applications/"
-          "$RUNNER_TEMP/Applications/Decaid Lab.app/Contents/MacOS/Decaid Lab" --check-native-dependencies --print-storage-paths
+          APP="$RUNNER_TEMP/Applications/Decaid Lab.app"
+          FRAMEWORK="Contents/Frameworks/flutter-libserialport.framework/flutter-libserialport"
+          test -f "$APP/$FRAMEWORK" || { echo "missing bundled serial framework: $FRAMEWORK" >&2; exit 1; }
+          LAUNCH_LOG="$RUNNER_TEMP/native-dependency-check.log"
+          "$APP/Contents/MacOS/Decaid Lab" --check-native-dependencies --print-storage-paths | tee "$LAUNCH_LOG"
+          grep -q '^Native dependency check passed:' "$LAUNCH_LOG"
 
       - uses: actions/upload-artifact@v7
         with:

@@ -147,16 +147,21 @@ there is no Sparkle auto-update in the canary fork. Decaid Lab.app keeps the bun
 
 The `Verify DMG contents and launch` step mounts the DMG, checks that it holds `Decaid Lab.app`
 and the `Applications` link, and copies `Decaid Lab.app` **from the mount** into a fresh runner
-temp directory. It then runs `Decaid Lab --check-native-dependencies --print-storage-paths` on that
-copy. The app exits non-zero when the native serial library or a symbol is missing, a native
-plugin admission is refused or the port enumeration fails; zero serial ports passes. The step
-fails the job on a non-zero exit.
+temp directory. It requires the bundled serial framework
+`Contents/Frameworks/flutter-libserialport.framework/flutter-libserialport` in that copy, because
+`libserialport` falls back to a host library when no bundled framework is present. It then runs
+`Decaid Lab --check-native-dependencies --print-storage-paths` on that copy. The app exits non-zero
+when the native serial library or a symbol is missing, a native plugin admission is refused or the
+port enumeration fails; zero serial ports passes. The step fails the job on a non-zero exit, and
+also when the output has no `Native dependency check passed:` line.
 
 The lab release is unsigned, so the step has no `verify_macos_signature.sh`, `spctl` or
 `xcrun stapler validate` check, and it does not run `scripts/verify_macos_app_smoke.py`. That helper
 expects `Contents/MacOS/Decaid`. Its deterministic cases run in the PR `tools` job through
 `tool/ci/test_release_macos_smoke_helper.py`; the release-workflow cases of
 `tool/ci/test_release_macos_smoke.py` describe the signed upstream step and do not run here.
+`tool/ci/test_release_macos_lab_step.py` runs this step's own `run:` block against a stubbed
+`hdiutil` and a fake `Decaid Lab.app`.
 
 ### Dry-run validation before tagging
 
