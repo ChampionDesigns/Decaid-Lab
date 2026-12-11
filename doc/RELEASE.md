@@ -143,6 +143,21 @@ launch, right-click the app (or DMG) and choose **Open**, then confirm. The
 in-app "Check for updates" flow opens the Releases page for manual download;
 there is no Sparkle auto-update in the canary fork. Decaid Lab.app keeps the bundle id of the earlier Decide.app, so both read the same data; delete Decide.app after you install Decaid Lab.app.
 
+### Native dependency check on the released DMG
+
+The `Verify DMG contents and launch` step mounts the DMG, checks that it holds `Decaid Lab.app`
+and the `Applications` link, and copies `Decaid Lab.app` **from the mount** into a fresh runner
+temp directory. It then runs `Decaid Lab --check-native-dependencies --print-storage-paths` on that
+copy. The app exits non-zero when the native serial library or a symbol is missing, a native
+plugin admission is refused or the port enumeration fails; zero serial ports passes. The step
+fails the job on a non-zero exit.
+
+The lab release is unsigned, so the step has no `verify_macos_signature.sh`, `spctl` or
+`xcrun stapler validate` check, and it does not run `scripts/verify_macos_app_smoke.py`. That helper
+expects `Contents/MacOS/Decaid`. Its deterministic cases run in the PR `tools` job through
+`tool/ci/test_release_macos_smoke_helper.py`; the release-workflow cases of
+`tool/ci/test_release_macos_smoke.py` describe the signed upstream step and do not run here.
+
 ### Dry-run validation before tagging
 
 `Create Release` also accepts `workflow_dispatch`, which builds every platform job and then stops: `create-release` is guarded by `if: github.event_name == 'push'`, so a dispatch never creates a release or uploads assets to one. This is the way to validate a change to the workflow itself, or a new action/runtime version, without cutting a tag.

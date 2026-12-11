@@ -39,9 +39,12 @@ import 'package:reaprime/src/controllers/scale_controller.dart';
 import 'package:reaprime/src/controllers/sensor_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/controllers/workflow_device_sync.dart';
+import 'package:reaprime/src/debug_feature/bengle_firmware_installer.dart';
+import 'package:reaprime/src/debug_feature/firmware_managed_install.dart';
 import 'package:reaprime/src/models/data/workflow.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/simulated_device.dart';
+import 'package:reaprime/src/onboarding_feature/onboarding_progress.dart';
 import 'package:reaprime/src/plugins/plugin_device_service.dart';
 import 'package:reaprime/src/plugins/plugin_loader_service.dart';
 import 'package:reaprime/src/plugins/plugin_source_service.dart';
@@ -58,8 +61,10 @@ import 'package:reaprime/src/services/database/mappers/grinder_mapper.dart';
 import 'package:reaprime/src/new_owner_recovery_view.dart';
 import 'package:reaprime/src/services/storage/app_directories.dart';
 import 'package:reaprime/src/services/storage/native_plugin_admission.dart';
+import 'package:reaprime/src/services/storage/plugin_storage_ownership.dart';
 import 'package:reaprime/src/services/storage/new_owner_recovery_owner.dart';
 import 'package:reaprime/src/services/storage/new_owner_recovery_startup.dart';
+import 'package:reaprime/src/services/device_operation_admission.dart';
 import 'package:reaprime/src/ui/startup_failure_shell.dart';
 import 'package:reaprime/src/services/storage/windows_preferences.dart';
 import 'package:reaprime/src/services/storage/data_folder_move.dart';
@@ -85,6 +90,7 @@ import 'package:http/io_client.dart';
 import 'package:reaprime/src/services/storage/hive_store_service.dart';
 import 'package:reaprime/src/database_failure_view.dart';
 import 'package:reaprime/src/services/export/support_package.dart';
+
 import 'package:reaprime/src/services/storage/database_recovery.dart';
 import 'package:reaprime/src/services/universal_ble_discovery_service.dart';
 import 'package:reaprime/src/services/simulated_device_service.dart';
@@ -97,8 +103,12 @@ import 'package:reaprime/src/services/listener_recovery_coordinator.dart';
 import 'package:reaprime/src/ui/webserver_port_conflict_app.dart';
 import 'package:reaprime/src/services/macos_updater.dart';
 import 'package:reaprime/src/services/update_check_service.dart';
+import 'package:reaprime/src/services/firmware/bengle_firmware_release.dart';
+import 'package:reaprime/src/services/firmware/firmware_activation_store.dart';
+import 'package:reaprime/src/services/firmware/firmware_release_discovery_service.dart';
 import 'package:reaprime/src/webui_support/webui_service.dart';
 import 'package:reaprime/src/cli/cli_args.dart';
+import 'package:reaprime/src/cli/native_dependency_smoke.dart';
 import 'package:reaprime/src/webui_support/webui_storage.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -109,22 +119,59 @@ import 'src/launcher/launcher_view.dart';
 import 'src/services/app_startup_coordinator.dart';
 import 'src/services/foreground_service.dart';
 import 'src/services/network/multicast_lock_service.dart';
+import 'src/settings/firmware_release_check_section.dart';
 import 'src/settings/machine_settings_store.dart';
 import 'src/settings/settings_controller.dart';
 import 'src/settings/settings_service.dart';
 import 'src/services/serial/serial_service.dart';
+import 'src/services/serial/serial_service_desktop.dart';
 
 import 'package:reaprime/src/services/telemetry/telemetry_service.dart';
 import 'package:reaprime/src/services/warmup_logger.dart';
 import 'package:reaprime/src/services/telemetry/boot_timing.dart';
 import 'package:reaprime/src/services/telemetry/log_buffer.dart';
-import 'package:reaprime/src/services/telemetry/anonymization.dart';
 import 'package:reaprime/src/services/telemetry/error_report_throttle.dart';
 import 'package:reaprime/src/services/telemetry/telemetry_forwarder_filter.dart';
 import 'package:reaprime/src/services/webview_log_service.dart';
 import 'package:reaprime/src/skin_feature/simulated_webview_device.dart';
 import 'package:reaprime/src/skin_feature/skin_webview_profile.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+
+void assertProductionDeviceOperationWiring({
+  required DeviceOperationAdmission admission,
+  required De1Controller de1Controller,
+  required ScaleController scaleController,
+  required GrinderController grinderController,
+  required AuxiliaryScaleRegistry auxiliaryScaleRegistry,
+  required ConnectionManager connectionManager,
+  required PluginLoaderService pluginLoaderService,
+}) {
+  final mismatched = <String>[];
+  if (!identical(admission, de1Controller.admission)) {
+    mismatched.add('de1Controller');
+  }
+  if (!identical(admission, scaleController.admission)) {
+    mismatched.add('scaleController');
+  }
+  if (!identical(admission, grinderController.admission)) {
+    mismatched.add('grinderController');
+  }
+  if (!identical(admission, auxiliaryScaleRegistry.admission)) {
+    mismatched.add('auxiliaryScaleRegistry');
+  }
+  if (!identical(admission, connectionManager.admission)) {
+    mismatched.add('connectionManager');
+  }
+  if (!identical(admission, pluginLoaderService.admission)) {
+    mismatched.add('pluginLoaderService');
+  }
+  if (mismatched.isNotEmpty) {
+    throw StateError(
+      'Production device operation admission wiring mismatch: '
+      '${mismatched.join(', ')}',
+    );
+  }
+}
 
 Future<void> _setSystemInfoKeys(TelemetryService telemetryService) async {
   try {
@@ -174,6 +221,9 @@ Set<SimulatedDevicesTypes> _parseSimulateFlag(String value) {
 
 bool isStartupRelevantDiscoveryService(DeviceDiscoveryService service) {
   if (service is NoOpSerialService) return false;
+  if (service is SerialServiceDesktop && !service.discoveryAvailable) {
+    return false;
+  }
   if (service is SimulatedDeviceService) {
     return service.enabledDevices.isNotEmpty;
   }
@@ -220,6 +270,34 @@ Future<void> _printStoragePaths() async {
   stdout.writeln('webView2: ${skinWebViewProfile.userDataFolder ?? 'default'}');
   await stdout.flush();
   exit(0);
+}
+
+Future<NewOwnerRecoveryStartup> _openNewOwnerRecoveryStartup() async =>
+    NewOwnerRecoveryStartup.open(
+      recoveryDirectory: await AppDirectories.newOwnerRecovery,
+    );
+
+Future<void> _runNativeDependencyCheckAndExit({
+  required CliArgs cliArgs,
+  required Map<String, String> environment,
+}) async {
+  if (!Platform.isMacOS) {
+    stdout.writeln(
+      '$nativeDependencyCheckFailedPrefix: --check-native-dependencies is '
+      'supported on macOS only',
+    );
+    await stdout.flush();
+    exit(nativeDependencyCheckFailureExitCode);
+  }
+  final exitCode = await runNativeDependencyCheck(
+    environment: environment,
+    openRecoveryStartup: _openNewOwnerRecoveryStartup,
+  );
+  if (exitCode == 0 && cliArgs.printStoragePaths) {
+    await _printStoragePaths();
+  }
+  await stdout.flush();
+  exit(exitCode);
 }
 
 ActiveSkinConsent? _activeSkinConsent(String path, WebUIStorage storage) {
@@ -376,17 +454,19 @@ class _NativePluginAdmissionFailureApp extends StatelessWidget {
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  final cliArgs = parseCliArgs(args, environment: Platform.environment);
+  final environment = Platform.environment;
+  final cliArgs = parseCliArgs(args, environment: environment);
   final dataFolderMoves = await prepareStartupStorage(
     moves: await dataFolderMovesForThisPlatform(),
-    printStoragePaths: cliArgs.printStoragePaths,
+    printStoragePaths:
+        cliArgs.printStoragePaths && !cliArgs.checkNativeDependencies,
     initializePreferences: () async {
       if (Platform.isWindows) await initializeWindowsPreferences();
     },
     printPaths: _printStoragePaths,
   );
   if (dataFolderMoves.failedMove case final failedMove?) {
-    if (cliArgs.printStoragePaths) {
+    if (cliArgs.printStoragePaths || cliArgs.checkNativeDependencies) {
       stderr.writeln(
         'could not move data folder ${failedMove.from} to ${failedMove.to}; '
         'close Decide and start Decaid Lab again',
@@ -396,6 +476,12 @@ void main(List<String> args) async {
     }
     runApp(DataFolderMoveFailedApp(from: failedMove.from));
     return;
+  }
+  if (cliArgs.checkNativeDependencies) {
+    await _runNativeDependencyCheckAndExit(
+      cliArgs: cliArgs,
+      environment: environment,
+    );
   }
   SemanticsBinding.instance.ensureSemantics();
   SystemChrome.setEnabledSystemUIMode(
@@ -412,9 +498,7 @@ void main(List<String> args) async {
   late WebViewLogService webViewLogService;
 
   await runNewOwnerRecoveryStartup(
-    open: () async => NewOwnerRecoveryStartup.open(
-      recoveryDirectory: await AppDirectories.newOwnerRecovery,
-    ),
+    open: _openNewOwnerRecoveryStartup,
     openNormalDiagnostics: () async {
       logDir = await AppDirectories.logs;
       await Directory(logDir).create(recursive: true);
@@ -529,19 +613,12 @@ Future<void> startDecaidNormalServices({
   await _setSystemInfoKeys(telemetryService);
 
   Logger.root.onRecord.listen((record) {
-    if (record.level >= Level.WARNING) {
-      final scrubbed = Anonymization.scrubString(
-        '${record.level.name}: ${record.loggerName}: ${record.message}',
-      );
-      logBuffer.append(scrubbed);
-
-      if (!shouldForwardToTelemetry(record)) return;
-
-      if (errorReportThrottle.shouldReport(scrubbed)) {
-        final error = record.error ?? scrubbed;
-        telemetryService.recordError(error, record.stackTrace);
-      }
-    }
+    forwardLogRecordToTelemetry(
+      record,
+      logBuffer: logBuffer,
+      throttle: errorReportThrottle,
+      telemetry: telemetryService,
+    );
   });
 
   final List<DeviceDiscoveryService> services = [];
@@ -551,6 +628,7 @@ Future<void> startDecaidNormalServices({
 
   final bleDiscoveryService = UniversalBleDiscoveryService(
     pluginBleService: () => pluginService.pluginManager.bleService,
+    appLifecycleState: () => WidgetsBinding.instance.lifecycleState,
   );
   if (!cliArgs.serial) {
     services.add(bleDiscoveryService);
@@ -612,6 +690,8 @@ Future<void> startDecaidNormalServices({
   final settingsController = SettingsController(
     SharedPreferencesSettingsService(),
   );
+  settingsController.onboardingProgressStore =
+      SharedPreferencesOnboardingProgressStore();
   settingsController.telemetryService = telemetryService;
 
   final profileController = ProfileController(storage: profileStorage);
@@ -623,13 +703,19 @@ Future<void> startDecaidNormalServices({
   );
   deviceController.telemetryService = telemetryService;
   final machineSettings = SharedPreferencesMachineSettingsStore();
+  final deviceOperationAdmission = DeviceOperationAdmission();
   final de1Controller = De1Controller(
     controller: deviceController,
     machineSettings: machineSettings,
+    admission: deviceOperationAdmission,
   )..defaultWorkflow = workflowController.currentWorkflow;
-  final scaleController = ScaleController();
-  final grinderController = GrinderController();
-  final auxiliaryScaleRegistry = AuxiliaryScaleRegistry();
+  final scaleController = ScaleController(admission: deviceOperationAdmission);
+  final grinderController = GrinderController(
+    admission: deviceOperationAdmission,
+  );
+  final auxiliaryScaleRegistry = AuxiliaryScaleRegistry(
+    admission: deviceOperationAdmission,
+  );
   final sensorController = SensorController(controller: deviceController);
 
   final rememberedDevicesController = RememberedDevicesController(
@@ -648,6 +734,7 @@ Future<void> startDecaidNormalServices({
     scaleController: scaleController,
     grinderController: grinderController,
     auxiliaryScaleRegistry: auxiliaryScaleRegistry,
+    admission: deviceOperationAdmission,
     settingsController: settingsController,
     rememberedDevices: rememberedDevicesController,
   );
@@ -734,6 +821,8 @@ Future<void> startDecaidNormalServices({
     credentials: githubCredentials,
   );
   webUIService.legacySkinPathsProvider = webUIStorage.legacySkinPaths;
+  webUIService.publicSkinIdProvider = (path) =>
+      _activeSkinConsent(path, webUIStorage)?.id;
 
   DecentAccountService? decentAccountService;
   DecentProxyService? decentProxyService;
@@ -862,17 +951,41 @@ Future<void> startDecaidNormalServices({
   };
   webUIService.skinProxyTokenRevoker = proxyTokenService.revokeSkinToken;
 
-  final notificationCenter = NotificationCenter(
-    preferences: await SharedPreferences.getInstance(),
+  final sharedPreferences = await SharedPreferences.getInstance();
+  final notificationCenter = NotificationCenter(preferences: sharedPreferences);
+  final pluginStorageStore = HiveStoreService(defaultNamespace: "plugins");
+  await pluginStorageStore.initialize();
+  late PluginLoaderService configuredPluginService;
+  Future<T> serializePublication<T>(
+    Set<String> namespaces,
+    Future<T> Function() action,
+  ) => configuredPluginService.pluginManager.storageCoordinator
+      .serializePublication(namespaces, action);
+  final ownershipRegistry = PluginStorageOwnershipRegistry(
+    namespaceIdentity: pluginStorageStore.namespaceIdentity,
+    preferences: sharedPreferences,
+    serializePublication: serializePublication,
   );
-  pluginService = PluginLoaderService(
+  pluginService = configuredPluginService = PluginLoaderService(
     notifications: notificationCenter,
-    kvStore: HiveStoreService(defaultNamespace: "plugins")..initialize(),
+    kvStore: pluginStorageStore,
+    ownershipRegistry: ownershipRegistry,
     decentProxyService: decentProxyService,
     credentialStore: credentialStore,
     deviceService: pluginDeviceService,
+    admission: deviceOperationAdmission,
     decentAccountChanges: decentAccountService?.identityAuthorityChanges,
   );
+  assertProductionDeviceOperationWiring(
+    admission: deviceOperationAdmission,
+    de1Controller: de1Controller,
+    scaleController: scaleController,
+    grinderController: grinderController,
+    auxiliaryScaleRegistry: auxiliaryScaleRegistry,
+    connectionManager: connectionManager,
+    pluginLoaderService: pluginService,
+  );
+  await pluginService.initializeOwnership();
   await pluginService.pluginManager.attachDe1Controller(de1Controller);
   pluginService.pluginManager.attachWorkflowController(workflowController);
   persistenceController.onShotStored = (shotId) =>
@@ -911,6 +1024,44 @@ Future<void> startDecaidNormalServices({
     rateLimit: githubRateLimit,
     credentials: githubCredentials,
   );
+
+  FirmwareReleaseDiscoveryService? firmwareReleaseDiscovery;
+  try {
+    final support = await AppDirectories.support;
+    firmwareReleaseDiscovery = FirmwareReleaseDiscoveryService(
+      client: http.Client(),
+      stateDirectory: Directory(
+        p.join(support, firmwareReleaseDiscoveryDirectoryName),
+      ),
+      automaticChecksEnabled:
+          SharedPreferencesSettingsService().automaticUpdateCheck,
+    );
+  } catch (error, stackTrace) {
+    log.warning(
+      'Firmware release discovery unavailable; metadata checks report '
+      'discovery_unconfigured',
+      error,
+      stackTrace,
+    );
+  }
+
+  final firmwareInstallClient = http.Client();
+  BengleFirmwareInstaller? firmwareInstaller;
+  try {
+    final releases = BengleFirmwareRelease(client: firmwareInstallClient);
+    firmwareInstaller = BengleFirmwareInstaller(
+      controller: de1Controller,
+      store: FirmwareActivationStore(supportRoot: await AppDirectories.support),
+      checkRelease: releases.check,
+      packageAcquirer: releases,
+    );
+  } catch (error, stackTrace) {
+    log.warning(
+      'Published firmware installation unavailable',
+      error,
+      stackTrace,
+    );
+  }
 
   final macosUpdater = Platform.isMacOS && !BuildInfo.appStore
       ? MacOSUpdater()
@@ -988,6 +1139,7 @@ Future<void> startDecaidNormalServices({
             decentProxyService: decentProxyService,
             proxyTokenService: proxyTokenService,
             updateCheckService: updateCheckService,
+            firmwareReleaseDiscovery: firmwareReleaseDiscovery,
             credentials: githubCredentials,
           );
         } on WebServerPortInUse {
@@ -998,6 +1150,7 @@ Future<void> startDecaidNormalServices({
       },
     );
   } on WebServerPortInUse catch (e) {
+    await firmwareReleaseDiscovery?.dispose();
     log.severe(
       'port ${e.port} already in use; refusing to boot without the API',
     );
@@ -1050,6 +1203,7 @@ Future<void> startDecaidNormalServices({
     await settingsController.setOnboardingCompleted(false);
     await settingsController.setAccountStepSeen(false);
     await settingsController.setAndroidWarningDismissed(false);
+    await settingsController.clearOnboardingProgress();
   }
   if (cliArgs.skinId != null) {
     log.info('--skin: setting default skin to ${cliArgs.skinId}');
@@ -1078,6 +1232,7 @@ Future<void> startDecaidNormalServices({
       Level.FINE;
 
   updateCheckService.scheduleInitialize();
+  firmwareReleaseDiscovery?.triggerAutomaticCheck();
 
   final warmupLogger = WarmupLogger(machines: de1Controller.de1);
 
@@ -1089,6 +1244,8 @@ Future<void> startDecaidNormalServices({
       appLogUploadService: appLogUploadService,
       warmupLogger: warmupLogger,
       updateCheckService: updateCheckService,
+      firmwareReleaseDiscovery: firmwareReleaseDiscovery,
+      closeFirmwareInstallClient: firmwareInstallClient.close,
       settingsController: settingsController,
       listenerRecoveryCoordinator: listenerRecoveryCoordinator,
     ),
@@ -1131,6 +1288,13 @@ Future<void> startDecaidNormalServices({
         displayController: displayController,
         accountConsentStore: accountConsentStore,
         credentials: githubCredentials,
+        firmwareInstallBinding: firmwareInstaller?.bind,
+        firmwareReleaseCheck: firmwareReleaseDiscovery == null
+            ? null
+            : () => firmwareReleaseDiscovery!.check(
+                family: firmwareAutomaticCheckFamily,
+                channel: firmwareAutomaticCheckChannel,
+              ),
         listenerRecoveryCoordinator: listenerRecoveryCoordinator,
       ),
     ),
@@ -1145,6 +1309,8 @@ class AppLifecycleObserver with WidgetsBindingObserver {
   final AppLogUploadService? appLogUploadService;
   final WarmupLogger? warmupLogger;
   final UpdateCheckService? updateCheckService;
+  final FirmwareReleaseDiscoveryService? firmwareReleaseDiscovery;
+  final void Function()? closeFirmwareInstallClient;
   final SettingsController? settingsController;
   final ListenerRecoveryCoordinator? listenerRecoveryCoordinator;
 
@@ -1158,6 +1324,8 @@ class AppLifecycleObserver with WidgetsBindingObserver {
     this.appLogUploadService,
     this.warmupLogger,
     this.updateCheckService,
+    this.firmwareReleaseDiscovery,
+    this.closeFirmwareInstallClient,
     this.settingsController,
     this.listenerRecoveryCoordinator,
   }) {
@@ -1180,6 +1348,7 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       _log.info("state: resumed");
 
       updateCheckService?.onAppResumed();
+      firmwareReleaseDiscovery?.triggerAutomaticCheck();
       final recoverListeners = listenerRecoveryCoordinator?.onResumed();
       if (recoverListeners != null) {
         unawaited(
@@ -1229,6 +1398,12 @@ class AppLifecycleObserver with WidgetsBindingObserver {
       _log.warning('Update service disposal failed', error, stackTrace);
     }
     try {
+      await firmwareReleaseDiscovery?.dispose();
+    } catch (error, stackTrace) {
+      _log.warning('Firmware discovery disposal failed', error, stackTrace);
+    }
+    closeFirmwareInstallClient?.call();
+    try {
       await connectionManager?.shutdown();
     } catch (error, stackTrace) {
       _log.warning('Connection shutdown failed', error, stackTrace);
@@ -1277,6 +1452,8 @@ class AppRoot extends StatefulWidget {
   final DisplayController displayController;
   final AccountConsentStore? accountConsentStore;
   final GithubCredentialProvider credentials;
+  final FirmwareReleaseCheckRequest? firmwareReleaseCheck;
+  final FirmwareManagedInstallBindingBuilder? firmwareInstallBinding;
   final ListenerRecoveryCoordinator? listenerRecoveryCoordinator;
 
   const AppRoot({
@@ -1310,6 +1487,8 @@ class AppRoot extends StatefulWidget {
     required this.displayController,
     this.accountConsentStore,
     required this.credentials,
+    this.firmwareReleaseCheck,
+    this.firmwareInstallBinding,
     this.listenerRecoveryCoordinator,
   });
 
@@ -1417,6 +1596,8 @@ class _AppRootState extends State<AppRoot> {
         displayController: widget.displayController,
         accountConsentStore: widget.accountConsentStore,
         credentials: widget.credentials,
+        firmwareReleaseCheck: widget.firmwareReleaseCheck,
+        firmwareInstallBinding: widget.firmwareInstallBinding,
         listenerRecoveryCoordinator: widget.listenerRecoveryCoordinator,
         startupCoordinator: _startupCoordinator,
       ),

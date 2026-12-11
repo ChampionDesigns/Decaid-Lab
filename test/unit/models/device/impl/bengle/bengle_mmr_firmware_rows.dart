@@ -22,7 +22,7 @@ class FirmwareRow {
   final bool signed;
 }
 
-const String firmwareRowsCommit = 'ebb12ab36a571dd248319e946e89d09d41d366b7';
+const String firmwareRowsCommit = 'a279dc215ce2276afec03a26e297ca91becd7c7b';
 
 const List<FirmwareRow> firmwareRows = <FirmwareRow>[
   FirmwareRow(
@@ -79,6 +79,17 @@ const List<FirmwareRow> firmwareRows = <FirmwareRow>[
     1,
     'int32',
     'build',
+    signed: false,
+  ),
+  FirmwareRow(
+    'CPUFirmwareSHA',
+    64,
+    0x00800014,
+    4,
+    'R',
+    1,
+    'int32',
+    null,
     signed: false,
   ),
   FirmwareRow(

@@ -13,6 +13,8 @@ const double _maxPowerExitWatts = 25.5;
 const _nativeShapingSlots = [21, 22, 23, 24];
 const _nativeShapingSlotLength = 7;
 const _maxProfileSteps = 20;
+const double _kDefaultPressureFlowLimit = 8.0;
+const double _kDefaultPressureFlowRange = 1.0;
 
 class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
     implements UnsupportedError {
@@ -38,12 +40,15 @@ class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
 }
 
 extension UnifiedDe1Profile on UnifiedDe1 {
-  Future<void> _sendProfile(Profile profile) async {
+  Future<void> _sendProfile(
+    Profile profile,
+    _ProfileUploadPolicy policy,
+  ) async {
     _assertProfileEncodable(profile);
     _lastTailDe1Emulation = false;
     final rawProfileWrites = _rawProfileWrites;
     await _writeHeader(profile);
-    await _writeSteps(profile);
+    await _writeSteps(profile, policy);
     final tailDe1Emulation = profile.usesDe1Emulation(
       machineSupported: implementation == .bengle,
     );
@@ -187,7 +192,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     await _transport.writeWithResponse(Endpoint.headerWrite, data);
   }
 
-  Future<void> _writeSteps(Profile profile) async {
+  Future<void> _writeSteps(Profile profile, _ProfileUploadPolicy policy) async {
     final scale = isBengle ? 10.0 : 16.0;
 
     for (var i = 0; i < profile.steps.length; i++) {
@@ -239,10 +244,10 @@ extension UnifiedDe1Profile on UnifiedDe1 {
           );
         }
         if (step is ProfileStepPressure) {
-          final limiter = step.limiter;
+          final limiter = _uploadStepLimiter(step, policy, scale);
           final hasFlowCap = limiter != null && limiter.value != 0;
-          data[1] = hasFlowCap ? _encodeFlowPressure(limiter.value) : 0;
-          data[2] = hasFlowCap ? _encodeFlowPressure(limiter.range) : 0;
+          data[1] = hasFlowCap ? _encodeLimiterByte(limiter.value) : 0;
+          data[2] = hasFlowCap ? _encodeLimiterByte(limiter.range) : 0;
           data[3] = 3; // Mode = HOLD-pressure
           data[4] = 0;
           data[5] = 0;
@@ -315,14 +320,13 @@ extension UnifiedDe1Profile on UnifiedDe1 {
         continue;
       }
 
-      if (step.limiter == null || step.limiter?.value == 0) {
+      final limiter = _uploadStepLimiter(step, policy, scale);
+      if (limiter == null || limiter.value == 0) {
         continue;
       }
-      double limiterValue = step.limiter!.value;
-      double limiterRange = step.limiter!.range;
 
-      data[1] = _encodeLimiterByte(limiterValue);
-      data[2] = _encodeLimiterByte(limiterRange);
+      data[1] = _encodeLimiterByte(limiter.value);
+      data[2] = _encodeLimiterByte(limiter.range);
 
       data[3] = 0;
       data[4] = 0;
@@ -332,6 +336,39 @@ extension UnifiedDe1Profile on UnifiedDe1 {
 
       await _transport.writeWithResponse(Endpoint.frameWrite, data);
     }
+  }
+
+  StepLimiter? _uploadStepLimiter(
+    ProfileStep step,
+    _ProfileUploadPolicy policy,
+    double scale,
+  ) {
+    final limiter = step.limiter;
+    final unlimited = limiter == null || limiter.value == 0;
+    if (!unlimited ||
+        policy == _ProfileUploadPolicy.maintenance ||
+        step is! ProfileStepPressure) {
+      return limiter;
+    }
+    return StepLimiter(
+      value: _kDefaultPressureFlowLimit,
+      range: _representableLimiterRange(limiter?.range, scale),
+    );
+  }
+
+  double _representableLimiterRange(double? range, double scale) {
+    if (range == null || !range.isFinite || range <= 0) {
+      return _kDefaultPressureFlowRange;
+    }
+    final scaled = range * scale;
+    if (!scaled.isFinite) {
+      return _kDefaultPressureFlowRange;
+    }
+    final encoded = (0.5 + scaled).toInt();
+    if (encoded < 1 || encoded > 255) {
+      return _kDefaultPressureFlowRange;
+    }
+    return range;
   }
 
   Future<void> _writeNativeShapingBlock(

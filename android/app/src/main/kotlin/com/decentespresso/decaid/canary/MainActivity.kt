@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.github.dart_lang.jni.JniPlugin
 import com.github.dart_lang.jni_flutter.JniFlutterPlugin
+import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -28,8 +29,23 @@ class MainActivity: FlutterFragmentActivity() {
     private val CHANNEL = "com.reaprime.updater/apk_installer"
     private val NETWORK_CHANNEL = "com.reaprime/network"
     private val ADMISSION_CHANNEL = "com.reaprime/recovery_plugins"
+    private val ONBOARDING_SYSTEM_UI_CHANNEL = "com.reaprime/onboarding_system_ui"
     private val ADMIT_PLUGINS = "admitPlugins"
     private val TAG = "MainActivity"
+    private val onboardingSystemUi by lazy {
+        OnboardingSystemUiBridge(
+            window = window,
+            restoreFlutterPolicy = ::replayFlutterSystemUiOverlays,
+        )
+    }
+    private val apkValidator by lazy { ApkValidator(packageManager, packageName) }
+    private val apkValidationBridge by lazy {
+        ApkValidationBridge(
+            validator = { path -> apkValidator.validate(path) },
+            installer = ::installApk,
+            onRejected = { reason -> Log.w(TAG, "APK validation rejected: $reason") },
+        )
+    }
     private var installPermissionResult: MethodChannel.Result? = null
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -110,25 +126,7 @@ class MainActivity: FlutterFragmentActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
-                "isValidApk" -> {
-                    val path = call.argument<String>("apkPath")
-                    result.success(path != null && isValidApk(path))
-                }
-                "installApk" -> {
-                    val apkPath = call.argument<String>("apkPath")
-                    if (apkPath != null) {
-                        try {
-                            installApk(apkPath)
-                            result.success(true)
-                        } catch (e: InvalidApkException) {
-                            result.error("INVALID_APK", "APK file is invalid", null)
-                        } catch (e: Exception) {
-                            result.error("INSTALL_FAILED", e.message, null)
-                        }
-                    } else {
-                        result.error("INVALID_ARGUMENT", "APK path is required", null)
-                    }
-                }
+                "isValidApk", "installApk" -> apkValidationBridge.handle(call, result)
                 "canInstallPackages" -> {
                     val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         packageManager.canRequestPackageInstalls()
@@ -206,6 +204,40 @@ class MainActivity: FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ONBOARDING_SYSTEM_UI_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                val token = call.arguments<Int>()
+                when (call.method) {
+                    "begin" -> {
+                        token?.let(onboardingSystemUi::begin)
+                        result.success(null)
+                    }
+                    "end" -> {
+                        token?.let(onboardingSystemUi::end)
+                        result.success(null)
+                    }
+                    "reapply" -> {
+                        token?.let(onboardingSystemUi::reapply)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) onboardingSystemUi.onWindowFocusGained()
+    }
+
+    // Pinned Flutter c197ca5199: [FlutterFragment.updateSystemUiOverlays] replays the
+    // live PlatformPlugin policy, so the restore never guesses an overlay state.
+    private fun replayFlutterSystemUiOverlays() {
+        supportFragmentManager.fragments
+            .filterIsInstance<FlutterFragment>()
+            .firstOrNull()
+            ?.updateSystemUiOverlays()
     }
 
     /**
@@ -274,10 +306,6 @@ class MainActivity: FlutterFragmentActivity() {
 
     private fun installApk(apkPath: String) {
         val apkFile = File(apkPath)
-        
-        if (!isValidApk(apkPath)) {
-            throw InvalidApkException()
-        }
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -295,27 +323,6 @@ class MainActivity: FlutterFragmentActivity() {
         }
 
         startActivity(intent)
-    }
-
-    private fun isValidApk(path: String): Boolean {
-        return try {
-            val file = File(path)
-            if (!file.isFile || file.length() == 0L) return false
-            val flags = PackageManager.GET_SIGNING_CERTIFICATES
-            val archive = packageManager.getPackageArchiveInfo(path, flags) ?: return false
-            if (archive.packageName != packageName) return false
-            val candidate = archive.signingInfo ?: return false
-            val installed = packageManager.getPackageInfo(packageName, flags).signingInfo ?: return false
-            val candidateSigners = candidate.apkContentsSigners?.toSet().orEmpty()
-            val installedSigners = installed.apkContentsSigners?.toSet().orEmpty()
-            if (candidateSigners.isEmpty() || installedSigners.isEmpty()) return false
-            if (candidateSigners == installedSigners) return true
-            if (candidate.hasMultipleSigners() || installed.hasMultipleSigners()) return false
-            val installedSigner = installedSigners.singleOrNull() ?: return false
-            candidate.signingCertificateHistory?.contains(installedSigner) == true
-        } catch (_: Exception) {
-            false
-        }
     }
 
     private fun requestInstallPermission(result: MethodChannel.Result) {
@@ -353,6 +360,4 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 }
-
-private class InvalidApkException : Exception("APK file is invalid")
 

@@ -1,10 +1,16 @@
 # =============================================================================
 # Bengle firmware <-> app hardware contract (bengle_hw_v1.yml)
 # =============================================================================
-# contract_version: 6
+# contract_version: 7
 #
 # Generated from the firmware register table at firmware commit
-# ebb12ab36a571dd248319e946e89d09d41d366b7 (rev-list count 711).
+# a279dc215ce2276afec03a26e297ca91becd7c7b (rev-list count 733).
+#
+# contract_version 7: the pin moves from ebb12ab3 (rev-list count 711) to
+# a279dc21. The only register table change between them is row 64
+# CPUFirmwareSHA (0x00800014, read-only), the firmware source word that the
+# firmware install reads. No other row changes. Row 66 keeps
+# `since: unreleased`: a279dc21 does not serve it.
 #
 # contract_version 6: the native shaping profile block is version 2 only (28
 # bytes); the firmware refuses version 1 with rule 1 (version). Block byte 0
@@ -100,13 +106,13 @@
 #     addresses is discarded).
 # =============================================================================
 
-contract_version: 6
+contract_version: 7
 firmware:
-  commit: ebb12ab36a571dd248319e946e89d09d41d366b7
-  build: 90
+  commit: a279dc215ce2276afec03a26e297ca91becd7c7b
+  build: null # no released build number for this commit
   source: the firmware register table
-generated: 2026-07-11
-updated: 2026-11-24 # contract_version 6: row 66 bytes 25-31, profile block version 2
+generated: 2026-12-11
+updated: 2026-12-11 # contract_version 7: pin a279dc21, row 64 CPUFirmwareSHA
 
 # -----------------------------------------------------------------------------
 # MMR register table
@@ -194,6 +200,18 @@ registers:
     max: null
     unit: build
     semantics: "CPU board firmware build number (starts at 1000 for v1.3, +1 per build)."
+
+  - name: CPUFirmwareSHA
+    fw_row: 64
+    address: "0x00800014"
+    length: 4
+    perms: R
+    mult: 1
+    value_kind: int32
+    min: null
+    max: null
+    unit: null
+    semantics: "MainCPU firmware source as an unsigned 32-bit word (FWShaU32), little-endian on the wire. Top 7 nybbles = commit sha7. Low nybble = dirty flag: 0 clean, 1 dirty. Read as int32, mask with 0xFFFFFFFF before formatting 8 hex digits."
 
   - name: DebugLen
     fw_row: 3

@@ -26,9 +26,56 @@ not guess. `RememberedDevice` carries id/name/type/implementation/transportType.
 manual `wifi:<host>` scale, only the necessary selected host may be reconstructed, not the old host
 list. `usb-hds:any` is a scale selector, not a machine identity.
 
-The journal schema carries identifiers/package reference only. It is not the final reconnect or
-package-validation implementation. Retained choices do not complete onboarding steps; future steps
+The journal's strict v2 payload also carries selected implementation/transport metadata and the
+qualified bundled asset key in its existing package reference; v1 remains explicitly legacy/incomplete.
+The pure conversion reuses retention observations without adding a production caller. This is
+[retained-payload readiness](slice-5-retained-journal-payload.md), not durable package escrow, the final
+reconnect implementation or guarded package revalidation. Retained choices do not complete onboarding steps; future steps
 must preselect real restored choices and still request fresh customer consent.
+
+## Isolated package snapshot prerequisite (Slice 7)
+
+The existing `NewOwnerResetJournalFileStore` can now preserve one successful
+clean-source acquisition, up to 32 MiB, into a fixed selected-package slot under
+an explicitly supplied owned recovery directory and read it with a supplied
+expected handle. Actual reads are bounded; exact length/SHA-256 and staging
+absence are checked. Conflicts, missing/changed/non-regular bytes, interrupted
+writes and unverified publication fail closed without clobbering evidence;
+identical retries verify existing bytes. No new store service or sidecar exists.
+
+Fresh-reader fixtures independently carry the original expected handle, then
+install and resolve returned bytes without the old bundle. This is observable
+filesystem persistence/readback only, not autonomous restart recovery, final
+escrow, authenticated labels/provenance, directory durability, power-loss proof
+or cross-upgrade trust. The handle is NOT in the v1/v2 journal: `packageId`
+remains a bundled asset key, not a byte pin. No production caller, arming,
+cleanup or executor is added. A serialized caller must already own the root;
+concurrent/adversarial swaps and native-platform persistence remain unverified.
+Stale staging blocks retries until an explicit future recovery policy exists.
+See [Slice 7 design](slice-7-retained-package-snapshot.md). All reset blockers
+below remain outstanding; destructive reset stays disabled and #1259 stays open.
+
+## Journal-bound package readback (Slice 8)
+
+The existing file-store owner also offers opt-in preparation and root-only
+readback of a distinct strict v3 `retentionPrepared` envelope in the fixed
+journal slot. It binds the unchanged complete v2 selection to the package's
+skin ID, bundled asset key, bounded byte length and SHA-256, derived from the
+validated acquisition before publication. Package publication/readback precedes
+envelope publication; success verifies the final pair and both staging names.
+Envelope reads are bounded before decoding. Exact retries are read-only;
+conflicts, missing bytes and unresolved evidence are never repaired or deleted.
+
+Ordinary journal v1/v2 parsing, transitions and production admission are
+unchanged: a prepared v3 envelope is unreadable to them and yields uncertain
+admission. No v1/v2 migration or backfill exists. A slot-only interruption has
+no journal and does **not** guard startup; only an explicit identical validated
+acquisition may finish preparation. The fresh reader no longer needs a carried
+handle or old bundle, but this proves byte consistency in synthetic fixtures,
+not authenticity, install authority, cross-upgrade trust, directory durability
+or a restart-safe destructive operation. No production caller is wired. See
+[Slice 8 design](slice-8-journal-bound-snapshot.md). All live-reset blockers
+remain outstanding; reset remains disabled and #1259 open.
 
 ## Owners and required fresh-install verification
 
