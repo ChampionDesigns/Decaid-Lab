@@ -778,9 +778,8 @@ class _FirmwareManagedInstallDialogState
           _line('The transfer stopped before the erase.'),
           _caption(
             theme,
-            'Decaid asked the machine to sleep, and may also have asked it to '
-            'enter its firmware update mode. No firmware was erased or '
-            'written.',
+            'Decaid may have asked the machine to sleep and to enter its '
+            'firmware update mode. No firmware was erased or written.',
           ),
           _caption(
             theme,

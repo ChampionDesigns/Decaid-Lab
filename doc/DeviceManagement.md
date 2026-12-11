@@ -1745,16 +1745,17 @@ Decaid checks again that the machine is idle when the install reaches the front
 of the machine write queue. If the machine left idle while the install waited,
 the install is refused and nothing is sent.
 
-If the transfer stops after Decaid asked the machine to sleep and to enter its
-firmware update mode, but before the erase, the dialog says so. Leave the app
+If the transfer stops after Decaid may have asked the machine to sleep and to
+enter its firmware update mode, but before the erase, the dialog says so. Leave the app
 idle for 60 seconds: the machine then leaves its update mode and goes to sleep.
 If it does not, power cycle the machine.
 
 An install that did not finish blocks the next install on that serial. The block
 clears in one of two ways:
 
-- Restart the machine and reconnect. If the machine runs the build and clean
-  source of the interrupted release, Decaid clears the block.
+- Reconnect, or restart the machine and reconnect. If the new connection reads
+  the build and clean source of the interrupted release, Decaid clears the
+  block.
 - Install a firmware file with **Update from file**. When that upload completes
   on the same connection, Decaid clears the block.
 

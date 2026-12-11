@@ -1020,7 +1020,7 @@ void main() {
           reached ? findsOneWidget : findsNothing,
         );
         expect(
-          find.textContaining('asked the machine to sleep'),
+          find.textContaining('may have asked the machine to sleep'),
           reached ? findsOneWidget : findsNothing,
         );
         expect(
