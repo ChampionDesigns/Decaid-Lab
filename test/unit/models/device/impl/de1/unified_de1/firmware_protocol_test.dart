@@ -384,6 +384,53 @@ void main() {
   });
 
   test(
+    'the serial keepalive is held while the transfer owns the link',
+    () async {
+      final preflightTransport = _PreflightBarrierBleTransport();
+      addTearDown(preflightTransport.dispose);
+      preflightTransport.queueOnConnectResponses(v13Model: 3, calFlowEst: 0);
+      final preflightBarrier = Completer<void>();
+      final blockedDe1 = _PreludePreflightBlockingDe1(
+        transport: preflightTransport,
+        preflightBarrier: preflightBarrier,
+        firmwareEraseTimeout: const Duration(milliseconds: 100),
+        firmwareVerificationTimeout: const Duration(milliseconds: 100),
+      );
+      await blockedDe1.onConnect();
+      expect(blockedDe1.debugSerialKeepaliveHeld, isFalse);
+      final uploadBarrier = Completer<void>();
+      preflightTransport.pauseNextWrite(
+        Endpoint.writeToMMR.uuid,
+        uploadBarrier,
+      );
+      final eraseWrite = preflightTransport.nextWrite(
+        Endpoint.fwMapRequest.uuid,
+      );
+      final update = blockedDe1.updateFirmware(
+        Uint8List(16),
+        onProgress: (_) {},
+      );
+
+      await preflightTransport.waitForConnectionPreflight();
+      preflightTransport.emitFirmwareMapResponse([0, 0, 0, 1, 0, 0, 0]);
+      preflightBarrier.complete();
+      await eraseWrite;
+      expect(blockedDe1.debugSerialKeepaliveHeld, isTrue);
+
+      preflightTransport.emitFirmwareMapResponse([0, 0, 0, 1, 0, 0, 0]);
+      await _waitForState(blockedDe1, FirmwareUpdateState.uploading);
+      expect(blockedDe1.debugSerialKeepaliveHeld, isTrue);
+      await blockedDe1.cancelFirmwareUpload();
+      uploadBarrier.complete();
+      await expectLater(
+        update,
+        throwsA(isA<FirmwareUpdateCancelledException>()),
+      );
+      expect(blockedDe1.debugSerialKeepaliveHeld, isFalse);
+    },
+  );
+
+  test(
     'zero-offset verification response fails instead of succeeding',
     () async {
       final firmwareTransport = _SynchronousConnectionFakeBleTransport();

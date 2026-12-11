@@ -1123,6 +1123,9 @@ class UnifiedDe1
   @override
   FirmwareUpdateState get firmwareUpdateState => _firmwareUpdateState;
 
+  @visibleForTesting
+  bool get debugSerialKeepaliveHeld => _transport.serialKeepaliveHeld;
+
   @override
   Future<void> updateFirmware(
     Uint8List fwImage, {

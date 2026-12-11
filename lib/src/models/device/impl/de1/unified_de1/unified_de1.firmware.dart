@@ -78,11 +78,13 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
         'elapsed=${gateStopwatch.elapsedMilliseconds}ms',
       );
       _throwIfFirmwareCancelled(cancelToken);
-      await _updateFirmwareExclusive(
-        fwImage,
-        onProgress,
-        cancelToken,
-        managedEraseGuard,
+      await _transport.runWithoutSerialKeepalive(
+        () => _updateFirmwareExclusive(
+          fwImage,
+          onProgress,
+          cancelToken,
+          managedEraseGuard,
+        ),
       );
     });
   }
