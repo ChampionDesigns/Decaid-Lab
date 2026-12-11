@@ -53,13 +53,16 @@
 ///   staged rather than verified.
 /// * The operating-state check happens before the attempt is confirmed and
 ///   again at the front of the controller write queue, immediately before the
-///   sleep request. It is not a lock on the machine, so a state change after
-///   that request is not detectable here; the guarded upload still refuses a
-///   replaced connection, session or serial.
+///   sleep request. The managed apply checks its cancellation, its armed
+///   operation and its session there too, without the erase approval. It is
+///   not a lock on the machine, so a state change after that request is not
+///   detectable here; the guarded upload still refuses a replaced connection,
+///   session or serial.
 /// * A transfer intent left by an interrupted install keeps refusing that serial
-///   until the machine is proven to hold known firmware: a readback of the
-///   pinned build and clean source on a session first seen after the intent was
-///   recorded, or a completed upload from file on the same connection.
+///   until a completed upload from file on the same controller connection
+///   proves what the machine holds. A firmware readback is never that proof:
+///   at each start the bootloader can program an image that the interrupted
+///   transfer staged, and no machine register shows that a restart happened.
 library;
 
 // ignore_for_file: prefer_initializing_formals
@@ -896,18 +899,17 @@ final class _BenglePilotClient
         );
       case FirmwareActivationFound(:final record):
         if (record.state == FirmwareActivationState.verifiedActive) return null;
-        if (_releaseRecoveredIntent(record)) return null;
         _verified = null;
         if (record.state == FirmwareActivationState.transferIntent) {
           return _refuse(
             BenglePilotRefusal.pendingOperation,
             note:
                 'An earlier install on serial $serial did not finish, so the '
-                'firmware on the machine is not known. Restart the machine and '
-                'open this again: if it then runs build '
-                '${record.pin.expectedBuild} of ${record.pin.releaseTag}, this '
-                'clears. Otherwise install a firmware file with Update from '
-                'file, then open this again.',
+                'firmware on the machine is not known. A firmware readback '
+                'cannot show which image the machine programs at its next '
+                'start. Restart the machine. Then, while Decaid is connected '
+                'to this machine, install a firmware file with Update from '
+                'file on this screen, and open this again.',
           );
         }
         return _refuse(
@@ -918,37 +920,6 @@ final class _BenglePilotClient
               'again before starting another install.',
         );
     }
-  }
-
-  /// Releases the transfer intent of an earlier interrupted install when this
-  /// observation proves the machine runs that install's pinned firmware.
-  ///
-  /// The proof is a fresh readback of the pinned build and the clean seven
-  /// nibble source prefix, taken on a transport session that was first seen
-  /// after the intent was recorded. The machine then booted and answers with
-  /// exactly the firmware the interrupted install was for, so the intent no
-  /// longer describes a machine in an unknown state. A readback from the session
-  /// the transfer ran on is not proof, because the machine can still run its
-  /// previous image there.
-  bool _releaseRecoveredIntent(FirmwareActivationRecord record) {
-    if (record.state != FirmwareActivationState.transferIntent) return false;
-    final evidence = _evidence;
-    final boundary = _boundary;
-    final pinnedSource = record.pin.sourceCommit;
-    if (evidence == null ||
-        boundary == null ||
-        pinnedSource == null ||
-        pinnedSource.length < 7) {
-      return false;
-    }
-    if (evidence.installedBuild != record.pin.expectedBuild ||
-        evidence.sourceDirty != false ||
-        evidence.sourceCommit != pinnedSource.substring(0, 7)) {
-      return false;
-    }
-    final sessionSeenAt = _installer._sessionFirstSeenAt(boundary.sessionId);
-    if (!sessionSeenAt.isAfter(record.recordedAt)) return false;
-    return _installer._releaseIntent(record);
   }
 
   /// Reconciles durable staged evidence for this serial against the readback of
@@ -981,10 +952,7 @@ final class _BenglePilotClient
     }
     if (lookup is! FirmwareActivationFound) return;
     final record = lookup.record;
-    if (record.state == FirmwareActivationState.transferIntent) {
-      _releaseRecoveredIntent(record);
-      return;
-    }
+    if (record.state == FirmwareActivationState.transferIntent) return;
     final pinnedSource = record.pin.sourceCommit;
     if (pinnedSource == null || pinnedSource.length < 7) return;
     if (record.state == FirmwareActivationState.verifiedActive) {
@@ -1122,10 +1090,12 @@ final class _BenglePilotSession
     Uint8List image, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) => client._installer._controller.updateFirmwareManaged(
     image,
     onProgress: onProgress,
     guard: guard,
+    dispatchCheck: dispatchCheck,
     beforeStart: _refuseUnlessQuiescent,
     onStart: () => reachedMachine = true,
   );
@@ -1150,6 +1120,7 @@ final class _BenglePilotSession
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) {
     final current = adapter;
@@ -1159,6 +1130,7 @@ final class _BenglePilotSession
     return current.transfer(
       package: package,
       guard: guard,
+      dispatchCheck: dispatchCheck,
       cancellation: cancellation,
     );
   }

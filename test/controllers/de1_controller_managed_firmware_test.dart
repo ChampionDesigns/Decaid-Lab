@@ -68,6 +68,7 @@ final class _ManagedTestDe1 extends TestDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) async {
     managedUploads++;
     managedStarted?.complete();
@@ -130,6 +131,7 @@ void main() {
           () => controller.updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) {},
           ),
           throwsA(isA<ManagedFirmwareUploadUnsupportedException>()),
@@ -168,6 +170,7 @@ void main() {
             .updateFirmwareManaged(
               Uint8List(16),
               onProgress: (_) {},
+              dispatchCheck: (_) {},
               guard: (_) {},
             )
             .done;
@@ -207,6 +210,7 @@ void main() {
           .updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) {},
           )
           .done;
@@ -247,6 +251,7 @@ void main() {
           .updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) {},
           )
           .done;
@@ -285,6 +290,7 @@ void main() {
             .updateFirmwareManaged(
               Uint8List(16),
               onProgress: (_) {},
+              dispatchCheck: (_) {},
               guard: (_) {},
               onStart: () => onStartCalls++,
               beforeStart: (device) {
@@ -317,6 +323,7 @@ void main() {
           .updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) {},
             beforeStart: (_) => checks++,
           )
@@ -326,6 +333,70 @@ void main() {
       expect(machine.managedUploads, 1);
       expect(machine.guardApprovals, 1);
     });
+
+    test(
+      'an apply-level refusal at the queue front reaches no device and keeps '
+      'the erase approval unused',
+      () async {
+        final machine = _ManagedTestDe1();
+        await _connect(controller, machine);
+        final ordinaryRelease = Completer<void>();
+        final ordinaryStarted = Completer<void>();
+        final ordinary = controller.runDeviceWrite((_) async {
+          ordinaryStarted.complete();
+          await ordinaryRelease.future;
+        });
+        await ordinaryStarted.future;
+
+        var applyCancelled = false;
+        final checkedBoundaries = <FirmwareManagedEraseBoundary>[];
+        var guardCalls = 0;
+        var onStartCalls = 0;
+        final managed = controller
+            .updateFirmwareManaged(
+              Uint8List(16),
+              onProgress: (_) {},
+              guard: (_) => guardCalls++,
+              onStart: () => onStartCalls++,
+              dispatchCheck: (boundary) {
+                checkedBoundaries.add(boundary);
+                if (applyCancelled) {
+                  throw const FirmwareManagedPreEraseRejected(
+                    FirmwareManagedPreEraseRejection.cancelled,
+                    'the apply was cancelled',
+                  );
+                }
+              },
+            )
+            .done;
+        final failure = expectLater(
+          managed,
+          throwsA(
+            isA<FirmwareManagedPreEraseRejected>().having(
+              (error) => error.reason,
+              'reason',
+              FirmwareManagedPreEraseRejection.cancelled,
+            ),
+          ),
+        );
+
+        expect(checkedBoundaries, isEmpty, reason: 'not checked while queued');
+        applyCancelled = true;
+        ordinaryRelease.complete();
+        await ordinary;
+        await failure;
+
+        expect(checkedBoundaries, hasLength(1));
+        expect(
+          checkedBoundaries.single.sessionId,
+          machine.managedFirmwareBoundary!.sessionId,
+        );
+        expect(guardCalls, 0);
+        expect(onStartCalls, 0);
+        expect(machine.managedUploads, 0);
+        expect(controller.pendingDeviceWriteCount, 0);
+      },
+    );
 
     test(
       'a guarded upload cancelled at the queue front reaches no device',
@@ -344,6 +415,7 @@ void main() {
         admission = controller.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) {},
           beforeStart: (_) => admission.cancel(),
         );
@@ -378,6 +450,7 @@ void main() {
             .updateFirmwareManaged(
               Uint8List(16),
               onProgress: (_) {},
+              dispatchCheck: (_) {},
               guard: (_) {},
               onStart: () => onStartCalls++,
             )
@@ -408,6 +481,7 @@ void main() {
           .updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) => callerGuardCalls++,
           )
           .done;
@@ -442,6 +516,7 @@ void main() {
           .updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) => callerGuardCalls++,
           )
           .done;
@@ -483,6 +558,7 @@ void main() {
       final admission = controller.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (_) {},
       );
       final failure = expectLater(
@@ -509,6 +585,7 @@ void main() {
       final admission = controller.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (_) {},
       );
       await machine.managedStarted!.future;
@@ -537,6 +614,7 @@ void main() {
         final admission = controller.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) {},
         );
         await machine.managedStarted!.future;
@@ -581,6 +659,7 @@ void main() {
         final admission = controller.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) => callerGuardCalls++,
         );
         await machine.managedStarted!.future;
@@ -615,6 +694,7 @@ void main() {
       final admission = controller.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (_) {},
       );
       await machine.managedStarted!.future;

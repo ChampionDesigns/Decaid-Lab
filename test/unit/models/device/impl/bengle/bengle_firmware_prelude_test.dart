@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/errors.dart';
+import 'package:reaprime/src/services/firmware/firmware_managed_apply.dart';
 
 import '../../../../../helpers/fake_ble_transport.dart';
 import '../../../../../helpers/profile_upload_transport.dart';
@@ -22,6 +24,30 @@ final class _FirmwareSerialTransport extends ProfileUploadSerialTransport {
     final result = isErase ? '00000001000000' : '00000001fffffd';
     injectSerial('[${Endpoint.fwMapRequest.representation}]$result\n');
   }
+}
+
+final _stateWrite = '<${Endpoint.requestedState.representation}>';
+
+String _stateCommand(MachineState state) =>
+    '$_stateWrite${De1StateEnum.fromMachineState(state).hexValue.toRadixString(16).padLeft(2, '0')}';
+
+List<String> _stateWrites(_FirmwareSerialTransport transport) =>
+    transport.writes.where((write) => write.startsWith(_stateWrite)).toList();
+
+List<String> _mapWrites(_FirmwareSerialTransport transport) => transport.writes
+    .where((write) => write.startsWith(_FirmwareSerialTransport.mapWrite))
+    .toList();
+
+Future<(Bengle, _FirmwareSerialTransport)> _connectedBengle() async {
+  final transport = _FirmwareSerialTransport();
+  transport.mmrValues[MMRItem.v13Model.address] = 128;
+  transport.mmrValues[MMRItem.serialN.address] = 42;
+  transport.mmrValues[MMRItem.cpuFirmwareBuild.address] = 1300;
+  final machine = Bengle(transport: transport);
+  addTearDown(machine.dispose);
+  await machine.onConnect();
+  transport.writes.clear();
+  return (machine, transport);
 }
 
 void main() {
@@ -43,6 +69,7 @@ void main() {
       await machine.updateFirmwareManaged(
         image,
         onProgress: progress.add,
+        dispatchCheck: (_) {},
         guard: (boundary) {
           expect(boundary.durableMachineId, '42');
           expect(
@@ -71,6 +98,121 @@ void main() {
       expect(progress.last, 1);
     },
   );
+
+  group('managed Bengle firmware state requests', () {
+    test('the dispatch check runs before the sleep and the update-mode '
+        'request', () async {
+      final (machine, transport) = await _connectedBengle();
+      final stateWritesAtCheck = <int>[];
+
+      await machine.updateFirmwareManaged(
+        Uint8List(32),
+        onProgress: (_) {},
+        dispatchCheck: (_) =>
+            stateWritesAtCheck.add(_stateWrites(transport).length),
+        guard: (_) {},
+      );
+
+      expect(stateWritesAtCheck, [0, 1]);
+      expect(_stateWrites(transport).take(2), [
+        _stateCommand(MachineState.sleeping),
+        _stateCommand(MachineState.fwUpgrade),
+      ]);
+    });
+
+    test('a refusal before the update-mode request sends no update-mode '
+        'request and no erase', () async {
+      final (machine, transport) = await _connectedBengle();
+      var checks = 0;
+      var guardCalls = 0;
+
+      await expectLater(
+        machine.updateFirmwareManaged(
+          Uint8List(32),
+          onProgress: (_) {},
+          dispatchCheck: (_) {
+            if (++checks < 2) return;
+            throw const FirmwareManagedPreEraseRejected(
+              FirmwareManagedPreEraseRejection.cancelled,
+              'the install was cancelled',
+            );
+          },
+          guard: (_) => guardCalls++,
+        ),
+        throwsA(isA<FirmwareManagedPreEraseRejected>()),
+      );
+
+      expect(checks, 2);
+      expect(_stateWrites(transport), [_stateCommand(MachineState.sleeping)]);
+      expect(_mapWrites(transport), isEmpty);
+      expect(guardCalls, 0);
+    });
+
+    test('a cancel during the update-mode delay sends no update-mode '
+        'request', () async {
+      final (machine, transport) = await _connectedBengle();
+      var guardCalls = 0;
+
+      final update = machine.updateFirmwareManaged(
+        Uint8List(32),
+        onProgress: (_) {},
+        dispatchCheck: (_) {},
+        guard: (_) => guardCalls++,
+      );
+      final failure = expectLater(
+        update,
+        throwsA(isA<FirmwareUpdateCancelledException>()),
+      );
+      while (_stateWrites(transport).isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await machine.cancelFirmwareUpload();
+      await failure;
+
+      expect(
+        _stateWrites(transport),
+        isNot(contains(_stateCommand(MachineState.fwUpgrade))),
+      );
+      expect(_mapWrites(transport), isEmpty);
+      expect(guardCalls, 0);
+    });
+
+    test('a reconnect during the update-mode delay sends no update-mode '
+        'request', () async {
+      final (machine, transport) = await _connectedBengle();
+      var guardCalls = 0;
+
+      final update = machine.updateFirmwareManaged(
+        Uint8List(32),
+        onProgress: (_) {},
+        dispatchCheck: (_) {},
+        guard: (_) => guardCalls++,
+      );
+      final failure = expectLater(
+        update,
+        throwsA(
+          isA<FirmwareManagedPreEraseRejected>().having(
+            (error) => error.reason,
+            'reason',
+            FirmwareManagedPreEraseRejection.sessionMismatch,
+          ),
+        ),
+      );
+      while (_stateWrites(transport).isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await machine.onDisconnect();
+      await machine.onConnect();
+      await failure;
+
+      expect(
+        _stateWrites(transport),
+        isNot(contains(_stateCommand(MachineState.fwUpgrade))),
+      );
+      expect(_mapWrites(transport), isEmpty);
+      expect(guardCalls, 0);
+    });
+  });
 
   group('Bengle.beforeFirmwareUpload', () {
     test('requests MachineState.fwUpgrade', () async {

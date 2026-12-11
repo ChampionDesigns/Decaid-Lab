@@ -68,7 +68,10 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
     final managedBoundary = managedEraseGuard == null
         ? null
         : managedFirmwareBoundary;
-    await _runFirmwareStage('sleep', () => requestState(MachineState.sleeping));
+    await _runFirmwareStage(
+      'sleep',
+      () => requestFirmwareState(MachineState.sleeping),
+    );
     _throwIfFirmwareCancelled(cancelToken);
     if (managedBoundary != null) _refuseChangedManagedSession(managedBoundary);
     await _runFirmwareStage('preflight', beforeFirmwareUpload);
@@ -108,6 +111,26 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
     );
   }
 
+  void _checkManagedFirmwareDispatch(
+    _ManagedFirmwareDispatch dispatch,
+    MachineState state,
+  ) {
+    _throwIfFirmwareCancelled(dispatch.token);
+    final current = managedFirmwareBoundary;
+    final admitted = dispatch.admitted;
+    if (current == null ||
+        current.sessionId != admitted.sessionId ||
+        current.connectionGeneration != admitted.connectionGeneration ||
+        current.durableMachineId != admitted.durableMachineId) {
+      _log.warning('firmware request state=${state.name} session changed');
+      throw const FirmwareManagedPreEraseRejected(
+        FirmwareManagedPreEraseRejection.sessionMismatch,
+        'the transport session changed before a firmware state request',
+      );
+    }
+    dispatch.check(current);
+  }
+
   Future<void> _runFirmwareStage(
     String stage,
     Future<void> Function() operation,
@@ -129,7 +152,10 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
         error,
         stackTrace,
       );
-      if (error is FirmwareUpdateStageException) rethrow;
+      if (error is FirmwareUpdateStageException ||
+          error is FirmwareManagedPreEraseRejected) {
+        rethrow;
+      }
       Error.throwWithStackTrace(
         FirmwareUpdateStageException(
           stage: stage,

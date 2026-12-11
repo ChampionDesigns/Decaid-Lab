@@ -1743,24 +1743,30 @@ cannot confirm the running build, contact Decent support for recovery guidance.
 
 Decaid checks again that the machine is idle when the install reaches the front
 of the machine write queue. If the machine left idle while the install waited,
-the install is refused and nothing is sent.
+the install is refused and nothing is sent. At the same point, and again just
+before each request to sleep and to enter the firmware update mode, Decaid checks
+that the install was not cancelled and that the connection did not change. If a
+check fails, that request is not sent. Decaid never repeats these two requests
+on a new connection after a Bluetooth timeout; the install stops instead.
 
 If the transfer stops after Decaid may have asked the machine to sleep and to
 enter its firmware update mode, but before the erase, the dialog says so. Leave the app
 idle for 60 seconds: the machine then leaves its update mode and goes to sleep.
 If it does not, power cycle the machine.
 
-An install that did not finish blocks the next install on that serial. The block
-clears in one of two ways:
+An install that did not finish blocks the next install on that serial. To clear
+the block, restart the machine. Then, while Decaid is connected to that machine,
+install a firmware file with **Update from file** in Machine Debug. When that
+upload completes on the same connection, Decaid clears the block.
 
-- Reconnect, or restart the machine and reconnect. If the new connection reads
-  the build and clean source of the interrupted release, Decaid clears the
-  block.
-- Install a firmware file with **Update from file**. When that upload completes
-  on the same connection, Decaid clears the block.
+A firmware readback does not clear the block, also after a reconnect. The
+interrupted transfer can leave a complete image in the machine's update storage,
+and the bootloader can program that image at the next start. No machine register
+shows that the machine restarted after the failed transfer.
 
-A readback on the connection of the failed transfer does not clear the block,
-because the machine can still run its previous firmware there.
+**Update from file** clears the block only while the machine is Decaid's
+connected machine. An upload to a machine that Machine Debug reaches directly,
+without that connection, leaves the block in place.
 
 ### Enable Detailed Logging
 

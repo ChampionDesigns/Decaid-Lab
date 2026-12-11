@@ -55,6 +55,8 @@ final class _FakeBengle extends TestDe1
   @override
   TransportType get transportType => transport;
   int managedUploads = 0;
+  int dispatchChecks = 0;
+  String? sessionAfterSleep;
   int guardApprovals = 0;
   int legacyUploads = 0;
   Uint8List? stagedImage;
@@ -93,11 +95,18 @@ final class _FakeBengle extends TestDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) async {
     managedUploads++;
     onProgress(0.4);
     final pending = uploadGate;
     if (pending != null) await pending.future;
+    dispatchCheck(managedFirmwareBoundary!);
+    dispatchChecks++;
+    final nextSession = sessionAfterSleep;
+    if (nextSession != null) sessionId = nextSession;
+    dispatchCheck(managedFirmwareBoundary!);
+    dispatchChecks++;
     final before = failBeforeGuard;
     if (before != null) throw before;
     guard(managedFirmwareBoundary!);
@@ -1475,7 +1484,7 @@ void main() {
       return _clientFor(harness.installer, machine);
     }
 
-    test('a reconnect that reads the pinned build and clean source clears the '
+    test('a reconnect that reads the pinned build and clean source keeps the '
         'transfer intent', () async {
       final harness = _harness();
       addTearDown(harness.close);
@@ -1488,12 +1497,26 @@ void main() {
       );
       await _observe(client);
 
-      expect(_recordFor(harness.store, '42'), isA<FirmwareActivationMissing>());
-      final prepared = await _prepareFirstCandidate(client);
       expect(
-        prepared.status,
-        FirmwareOnlinePreviewStatus.prepared,
-        reason: prepared.reason,
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
+      );
+      final prepared = await _prepareFirstCandidate(client);
+      expect(prepared.status, FirmwareOnlinePreviewStatus.refused);
+      expect(prepared.reason, BenglePilotRefusal.pendingOperation);
+      final note = _readbackOf(client)?.note ?? '';
+      expect(note, contains('Restart the machine'));
+      expect(note, contains('while Decaid is connected to this machine'));
+      expect(note, contains('Update from file'));
+      expect(
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
       );
     });
 
@@ -1539,7 +1562,7 @@ void main() {
         expect(prepared.reason, BenglePilotRefusal.pendingOperation);
         final note = _readbackOf(client)?.note ?? '';
         expect(note, contains('did not finish'));
-        expect(note, contains('build $_candidateBuild'));
+        expect(note, isNot(contains('this clears')));
         expect(note, contains('Update from file'));
         expect(
           (_recordFor(
@@ -1649,6 +1672,33 @@ void main() {
       expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
       expect(machine.managedUploads, 1);
       expect(machine.guardApprovals, 0);
+      expect(
+        (client as FirmwareManagedInstallDispatchReport)
+            .lastTransferReachedMachine,
+        isTrue,
+      );
+    });
+
+    test('a session change after the sleep request stops the install before '
+        'the update-mode request', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      machine.sessionAfterSleep = 'session-b';
+
+      final outcome = await _confirmPrepared(
+        client,
+        await _prepareFirstCandidate(client),
+      );
+
+      expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+      expect(machine.dispatchChecks, 1);
+      expect(machine.guardApprovals, 0);
+      expect(machine.stagedImage, isNull);
       expect(
         (client as FirmwareManagedInstallDispatchReport)
             .lastTransferReachedMachine,

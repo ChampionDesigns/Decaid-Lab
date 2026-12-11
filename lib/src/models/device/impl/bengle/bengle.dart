@@ -41,7 +41,7 @@ class Bengle extends UnifiedDe1
   @protected
   Future<void> beforeFirmwareUpload() async {
     await Future.delayed(Duration(milliseconds: 500), () async {
-      await requestState(MachineState.fwUpgrade);
+      await requestFirmwareState(MachineState.fwUpgrade);
     });
   }
 
