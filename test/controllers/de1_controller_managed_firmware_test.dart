@@ -68,6 +68,7 @@ final class _ManagedTestDe1 extends TestDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) async {
     managedUploads++;
     managedStarted?.complete();

@@ -61,6 +61,18 @@ part 'puck_estimator_capability.dart';
 
 enum _ProfileUploadPolicy { standard, maintenance }
 
+final class _ManagedFirmwareDispatch {
+  _ManagedFirmwareDispatch({
+    required this.token,
+    required this.admitted,
+    required this.check,
+  });
+
+  final _FirmwareCancellationToken token;
+  final FirmwareManagedEraseBoundary admitted;
+  final FirmwareManagedDispatchCheck check;
+}
+
 final class _FirmwareCancellationToken {
   final Completer<void> _cancelled = Completer<void>();
 
@@ -1118,6 +1130,7 @@ class UnifiedDe1
   DeviceType get type => DeviceType.machine;
 
   _FirmwareCancellationToken? _fwCancelToken;
+  _ManagedFirmwareDispatch? _managedFirmwareDispatch;
   FirmwareUpdateState _firmwareUpdateState = FirmwareUpdateState.idle;
 
   @override
@@ -1148,19 +1161,32 @@ class UnifiedDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) {
-    if (managedFirmwareBoundary == null) {
+    final admitted = managedFirmwareBoundary;
+    if (admitted == null) {
       throw StateError(
         'updateFirmwareManaged requires an active transport session',
       );
     }
-    return _startFirmwareUpload(fwImage, onProgress, managedEraseGuard: guard);
+    return _startFirmwareUpload(
+      fwImage,
+      onProgress,
+      managedEraseGuard: guard,
+      managedDispatch: (token) => _ManagedFirmwareDispatch(
+        token: token,
+        admitted: admitted,
+        check: dispatchCheck,
+      ),
+    );
   }
 
   Future<void> _startFirmwareUpload(
     Uint8List fwImage,
     void Function(double progress) onProgress, {
     FirmwareManagedPreEraseGuard? managedEraseGuard,
+    _ManagedFirmwareDispatch Function(_FirmwareCancellationToken token)?
+    managedDispatch,
   }) {
     if (_firmwareUpdateState != FirmwareUpdateState.idle) {
       throw FirmwareUpdateInProgressException();
@@ -1168,17 +1194,39 @@ class UnifiedDe1
     _firmwareUpdateState = FirmwareUpdateState.erasing;
     final token = _FirmwareCancellationToken();
     _fwCancelToken = token;
+    final dispatch = managedDispatch?.call(token);
+    _managedFirmwareDispatch = dispatch;
     return _updateFirmware(
       fwImage,
       onProgress,
       token,
       managedEraseGuard,
     ).whenComplete(() {
+      if (identical(_managedFirmwareDispatch, dispatch)) {
+        _managedFirmwareDispatch = null;
+      }
       if (identical(_fwCancelToken, token)) {
         _fwCancelToken = null;
         _firmwareUpdateState = FirmwareUpdateState.idle;
       }
     });
+  }
+
+  /// Requests [state] as one step of a firmware upload.
+  ///
+  /// During a managed upload the request is checked immediately before it is
+  /// dispatched and is never retried on a replacement session. Any other
+  /// upload uses [requestState].
+  @protected
+  Future<void> requestFirmwareState(MachineState state) {
+    final dispatch = _managedFirmwareDispatch;
+    if (dispatch == null) return requestState(state);
+    return _transport.writeWithResponse(
+      Endpoint.requestedState,
+      Uint8List.fromList([De1StateEnum.fromMachineState(state).hexValue]),
+      retryOnTimeout: false,
+      beforeDispatch: () => _checkManagedFirmwareDispatch(dispatch, state),
+    );
   }
 
   /// The exact durable identity the machine itself reported, or null when it

@@ -1743,7 +1743,11 @@ cannot confirm the running build, contact Decent support for recovery guidance.
 
 Decaid checks again that the machine is idle when the install reaches the front
 of the machine write queue. If the machine left idle while the install waited,
-the install is refused and nothing is sent.
+the install is refused and nothing is sent. At the same point, and again just
+before each request to sleep and to enter the firmware update mode, Decaid checks
+that the install was not cancelled and that the connection did not change. If a
+check fails, that request is not sent. Decaid never repeats these two requests
+on a new connection after a Bluetooth timeout; the install stops instead.
 
 If the transfer stops after Decaid may have asked the machine to sleep and to
 enter its firmware update mode, but before the erase, the dialog says so. Leave the app

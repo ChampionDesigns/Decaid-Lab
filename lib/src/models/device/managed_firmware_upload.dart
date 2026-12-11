@@ -28,10 +28,16 @@ abstract interface class ManagedFirmwareUploadCapability {
   /// [guard] receives the transport identity bound at that moment. When it
   /// throws, no erase and no image byte is dispatched. Verification requests are
   /// not guarded and no write is replayed.
+  ///
+  /// [dispatchCheck] is called synchronously immediately before each machine
+  /// state request of the upload (sleep, then firmware update mode) is
+  /// dispatched. When it throws, that request is not sent. These requests are
+  /// never retried on a replacement session.
   Future<void> updateFirmwareManaged(
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   });
 }
 

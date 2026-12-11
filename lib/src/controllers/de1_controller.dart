@@ -1137,6 +1137,10 @@ class De1Controller {
           image,
           onProgress: onProgress,
           guard: _boundManagedEraseGuard(device, managed),
+          dispatchCheck: (boundary) {
+            _refuseUnboundManagedErase(device, managed, boundary);
+            managed.dispatchCheck(boundary);
+          },
         );
       }, firmwareDiagnostic: true);
       if (queued) _pendingFirmwareWrite = _pendingDeviceWrites.last;

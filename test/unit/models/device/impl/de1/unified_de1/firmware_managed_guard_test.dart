@@ -12,6 +12,7 @@ import 'package:reaprime/src/services/firmware/firmware_managed_apply.dart';
 
 import '../../../../../../helpers/barrier_ble_transport.dart';
 import '../../../../../../helpers/fake_ble_transport.dart';
+import '../../../../../../helpers/recovering_firmware_transport.dart';
 
 final class _AdmissionBarrierTransport extends BarrierBleTransport {
   Completer<void>? _admissionBarrier;
@@ -92,8 +93,8 @@ final class _SleepReconnectDe1 extends UnifiedDe1 {
   var preflightCalls = 0;
 
   @override
-  Future<void> requestState(MachineState newState) async {
-    await super.requestState(newState);
+  Future<void> requestFirmwareState(MachineState newState) async {
+    await super.requestFirmwareState(newState);
     if (newState != MachineState.sleeping || !reconnectOnSleep) return;
     reconnectOnSleep = false;
     await onDisconnect();
@@ -178,6 +179,7 @@ void main() {
       await de1.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (boundary) {
           guardCalls++;
           boundaries.add(boundary);
@@ -224,6 +226,7 @@ void main() {
         de1.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) {
             guardCalls++;
             throw const FirmwareManagedPreEraseRejected(
@@ -261,6 +264,7 @@ void main() {
         final update = barriered.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) {
             guardCalls++;
             throw const FirmwareManagedPreEraseRejected(
@@ -305,6 +309,7 @@ void main() {
       final update = blocked.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (_) => guardCalls++,
       );
       final failure = expectLater(
@@ -338,6 +343,7 @@ void main() {
           machine.updateFirmwareManaged(
             Uint8List(16),
             onProgress: (_) {},
+            dispatchCheck: (_) {},
             guard: (_) => guardCalls++,
           ),
           throwsA(
@@ -364,6 +370,7 @@ void main() {
         () => de1.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (_) {},
         ),
         throwsA(isA<StateError>()),
@@ -380,6 +387,7 @@ void main() {
       await de1.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (boundary) => sessions.add(boundary.sessionId),
       );
 
@@ -391,6 +399,7 @@ void main() {
       await de1.updateFirmwareManaged(
         Uint8List(16),
         onProgress: (_) {},
+        dispatchCheck: (_) {},
         guard: (boundary) => sessions.add(boundary.sessionId),
       );
 
@@ -427,6 +436,7 @@ void main() {
         other.updateFirmwareManaged(
           Uint8List(16),
           onProgress: (_) {},
+          dispatchCheck: (_) {},
           guard: (boundary) {
             if (boundary.sessionId != first.sessionId ||
                 boundary.connectionGeneration != first.connectionGeneration ||
@@ -491,6 +501,83 @@ void main() {
       expect(_eraseWrites(transport), hasLength(1));
       expect(_imageWrites(transport), hasLength(1));
       expect(de1.firmwareUpdateState, FirmwareUpdateState.idle);
+    });
+  });
+
+  group('UnifiedDe1 managed firmware state requests', () {
+    late RecoveringFirmwareTransport transport;
+    late UnifiedDe1 de1;
+
+    List<FakeBleWrite> stateWrites() => transport.writes
+        .where(
+          (write) => write.characteristicUUID == Endpoint.requestedState.uuid,
+        )
+        .toList();
+
+    setUp(() async {
+      transport = RecoveringFirmwareTransport()..machineRawCalFlowEst = 1000;
+      de1 = UnifiedDe1(
+        transport: transport,
+        firmwareEraseTimeout: const Duration(milliseconds: 100),
+        firmwareVerificationTimeout: const Duration(milliseconds: 100),
+      );
+      addTearDown(de1.dispose);
+      await de1.onConnect();
+      transport.writes.clear();
+    });
+
+    test('a timed-out sleep request is not retried on a new session', () async {
+      transport.timeoutNextRequestedStateWrite = true;
+      var guardCalls = 0;
+
+      await expectLater(
+        de1.updateFirmwareManaged(
+          Uint8List(16),
+          onProgress: (_) {},
+          dispatchCheck: (_) {},
+          guard: (_) => guardCalls++,
+        ),
+        throwsA(anything),
+      );
+
+      expect(transport.reconnectAttempts, 0);
+      expect(stateWrites(), hasLength(1));
+      expect(stateWrites().single.data, [
+        De1StateEnum.fromMachineState(MachineState.sleeping).hexValue,
+      ]);
+      expect(guardCalls, 0);
+      expect(_eraseWrites(transport), isEmpty);
+      expect(_imageWrites(transport), isEmpty);
+    });
+
+    test('an ordinary sleep request still retries after a timeout', () async {
+      transport.timeoutNextRequestedStateWrite = true;
+
+      await de1.requestState(MachineState.sleeping);
+
+      expect(transport.reconnectAttempts, 1);
+      expect(stateWrites(), hasLength(2));
+    });
+
+    test('a dispatch refusal sends no sleep request', () async {
+      var guardCalls = 0;
+
+      await expectLater(
+        de1.updateFirmwareManaged(
+          Uint8List(16),
+          onProgress: (_) {},
+          dispatchCheck: (_) => throw const FirmwareManagedPreEraseRejected(
+            FirmwareManagedPreEraseRejection.notArmed,
+            'the install is no longer armed',
+          ),
+          guard: (_) => guardCalls++,
+        ),
+        throwsA(isA<FirmwareManagedPreEraseRejected>()),
+      );
+
+      expect(stateWrites(), isEmpty);
+      expect(guardCalls, 0);
+      expect(_eraseWrites(transport), isEmpty);
     });
   });
 }

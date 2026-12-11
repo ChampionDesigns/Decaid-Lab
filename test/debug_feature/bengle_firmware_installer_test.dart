@@ -93,6 +93,7 @@ final class _FakeBengle extends TestDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) async {
     managedUploads++;
     onProgress(0.4);
