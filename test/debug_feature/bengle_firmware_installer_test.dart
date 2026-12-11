@@ -55,6 +55,8 @@ final class _FakeBengle extends TestDe1
   @override
   TransportType get transportType => transport;
   int managedUploads = 0;
+  int dispatchChecks = 0;
+  String? sessionAfterSleep;
   int guardApprovals = 0;
   int legacyUploads = 0;
   Uint8List? stagedImage;
@@ -99,6 +101,12 @@ final class _FakeBengle extends TestDe1
     onProgress(0.4);
     final pending = uploadGate;
     if (pending != null) await pending.future;
+    dispatchCheck(managedFirmwareBoundary!);
+    dispatchChecks++;
+    final nextSession = sessionAfterSleep;
+    if (nextSession != null) sessionId = nextSession;
+    dispatchCheck(managedFirmwareBoundary!);
+    dispatchChecks++;
     final before = failBeforeGuard;
     if (before != null) throw before;
     guard(managedFirmwareBoundary!);
@@ -1664,6 +1672,33 @@ void main() {
       expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
       expect(machine.managedUploads, 1);
       expect(machine.guardApprovals, 0);
+      expect(
+        (client as FirmwareManagedInstallDispatchReport)
+            .lastTransferReachedMachine,
+        isTrue,
+      );
+    });
+
+    test('a session change after the sleep request stops the install before '
+        'the update-mode request', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      machine.sessionAfterSleep = 'session-b';
+
+      final outcome = await _confirmPrepared(
+        client,
+        await _prepareFirstCandidate(client),
+      );
+
+      expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+      expect(machine.dispatchChecks, 1);
+      expect(machine.guardApprovals, 0);
+      expect(machine.stagedImage, isNull);
       expect(
         (client as FirmwareManagedInstallDispatchReport)
             .lastTransferReachedMachine,
