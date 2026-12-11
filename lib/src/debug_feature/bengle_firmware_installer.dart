@@ -51,10 +51,11 @@
 ///   legacy or unrecognized value, a build that differs or a dirty tree is never
 ///   read as the pinned candidate, and the flow keeps saying the firmware is
 ///   staged rather than verified.
-/// * The operating-state check happens before the attempt is confirmed. It is not
-///   a lock on the machine, so a state change between that check and the guarded
-///   erase is not detectable here; the guarded upload still refuses a replaced
-///   connection, session or serial.
+/// * The operating-state check happens before the attempt is confirmed and
+///   again at the front of the controller write queue, immediately before the
+///   sleep request. It is not a lock on the machine, so a state change after
+///   that request is not detectable here; the guarded upload still refuses a
+///   replaced connection, session or serial.
 library;
 
 // ignore_for_file: prefer_initializing_formals
@@ -193,6 +194,17 @@ final class BenglePilotEvidence {
   final MachineState? operatingState;
 }
 
+/// Thrown at the front of the controller write queue when the machine left the
+/// operating states an attempt is admitted from while the attempt was queued.
+class BenglePilotMachineNotQuiescent implements Exception {
+  const BenglePilotMachineNotQuiescent(this.state);
+
+  final MachineState? state;
+
+  @override
+  String toString() => 'BenglePilotMachineNotQuiescent(${state?.name})';
+}
+
 /// Thrown by an evidence reader that could not produce a usable readback.
 class BenglePilotEvidenceUnavailable implements Exception {
   const BenglePilotEvidenceUnavailable(this.reason);
@@ -217,6 +229,13 @@ abstract interface class BenglePilotEvidenceReader {
   /// Reads model, serial, installed build, source identity and operating state
   /// from [machine] now.
   Future<BenglePilotEvidence> read(De1Interface machine);
+
+  /// The operating state [machine] reported most recently, or null when it
+  /// reported none.
+  ///
+  /// Synchronous, because it is checked at the front of the controller write
+  /// queue immediately before the first state request of a transfer.
+  MachineState? operatingStateNow(De1Interface machine);
 }
 
 /// Reports of one firmware source word: the built source and its dirty flag.
@@ -257,6 +276,10 @@ final class BengleMmrEvidenceReader implements BenglePilotEvidenceReader {
   bool supportsTransport(De1Interface machine) =>
       machine is UnifiedDe1 &&
       benglePilotTransports.contains(machine.transportType);
+
+  @override
+  MachineState? operatingStateNow(De1Interface machine) =>
+      machine is UnifiedDe1 ? machine.latestMachineState : null;
 
   @override
   Future<BenglePilotEvidence> read(De1Interface machine) async {
@@ -430,7 +453,8 @@ final class _BenglePilotClient
     implements
         FirmwareManagedInstallClient,
         FirmwareManagedInstallReadbackSource,
-        FirmwareManagedInstallEarlyEntry {
+        FirmwareManagedInstallEarlyEntry,
+        FirmwareManagedInstallDispatchReport {
   _BenglePilotClient({
     required BengleFirmwareInstaller installer,
     required De1Interface machine,
@@ -482,6 +506,9 @@ final class _BenglePilotClient
 
   @override
   FirmwareManagedInstallTarget? get target => _target;
+
+  @override
+  bool get lastTransferReachedMachine => _session.reachedMachine;
 
   @override
   FirmwareManagedInstallReadback? get readback {
@@ -644,6 +671,7 @@ final class _BenglePilotClient
       );
     }
     _session.progressSink = onProgress;
+    _session.reachedMachine = false;
     try {
       return await _previews.confirm(confirmation: confirmation);
     } finally {
@@ -973,6 +1001,7 @@ final class _BenglePilotSession
 
   FirmwareManagedSessionAdapter? adapter;
   void Function(double)? progressSink;
+  bool reachedMachine = false;
 
   void capture() {
     final machine = client._machine;
@@ -1014,7 +1043,16 @@ final class _BenglePilotSession
     image,
     onProgress: onProgress,
     guard: guard,
+    beforeStart: _refuseUnlessQuiescent,
+    onStart: () => reachedMachine = true,
   );
+
+  void _refuseUnlessQuiescent(De1Interface device) {
+    final state = client._installer._evidenceReader.operatingStateNow(device);
+    if (!benglePilotQuiescentStates.contains(state)) {
+      throw BenglePilotMachineNotQuiescent(state);
+    }
+  }
 
   @override
   Future<FirmwareManagedMachineEvidence> read() {

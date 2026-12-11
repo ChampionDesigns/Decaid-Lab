@@ -60,6 +60,8 @@ final class _FakeBengle extends TestDe1
   Uint8List? stagedImage;
   final List<double> progress = [];
   Completer<void>? uploadGate;
+  Object? failBeforeGuard;
+  Object? failAfterGuard;
 
   @override
   MachineInfo get machineInfo => MachineInfo(
@@ -96,8 +98,12 @@ final class _FakeBengle extends TestDe1
     onProgress(0.4);
     final pending = uploadGate;
     if (pending != null) await pending.future;
+    final before = failBeforeGuard;
+    if (before != null) throw before;
     guard(managedFirmwareBoundary!);
     guardApprovals++;
+    final after = failAfterGuard;
+    if (after != null) throw after;
     stagedImage = Uint8List.fromList(fwImage);
     onProgress(1);
   }
@@ -237,6 +243,10 @@ final class _FakeReader implements BenglePilotEvidenceReader {
 
   @override
   bool supportsTransport(De1Interface machine) => supported;
+
+  @override
+  MachineState? operatingStateNow(De1Interface machine) =>
+      (byMachine[machine] ?? fallback)?.operatingState;
 
   @override
   Future<BenglePilotEvidence> read(De1Interface machine) async {
@@ -1431,5 +1441,78 @@ void main() {
       expect(readback.commitPrefix, isNull);
       expect(readback.dirty, isNull);
     });
+  });
+
+  group('interrupted installs', () {
+    test('a transfer that stops before the erase reports that the machine was '
+        'reached', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      machine.failBeforeGuard = StateError('sleep request timed out');
+
+      final outcome = await _confirmPrepared(
+        client,
+        await _prepareFirstCandidate(client),
+      );
+
+      expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+      expect(machine.managedUploads, 1);
+      expect(machine.guardApprovals, 0);
+      expect(
+        (client as FirmwareManagedInstallDispatchReport)
+            .lastTransferReachedMachine,
+        isTrue,
+      );
+    });
+
+    test(
+      'a machine that left idle while the install was queued is refused with '
+      'nothing sent',
+      () async {
+        final harness = _harness();
+        addTearDown(harness.close);
+        final machine = _FakeBengle(serialNumber: '42');
+        addTearDown(machine.dispose);
+        harness.reader.byMachine[machine] = _evidence();
+        await _connect(machine);
+        final client = await _clientFor(harness.installer, machine);
+        final prepared = await _prepareFirstCandidate(client);
+        final ordinaryRelease = Completer<void>();
+        final ordinaryStarted = Completer<void>();
+        final ordinary = _controller.runDeviceWrite((_) async {
+          ordinaryStarted.complete();
+          await ordinaryRelease.future;
+        });
+        await ordinaryStarted.future;
+
+        final confirming = _confirmPrepared(client, prepared);
+        while (_controller.pendingDeviceWriteCount == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        harness.reader.byMachine[machine] = _evidence(
+          state: MachineState.espresso,
+        );
+        ordinaryRelease.complete();
+        await ordinary;
+        final outcome = await confirming;
+
+        expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+        expect(machine.managedUploads, 0);
+        expect(
+          (client as FirmwareManagedInstallDispatchReport)
+              .lastTransferReachedMachine,
+          isFalse,
+        );
+        expect(
+          _recordFor(harness.store, '42'),
+          isA<FirmwareActivationMissing>(),
+        );
+      },
+    );
   });
 }

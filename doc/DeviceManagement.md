@@ -1741,6 +1741,15 @@ If the install outcome is unknown, firmware may have been erased or only
 partially written. Check the machine before retrying. If the update fails or you
 cannot confirm the running build, contact Decent support for recovery guidance.
 
+Decaid checks again that the machine is idle when the install reaches the front
+of the machine write queue. If the machine left idle while the install waited,
+the install is refused and nothing is sent.
+
+If the transfer stops after Decaid asked the machine to sleep and to enter its
+firmware update mode, but before the erase, the dialog says so. Leave the app
+idle for 60 seconds: the machine then leaves its update mode and goes to sleep.
+If it does not, power cycle the machine.
+
 ### Enable Detailed Logging
 
 Set log level in settings UI or SharedPreferences:
