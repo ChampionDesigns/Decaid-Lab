@@ -369,6 +369,19 @@ class _De1DebugViewState extends State<De1DebugView> {
     );
   }
 
+  FirmwareManagedLocalInstall? _startManagedLocalInstall() {
+    for (final binding in [widget.managedInstall, widget.managedBetaInstall]) {
+      if (binding == null || !identical(binding.machine, widget.machine)) {
+        continue;
+      }
+      final Object client = binding.client;
+      if (client is FirmwareManagedInstallLocalRecovery) {
+        return client.startLocalInstall();
+      }
+    }
+    return null;
+  }
+
   Future<void> _startFirmwareUpdate() async {
     final result = await FilePicker.pickFiles();
     if (result == null) return;
@@ -414,7 +427,9 @@ class _De1DebugViewState extends State<De1DebugView> {
       if (controller == null) {
         await widget.machine.updateFirmware(data, onProgress: progress.report);
       } else {
+        final localInstall = _startManagedLocalInstall();
         await controller.updateFirmware(data, onProgress: progress.report);
+        localInstall?.completed();
       }
     } on FirmwareUpdateInProgressException {
       if (mounted) {

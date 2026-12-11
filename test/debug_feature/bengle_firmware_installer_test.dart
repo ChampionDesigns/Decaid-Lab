@@ -60,6 +60,8 @@ final class _FakeBengle extends TestDe1
   Uint8List? stagedImage;
   final List<double> progress = [];
   Completer<void>? uploadGate;
+  Object? failBeforeGuard;
+  Object? failAfterGuard;
 
   @override
   MachineInfo get machineInfo => MachineInfo(
@@ -96,8 +98,12 @@ final class _FakeBengle extends TestDe1
     onProgress(0.4);
     final pending = uploadGate;
     if (pending != null) await pending.future;
+    final before = failBeforeGuard;
+    if (before != null) throw before;
     guard(managedFirmwareBoundary!);
     guardApprovals++;
+    final after = failAfterGuard;
+    if (after != null) throw after;
     stagedImage = Uint8List.fromList(fwImage);
     onProgress(1);
   }
@@ -237,6 +243,10 @@ final class _FakeReader implements BenglePilotEvidenceReader {
 
   @override
   bool supportsTransport(De1Interface machine) => supported;
+
+  @override
+  MachineState? operatingStateNow(De1Interface machine) =>
+      (byMachine[machine] ?? fallback)?.operatingState;
 
   @override
   Future<BenglePilotEvidence> read(De1Interface machine) async {
@@ -1431,5 +1441,264 @@ void main() {
       expect(readback.commitPrefix, isNull);
       expect(readback.dirty, isNull);
     });
+  });
+
+  group('interrupted installs', () {
+    Future<_FakeBengle> leaveTransferIntent(_Harness harness) async {
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      machine.failAfterGuard = StateError('link lost during the transfer');
+      final prepared = await _prepareFirstCandidate(client);
+      final outcome = await _confirmPrepared(client, prepared);
+      expect(outcome.status, FirmwareOnlineConfirmStatus.indeterminate);
+      final record = _recordFor(harness.store, '42');
+      expect(
+        (record as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
+      );
+      machine.failAfterGuard = null;
+      harness.clock.advance(const Duration(minutes: 5));
+      return machine;
+    }
+
+    Future<FirmwareManagedInstallClient> reconnect(
+      _Harness harness,
+      _FakeBengle machine,
+      BenglePilotEvidence evidence,
+    ) async {
+      machine.sessionId = 'session-b';
+      machine.generation++;
+      harness.reader.byMachine[machine] = evidence;
+      return _clientFor(harness.installer, machine);
+    }
+
+    test('a reconnect that reads the pinned build and clean source clears the '
+        'transfer intent', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = await leaveTransferIntent(harness);
+
+      final client = await reconnect(
+        harness,
+        machine,
+        _evidence(build: _candidateBuild, commit: _pinnedPrefix),
+      );
+      await _observe(client);
+
+      expect(_recordFor(harness.store, '42'), isA<FirmwareActivationMissing>());
+      final prepared = await _prepareFirstCandidate(client);
+      expect(
+        prepared.status,
+        FirmwareOnlinePreviewStatus.prepared,
+        reason: prepared.reason,
+      );
+    });
+
+    test('the pinned build read in the session of the failed transfer is not '
+        'proof', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = await leaveTransferIntent(harness);
+      final client = await _clientFor(harness.installer, machine);
+      harness.reader.byMachine[machine] = _evidence(
+        build: _candidateBuild,
+        commit: _pinnedPrefix,
+      );
+
+      final prepared = await _prepareFirstCandidate(client);
+
+      expect(prepared.status, FirmwareOnlinePreviewStatus.refused);
+      expect(prepared.reason, BenglePilotRefusal.pendingOperation);
+      expect(
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
+      );
+    });
+
+    test('an unknown build or a dirty source keeps the refusal and names the '
+        'recovery', () async {
+      for (final evidence in [
+        _evidence(build: _installedBuild, commit: _pinnedPrefix),
+        _evidence(build: _candidateBuild, commit: _pinnedPrefix, dirty: true),
+        _evidence(build: _candidateBuild, commit: '1234567'),
+      ]) {
+        final harness = _harness();
+        addTearDown(harness.close);
+        final machine = await leaveTransferIntent(harness);
+        final client = await reconnect(harness, machine, evidence);
+
+        final prepared = await _prepareFirstCandidate(client);
+
+        expect(prepared.status, FirmwareOnlinePreviewStatus.refused);
+        expect(prepared.reason, BenglePilotRefusal.pendingOperation);
+        final note = _readbackOf(client)?.note ?? '';
+        expect(note, contains('did not finish'));
+        expect(note, contains('build $_candidateBuild'));
+        expect(note, contains('Update from file'));
+        expect(
+          (_recordFor(
+            harness.store,
+            '42',
+          ) as FirmwareActivationFound).record.state,
+          FirmwareActivationState.transferIntent,
+        );
+      }
+    });
+
+    test('a completed local-file install on the same machine clears the '
+        'transfer intent', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = await leaveTransferIntent(harness);
+      final client = await reconnect(
+        harness,
+        machine,
+        _evidence(build: _installedBuild),
+      );
+
+      final local = (client as FirmwareManagedInstallLocalRecovery)
+          .startLocalInstall();
+      expect(local, isNotNull);
+      local!.completed();
+
+      expect(_recordFor(harness.store, '42'), isA<FirmwareActivationMissing>());
+      final prepared = await _prepareFirstCandidate(client);
+      expect(
+        prepared.status,
+        FirmwareOnlinePreviewStatus.prepared,
+        reason: prepared.reason,
+      );
+    });
+
+    test(
+      'a local-file install over a replaced session clears nothing',
+      () async {
+        final harness = _harness();
+        addTearDown(harness.close);
+        final machine = await leaveTransferIntent(harness);
+        final client = await reconnect(
+          harness,
+          machine,
+          _evidence(build: _installedBuild),
+        );
+
+        final local = (client as FirmwareManagedInstallLocalRecovery)
+            .startLocalInstall();
+        machine.sessionId = 'session-c';
+        local!.completed();
+
+        expect(
+          (_recordFor(
+            harness.store,
+            '42',
+          ) as FirmwareActivationFound).record.state,
+          FirmwareActivationState.transferIntent,
+        );
+      },
+    );
+
+    test('a local-file install never clears a staged record', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      final outcome = await _confirmPrepared(
+        client,
+        await _prepareFirstCandidate(client),
+      );
+      expect(outcome.status, FirmwareOnlineConfirmStatus.staged);
+
+      (client as FirmwareManagedInstallLocalRecovery)
+          .startLocalInstall()!
+          .completed();
+
+      expect(
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.staged,
+      );
+    });
+
+    test('a transfer that stops before the erase reports that the machine was '
+        'reached', () async {
+      final harness = _harness();
+      addTearDown(harness.close);
+      final machine = _FakeBengle(serialNumber: '42');
+      addTearDown(machine.dispose);
+      harness.reader.byMachine[machine] = _evidence();
+      await _connect(machine);
+      final client = await _clientFor(harness.installer, machine);
+      machine.failBeforeGuard = StateError('sleep request timed out');
+
+      final outcome = await _confirmPrepared(
+        client,
+        await _prepareFirstCandidate(client),
+      );
+
+      expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+      expect(machine.managedUploads, 1);
+      expect(machine.guardApprovals, 0);
+      expect(
+        (client as FirmwareManagedInstallDispatchReport)
+            .lastTransferReachedMachine,
+        isTrue,
+      );
+    });
+
+    test(
+      'a machine that left idle while the install was queued is refused with '
+      'nothing sent',
+      () async {
+        final harness = _harness();
+        addTearDown(harness.close);
+        final machine = _FakeBengle(serialNumber: '42');
+        addTearDown(machine.dispose);
+        harness.reader.byMachine[machine] = _evidence();
+        await _connect(machine);
+        final client = await _clientFor(harness.installer, machine);
+        final prepared = await _prepareFirstCandidate(client);
+        final ordinaryRelease = Completer<void>();
+        final ordinaryStarted = Completer<void>();
+        final ordinary = _controller.runDeviceWrite((_) async {
+          ordinaryStarted.complete();
+          await ordinaryRelease.future;
+        });
+        await ordinaryStarted.future;
+
+        final confirming = _confirmPrepared(client, prepared);
+        while (_controller.pendingDeviceWriteCount == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        harness.reader.byMachine[machine] = _evidence(
+          state: MachineState.espresso,
+        );
+        ordinaryRelease.complete();
+        await ordinary;
+        final outcome = await confirming;
+
+        expect(outcome.status, FirmwareOnlineConfirmStatus.notStarted);
+        expect(machine.managedUploads, 0);
+        expect(
+          (client as FirmwareManagedInstallDispatchReport)
+              .lastTransferReachedMachine,
+          isFalse,
+        );
+        expect(
+          _recordFor(harness.store, '42'),
+          isA<FirmwareActivationMissing>(),
+        );
+      },
+    );
   });
 }

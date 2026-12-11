@@ -78,6 +78,35 @@ final class _PreflightBlockingDe1 extends UnifiedDe1 {
   Future<void> beforeFirmwareUpload() => preflightBarrier.future;
 }
 
+final class _SleepReconnectDe1 extends UnifiedDe1 {
+  _SleepReconnectDe1({required FakeBleTransport transport})
+    : _fake = transport,
+      super(
+        transport: transport,
+        firmwareEraseTimeout: const Duration(milliseconds: 100),
+        firmwareVerificationTimeout: const Duration(milliseconds: 100),
+      );
+
+  final FakeBleTransport _fake;
+  var reconnectOnSleep = false;
+  var preflightCalls = 0;
+
+  @override
+  Future<void> requestState(MachineState newState) async {
+    await super.requestState(newState);
+    if (newState != MachineState.sleeping || !reconnectOnSleep) return;
+    reconnectOnSleep = false;
+    await onDisconnect();
+    _fake.queueOnConnectResponses(v13Model: 3, calFlowEst: 0);
+    await onConnect();
+  }
+
+  @override
+  Future<void> beforeFirmwareUpload() async {
+    preflightCalls++;
+  }
+}
+
 final class _ReportedSerialDe1 extends UnifiedDe1 {
   _ReportedSerialDe1({required super.transport, required this.reportedSerial})
     : super(
@@ -291,6 +320,42 @@ void main() {
       expect(_eraseWrites(cancelTransport), isEmpty);
       expect(_imageWrites(cancelTransport), isEmpty);
     });
+
+    test(
+      'a session change during the sleep request stops before the preflight',
+      () async {
+        final sleepTransport = FakeBleTransport();
+        addTearDown(sleepTransport.dispose);
+        sleepTransport.queueOnConnectResponses(v13Model: 3, calFlowEst: 0);
+        final machine = _SleepReconnectDe1(transport: sleepTransport);
+        await machine.onConnect();
+        sleepTransport.writes.clear();
+        sleepTransport.queueFirmwareMapResponse([0, 0, 0, 1, 0, 0, 0]);
+        machine.reconnectOnSleep = true;
+        var guardCalls = 0;
+
+        await expectLater(
+          machine.updateFirmwareManaged(
+            Uint8List(16),
+            onProgress: (_) {},
+            guard: (_) => guardCalls++,
+          ),
+          throwsA(
+            isA<FirmwareManagedPreEraseRejected>().having(
+              (error) => error.reason,
+              'reason',
+              FirmwareManagedPreEraseRejection.sessionMismatch,
+            ),
+          ),
+        );
+
+        expect(machine.preflightCalls, 0);
+        expect(guardCalls, 0);
+        expect(_eraseWrites(sleepTransport), isEmpty);
+        expect(_imageWrites(sleepTransport), isEmpty);
+        expect(machine.firmwareUpdateState, FirmwareUpdateState.idle);
+      },
+    );
 
     test('refuses a managed upload without an active session', () async {
       await de1.onDisconnect();

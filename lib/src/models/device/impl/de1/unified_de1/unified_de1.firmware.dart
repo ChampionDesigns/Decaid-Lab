@@ -65,8 +65,12 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
         'classification=$classification byteLength=${fwImage.length}',
       );
     }
+    final managedBoundary = managedEraseGuard == null
+        ? null
+        : managedFirmwareBoundary;
     await _runFirmwareStage('sleep', () => requestState(MachineState.sleeping));
     _throwIfFirmwareCancelled(cancelToken);
+    if (managedBoundary != null) _refuseChangedManagedSession(managedBoundary);
     await _runFirmwareStage('preflight', beforeFirmwareUpload);
     _throwIfFirmwareCancelled(cancelToken);
 
@@ -87,6 +91,21 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
         ),
       );
     });
+  }
+
+  void _refuseChangedManagedSession(FirmwareManagedEraseBoundary admitted) {
+    final current = managedFirmwareBoundary;
+    if (current != null &&
+        current.sessionId == admitted.sessionId &&
+        current.connectionGeneration == admitted.connectionGeneration &&
+        current.durableMachineId == admitted.durableMachineId) {
+      return;
+    }
+    _log.warning('firmware stage=sleep session changed; preflight not sent');
+    throw const FirmwareManagedPreEraseRejected(
+      FirmwareManagedPreEraseRejection.sessionMismatch,
+      'the transport session changed during the sleep request',
+    );
   }
 
   Future<void> _runFirmwareStage(
