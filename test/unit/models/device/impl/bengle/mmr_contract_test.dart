@@ -17,9 +17,9 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 
 /// The contract_version this registration table was written against.
 /// Bump deliberately, together with the enum updates the new contract needs.
-const int _expectedContractVersion = 6;
+const int _expectedContractVersion = 7;
 
-const int _expectedRegisterCount = 62;
+const int _expectedRegisterCount = 63;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -41,6 +41,7 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(MMRItem.cpuBoardModel, 'CPUBoardModel'),
   ContractEntry(MMRItem.v13Model, 'v13Model'),
   ContractEntry(MMRItem.cpuFirmwareBuild, 'CPUFirmwareBuild'),
+  ContractEntry(BengleMmr.firmwareSource, 'CPUFirmwareSHA'),
   ContractEntry(MMRItem.debugLen, 'DebugLen'),
   ContractEntry(MMRItem.debugBuffer, 'DebugBuffer'),
   ContractEntry(MMRItem.debugConfig, 'DebugConfig'),
