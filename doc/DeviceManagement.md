@@ -1750,6 +1750,17 @@ firmware update mode, but before the erase, the dialog says so. Leave the app
 idle for 60 seconds: the machine then leaves its update mode and goes to sleep.
 If it does not, power cycle the machine.
 
+An install that did not finish blocks the next install on that serial. The block
+clears in one of two ways:
+
+- Restart the machine and reconnect. If the machine runs the build and clean
+  source of the interrupted release, Decaid clears the block.
+- Install a firmware file with **Update from file**. When that upload completes
+  on the same connection, Decaid clears the block.
+
+A readback on the connection of the failed transfer does not clear the block,
+because the machine can still run its previous firmware there.
+
 ### Enable Detailed Logging
 
 Set log level in settings UI or SharedPreferences:

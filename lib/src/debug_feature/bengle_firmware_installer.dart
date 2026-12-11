@@ -56,6 +56,10 @@
 ///   sleep request. It is not a lock on the machine, so a state change after
 ///   that request is not detectable here; the guarded upload still refuses a
 ///   replaced connection, session or serial.
+/// * A transfer intent left by an interrupted install keeps refusing that serial
+///   until the machine is proven to hold known firmware: a readback of the
+///   pinned build and clean source on a session first seen after the intent was
+///   recorded, or a completed upload from file on the same connection.
 library;
 
 // ignore_for_file: prefer_initializing_formals
@@ -433,6 +437,19 @@ final class BengleFirmwareInstaller {
 
   DateTime _sessionFirstSeenAt(String sessionId) =>
       _sessionFirstSeen.putIfAbsent(sessionId, _clock);
+
+  bool _releaseIntent(FirmwareActivationRecord record) {
+    try {
+      _store.releaseTransferIntent(
+        operationId: record.operationId,
+        target: record.target,
+        pin: record.pin,
+      );
+      return true;
+    } on Object {
+      return false;
+    }
+  }
 }
 
 final class _BenglePilotBinding {
@@ -454,7 +471,8 @@ final class _BenglePilotClient
         FirmwareManagedInstallClient,
         FirmwareManagedInstallReadbackSource,
         FirmwareManagedInstallEarlyEntry,
-        FirmwareManagedInstallDispatchReport {
+        FirmwareManagedInstallDispatchReport,
+        FirmwareManagedInstallLocalRecovery {
   _BenglePilotClient({
     required BengleFirmwareInstaller installer,
     required De1Interface machine,
@@ -509,6 +527,24 @@ final class _BenglePilotClient
 
   @override
   bool get lastTransferReachedMachine => _session.reachedMachine;
+
+  @override
+  FirmwareManagedLocalInstall? startLocalInstall() {
+    final controller = _installer._controller;
+    if (!identical(controller.connectedDe1OrNull, _machine)) return null;
+    final capability = _machine is ManagedFirmwareUploadCapability
+        ? _machine as ManagedFirmwareUploadCapability
+        : null;
+    final boundary = capability?.managedFirmwareBoundary;
+    final serial = boundary?.durableMachineId;
+    if (capability == null || boundary == null || serial == null) return null;
+    return _BenglePilotLocalInstall(
+      client: this,
+      capability: capability,
+      boundary: boundary,
+      controllerGeneration: controller.connectionGeneration,
+    );
+  }
 
   @override
   FirmwareManagedInstallReadback? get readback {
@@ -860,7 +896,20 @@ final class _BenglePilotClient
         );
       case FirmwareActivationFound(:final record):
         if (record.state == FirmwareActivationState.verifiedActive) return null;
+        if (_releaseRecoveredIntent(record)) return null;
         _verified = null;
+        if (record.state == FirmwareActivationState.transferIntent) {
+          return _refuse(
+            BenglePilotRefusal.pendingOperation,
+            note:
+                'An earlier install on serial $serial did not finish, so the '
+                'firmware on the machine is not known. Restart the machine and '
+                'open this again: if it then runs build '
+                '${record.pin.expectedBuild} of ${record.pin.releaseTag}, this '
+                'clears. Otherwise install a firmware file with Update from '
+                'file, then open this again.',
+          );
+        }
         return _refuse(
           BenglePilotRefusal.pendingOperation,
           note:
@@ -869,6 +918,37 @@ final class _BenglePilotClient
               'again before starting another install.',
         );
     }
+  }
+
+  /// Releases the transfer intent of an earlier interrupted install when this
+  /// observation proves the machine runs that install's pinned firmware.
+  ///
+  /// The proof is a fresh readback of the pinned build and the clean seven
+  /// nibble source prefix, taken on a transport session that was first seen
+  /// after the intent was recorded. The machine then booted and answers with
+  /// exactly the firmware the interrupted install was for, so the intent no
+  /// longer describes a machine in an unknown state. A readback from the session
+  /// the transfer ran on is not proof, because the machine can still run its
+  /// previous image there.
+  bool _releaseRecoveredIntent(FirmwareActivationRecord record) {
+    if (record.state != FirmwareActivationState.transferIntent) return false;
+    final evidence = _evidence;
+    final boundary = _boundary;
+    final pinnedSource = record.pin.sourceCommit;
+    if (evidence == null ||
+        boundary == null ||
+        pinnedSource == null ||
+        pinnedSource.length < 7) {
+      return false;
+    }
+    if (evidence.installedBuild != record.pin.expectedBuild ||
+        evidence.sourceDirty != false ||
+        evidence.sourceCommit != pinnedSource.substring(0, 7)) {
+      return false;
+    }
+    final sessionSeenAt = _installer._sessionFirstSeenAt(boundary.sessionId);
+    if (!sessionSeenAt.isAfter(record.recordedAt)) return false;
+    return _installer._releaseIntent(record);
   }
 
   /// Reconciles durable staged evidence for this serial against the readback of
@@ -901,7 +981,10 @@ final class _BenglePilotClient
     }
     if (lookup is! FirmwareActivationFound) return;
     final record = lookup.record;
-    if (record.state == FirmwareActivationState.transferIntent) return;
+    if (record.state == FirmwareActivationState.transferIntent) {
+      _releaseRecoveredIntent(record);
+      return;
+    }
     final pinnedSource = record.pin.sourceCommit;
     if (pinnedSource == null || pinnedSource.length < 7) return;
     if (record.state == FirmwareActivationState.verifiedActive) {
@@ -1078,6 +1161,57 @@ final class _BenglePilotSession
       guard: guard,
       cancellation: cancellation,
     );
+  }
+}
+
+/// One local-file upload on the connection a client captured before it started.
+///
+/// A completed upload releases a transfer intent the store holds for that
+/// machine. The upload finished with the machine's own verification of a whole
+/// image, on the same connection and serial, so the earlier interrupted
+/// transfer no longer describes what the machine holds. A staged or verified
+/// record is never touched.
+final class _BenglePilotLocalInstall implements FirmwareManagedLocalInstall {
+  _BenglePilotLocalInstall({
+    required this.client,
+    required this.capability,
+    required this.boundary,
+    required this.controllerGeneration,
+  });
+
+  final _BenglePilotClient client;
+  final ManagedFirmwareUploadCapability capability;
+  final FirmwareManagedEraseBoundary boundary;
+  final int controllerGeneration;
+
+  @override
+  void completed() {
+    final installer = client._installer;
+    final controller = installer._controller;
+    final current = capability.managedFirmwareBoundary;
+    if (!identical(controller.connectedDe1OrNull, client._machine) ||
+        controller.connectionGeneration != controllerGeneration ||
+        current == null ||
+        current.sessionId != boundary.sessionId ||
+        current.connectionGeneration != boundary.connectionGeneration ||
+        current.durableMachineId != boundary.durableMachineId) {
+      return;
+    }
+    final FirmwareActivationLookup lookup;
+    try {
+      lookup = installer._store.readForTarget(
+        FirmwareActivationTarget(
+          family: benglePilotFamily,
+          model: benglePilotModel,
+          durableMachineId: boundary.durableMachineId,
+        ),
+      );
+    } on Object {
+      return;
+    }
+    if (lookup is! FirmwareActivationFound) return;
+    if (lookup.record.state != FirmwareActivationState.transferIntent) return;
+    installer._releaseIntent(lookup.record);
   }
 }
 

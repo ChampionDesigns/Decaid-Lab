@@ -156,6 +156,20 @@ abstract interface class FirmwareManagedInstallDispatchReport {
   bool get lastTransferReachedMachine;
 }
 
+/// One local-file firmware upload on the machine a client is bound to.
+abstract interface class FirmwareManagedLocalInstall {
+  /// Records that the local-file upload finished with a verified image. Call it
+  /// only after the upload completed without an error.
+  void completed();
+}
+
+/// A client that accepts a completed local-file upload as recovery evidence.
+abstract interface class FirmwareManagedInstallLocalRecovery {
+  /// Captures the bound machine connection before a local-file upload, or
+  /// returns null when this client is not connected to its machine now.
+  FirmwareManagedLocalInstall? startLocalInstall();
+}
+
 /// A client that establishes its own target from the first fresh observation.
 ///
 /// Such a client is offered before the machine has identified itself, so the
