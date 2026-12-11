@@ -217,7 +217,7 @@ jobs:
           test -L "$MOUNT/Applications"
           mkdir -p "$RUNNER_TEMP/Applications"
           cp -R "$MOUNT/Decaid Lab.app" "$RUNNER_TEMP/Applications/"
-          "$RUNNER_TEMP/Applications/Decaid Lab.app/Contents/MacOS/Decaid Lab" --print-storage-paths
+          "$RUNNER_TEMP/Applications/Decaid Lab.app/Contents/MacOS/Decaid Lab" --check-native-dependencies --print-storage-paths
 
       - uses: actions/upload-artifact@v7
         with:
