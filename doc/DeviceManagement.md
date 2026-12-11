@@ -154,9 +154,27 @@ Discovery services are responsible for scanning and creating device instances. E
     DE1 machines remain on `M`.
   - Missing observed data is temporarily unavailable; endpoints without a
     serial representation are unsupported. These are distinct errors.
-  - Notification liveness uses the existing snapshot watchdog and normal
-    `ConnectionManager` reconnect lifecycle. Serial has no separate keepalive
-    or reconnect loop.
+  - The firmware gives the app conversation to one wire at a time. A complete
+    line from another wire (BLE or the second USB port) takes it and drops
+    every serial subscription. `UnifiedDe1Transport` therefore sends `<+N>`
+    every 5 s while a serial session is connected; it takes the conversation
+    back, and the firmware replies with an immediate `[N]`.
+  - The transport resends every subscription (the `_serialConnect` set, plus
+    `<+S>` and `<-M>` after Bengle shot samples are enabled; never `<B>02`)
+    after a sign that the conversation was lost: an empty line, a newline
+    that ends a line torn more than 1 s earlier, or no frame for 7 s. The 7 s
+    limit is one keepalive period plus 2 s for the `[N]` reply, and it stays
+    below the 10 s snapshot watchdog. Any frame counts, not only `[N]`: a lost
+    conversation drops every subscription at once, and a DE1 that does not
+    answer `<+N>` with `[N]` still streams `[M]`. One event gives one
+    resubscribe; the first newline of a connect is ignored.
+  - The keepalive and the resubscribe stop at disconnect and do not run while
+    a firmware transfer holds the firmware gate
+    (`UnifiedDe1Transport.runWithoutSerialKeepalive`), because the firmware
+    then hears only the upload's wire.
+  - The snapshot watchdog and the normal `ConnectionManager` reconnect
+    lifecycle stay as the last resort when a resubscribe does not restore
+    the stream.
   - SensorBasket serial discovery accepts finite and non-finite values in all
     four telemetry slots and firmware whitespace variants. Invalid channel
     readings remain present as `null` in sensor snapshots; valid values and
