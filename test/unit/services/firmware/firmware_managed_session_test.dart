@@ -184,6 +184,7 @@ final class _VerifyingAcquirer implements FirmwareManagedPackageAcquirer {
 final class _ArmedDispatch {
   final Completer<void> ended = Completer<void>();
   FirmwareManagedPreEraseGuard? armed;
+  FirmwareManagedDispatchCheck? check;
   int dispatches = 0;
   int cancels = 0;
   int writes = 0;
@@ -192,9 +193,11 @@ final class _ArmedDispatch {
     Uint8List image, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) {
     dispatches++;
     armed = guard;
+    check = dispatchCheck;
     return FirmwareManagedUploadAdmission(
       done: ended.future,
       cancel: () => cancels++,
@@ -631,20 +634,30 @@ void main() {
           connectedDevice: connectedCapability,
           currentGeneration: () => controller.connectionGeneration,
           identityReader: identity,
-          dispatch: (image, {required onProgress, required guard}) {
-            final done = () async {
-              machine.transportGeneration++;
-              guard(machine.managedFirmwareBoundary!);
-              approvals++;
-            }();
-            return FirmwareManagedUploadAdmission(done: done, cancel: () {});
-          },
+          dispatch:
+              (
+                image, {
+                required onProgress,
+                required guard,
+                required dispatchCheck,
+              }) {
+                final done = () async {
+                  machine.transportGeneration++;
+                  guard(machine.managedFirmwareBoundary!);
+                  approvals++;
+                }();
+                return FirmwareManagedUploadAdmission(
+                  done: done,
+                  cancel: () {},
+                );
+              },
         );
         final package = (await acquirer.acquire(candidate: synthetic.candidate))
             .package!;
 
         final outcome = await session.transfer(
           package: package,
+          dispatchCheck: (_) {},
           guard: (_) => callerGuardCalls++,
         );
 
@@ -697,6 +710,7 @@ void main() {
 
       final replay = await session.transfer(
         package: proposal.package,
+        dispatchCheck: (_) {},
         guard: (_) {},
       );
 
@@ -723,6 +737,7 @@ void main() {
 
         final pending = session.transfer(
           package: package,
+          dispatchCheck: (_) {},
           guard: (_) => callerGuardCalls++,
         );
         expect(dispatch.dispatches, 1);
@@ -750,6 +765,64 @@ void main() {
     );
 
     test(
+      'its dispatch check runs the caller check, approves nothing and refuses '
+      'once cancelled',
+      () async {
+        var callerChecks = 0;
+        var callerGuardCalls = 0;
+        final dispatch = _ArmedDispatch();
+        final session = FirmwareManagedSessionAdapter.capture(
+          device: machine,
+          controllerGeneration: controller.connectionGeneration,
+          connectedDevice: connectedCapability,
+          currentGeneration: () => controller.connectionGeneration,
+          identityReader: identity,
+          dispatch: dispatch.call,
+        );
+        final package = (await acquirer.acquire(candidate: synthetic.candidate))
+            .package!;
+
+        final pending = session.transfer(
+          package: package,
+          dispatchCheck: (_) => callerChecks++,
+          guard: (_) => callerGuardCalls++,
+        );
+        dispatch.check!(machine.managedFirmwareBoundary!);
+        dispatch.check!(machine.managedFirmwareBoundary!);
+        expect(callerChecks, 2);
+        expect(callerGuardCalls, 0);
+
+        machine.sessionId = 'replaced-session';
+        expect(
+          () => dispatch.check!(machine.managedFirmwareBoundary!),
+          throwsA(
+            isA<FirmwareManagedPreEraseRejected>().having(
+              (error) => error.reason,
+              'reason',
+              FirmwareManagedPreEraseRejection.sessionMismatch,
+            ),
+          ),
+        );
+        session.cancel();
+        expect(
+          () => dispatch.check!(machine.managedFirmwareBoundary!),
+          throwsA(
+            isA<FirmwareManagedPreEraseRejected>().having(
+              (error) => error.reason,
+              'reason',
+              FirmwareManagedPreEraseRejection.cancelled,
+            ),
+          ),
+        );
+        expect(callerChecks, 2);
+        expect(dispatch.writes, 0);
+
+        dispatch.ended.complete();
+        await pending;
+      },
+    );
+
+    test(
       'never reports success from a transfer without its own approval',
       () async {
         var callerGuardCalls = 0;
@@ -767,6 +840,7 @@ void main() {
 
         final outcome = await session.transfer(
           package: package,
+          dispatchCheck: (_) {},
           guard: (_) => callerGuardCalls++,
         );
 
@@ -804,6 +878,7 @@ void main() {
 
       final pending = session.transfer(
         package: package,
+        dispatchCheck: (_) {},
         guard: (_) => callerGuardCalls++,
       );
 
@@ -848,6 +923,7 @@ void main() {
 
       final pending = session.transfer(
         package: package,
+        dispatchCheck: (_) {},
         guard: (_) => callerGuardCalls++,
       );
       dispatch.erase(machine.managedFirmwareBoundary!);

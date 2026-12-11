@@ -37,6 +37,7 @@ final class _ManagedFirmwareBinding {
     required this.boundary,
     required this.guard,
     required this.admittedGeneration,
+    required this.dispatchCheck,
     this.beforeStart,
   });
 
@@ -45,6 +46,7 @@ final class _ManagedFirmwareBinding {
   final FirmwareManagedPreEraseGuard guard;
   final int admittedGeneration;
   final void Function(De1Interface device)? beforeStart;
+  final FirmwareManagedDispatchCheck dispatchCheck;
 
   /// Whether this upload's own cancellation was already requested through its
   /// admission, so a second request cannot reach another upload.
@@ -927,12 +929,15 @@ class De1Controller {
   /// [beforeStart] runs at the front of the write queue, after every earlier
   /// write ended and immediately before the device receives its first state
   /// request. It refuses the upload by throwing, and then nothing is sent. The
-  /// same erase checks as the bound guard run after it, so a device write is
-  /// only started while the guard would still approve the erase.
+  /// same erase checks as the bound guard run after it, and then
+  /// [dispatchCheck], which runs the caller's guard checks without the
+  /// approval. So a device write is only started while the guard would still
+  /// approve the erase.
   FirmwareManagedUploadAdmission updateFirmwareManaged(
     Uint8List image, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     void Function()? onStart,
     void Function(De1Interface device)? beforeStart,
   }) {
@@ -949,6 +954,7 @@ class De1Controller {
       guard: guard,
       admittedGeneration: _connectionGeneration,
       beforeStart: beforeStart,
+      dispatchCheck: dispatchCheck,
     );
     final done = _startFirmwareUpload(
       image,
@@ -1115,6 +1121,7 @@ class De1Controller {
             managed,
             _managedUploadOn(device).managedFirmwareBoundary,
           );
+          managed.dispatchCheck(managed.boundary);
         }
         _firmwareUpdateStarted = true;
         _log.fine(

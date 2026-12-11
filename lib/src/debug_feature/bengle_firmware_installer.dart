@@ -53,9 +53,11 @@
 ///   staged rather than verified.
 /// * The operating-state check happens before the attempt is confirmed and
 ///   again at the front of the controller write queue, immediately before the
-///   sleep request. It is not a lock on the machine, so a state change after
-///   that request is not detectable here; the guarded upload still refuses a
-///   replaced connection, session or serial.
+///   sleep request. The managed apply checks its cancellation, its armed
+///   operation and its session there too, without the erase approval. It is
+///   not a lock on the machine, so a state change after that request is not
+///   detectable here; the guarded upload still refuses a replaced connection,
+///   session or serial.
 /// * A transfer intent left by an interrupted install keeps refusing that serial
 ///   until a completed upload from file on the same controller connection
 ///   proves what the machine holds. A firmware readback is never that proof:
@@ -1088,10 +1090,12 @@ final class _BenglePilotSession
     Uint8List image, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) => client._installer._controller.updateFirmwareManaged(
     image,
     onProgress: onProgress,
     guard: guard,
+    dispatchCheck: dispatchCheck,
     beforeStart: _refuseUnlessQuiescent,
     onStart: () => reachedMachine = true,
   );
@@ -1116,6 +1120,7 @@ final class _BenglePilotSession
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) {
     final current = adapter;
@@ -1125,6 +1130,7 @@ final class _BenglePilotSession
     return current.transfer(
       package: package,
       guard: guard,
+      dispatchCheck: dispatchCheck,
       cancellation: cancellation,
     );
   }

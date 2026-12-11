@@ -157,6 +157,7 @@ typedef FirmwareManagedUploadDispatch = FirmwareManagedUploadAdmission Function(
   Uint8List image, {
   required void Function(double progress) onProgress,
   required FirmwareManagedPreEraseGuard guard,
+  required FirmwareManagedDispatchCheck dispatchCheck,
 });
 
 /// Reads one captured machine connection and dispatches its managed upload.
@@ -274,6 +275,7 @@ final class FirmwareManagedSessionAdapter
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) async {
     if (_transferred) {
@@ -298,6 +300,10 @@ final class FirmwareManagedSessionAdapter
         package.copyImageBytes(),
         onProgress: _onProgress ?? (_) {},
         guard: _guarded(guard),
+        dispatchCheck: (boundary) {
+          _refuseUnapprovableErase(boundary);
+          dispatchCheck(boundary);
+        },
       );
       _admission = admission;
       if (_cancelRequested) admission.cancel();
@@ -360,33 +366,37 @@ final class FirmwareManagedSessionAdapter
 
   FirmwareManagedPreEraseGuard _guarded(FirmwareManagedPreEraseGuard guard) {
     return (boundary) {
-      if (_cancelRequested) {
-        throw const FirmwareManagedPreEraseRejected(
-          FirmwareManagedPreEraseRejection.cancelled,
-          'this managed session was cancelled before its erase was approved',
-        );
-      }
-      if (!_transferInFlight) {
-        throw const FirmwareManagedPreEraseRejected(
-          FirmwareManagedPreEraseRejection.notArmed,
-          'this managed session is no longer dispatching this erase',
-        );
-      }
-      if (_approved) {
-        throw const FirmwareManagedPreEraseRejected(
-          FirmwareManagedPreEraseRejection.alreadyApproved,
-          'this managed session already approved one erase',
-        );
-      }
-      if (_captureProblem() != null || !_sameBoundary(boundary, _boundary)) {
-        throw const FirmwareManagedPreEraseRejected(
-          FirmwareManagedPreEraseRejection.sessionMismatch,
-          'the captured machine connection is no longer bound to this erase',
-        );
-      }
+      _refuseUnapprovableErase(boundary);
       guard(boundary);
       _approved = true;
     };
+  }
+
+  void _refuseUnapprovableErase(FirmwareManagedEraseBoundary boundary) {
+    if (_cancelRequested) {
+      throw const FirmwareManagedPreEraseRejected(
+        FirmwareManagedPreEraseRejection.cancelled,
+        'this managed session was cancelled before its erase was approved',
+      );
+    }
+    if (!_transferInFlight) {
+      throw const FirmwareManagedPreEraseRejected(
+        FirmwareManagedPreEraseRejection.notArmed,
+        'this managed session is no longer dispatching this erase',
+      );
+    }
+    if (_approved) {
+      throw const FirmwareManagedPreEraseRejected(
+        FirmwareManagedPreEraseRejection.alreadyApproved,
+        'this managed session already approved one erase',
+      );
+    }
+    if (_captureProblem() != null || !_sameBoundary(boundary, _boundary)) {
+      throw const FirmwareManagedPreEraseRejected(
+        FirmwareManagedPreEraseRejection.sessionMismatch,
+        'the captured machine connection is no longer bound to this erase',
+      );
+    }
   }
 
   void _requireCapture() {
