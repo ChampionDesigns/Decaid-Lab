@@ -472,20 +472,28 @@ class UnifiedDe1Transport {
     );
   }
 
-  Future<void> _writeSerialSubscriptions(SerialTransport serial) async {
-    await serial.writeCommand("<+${Endpoint.stateInfo.representation}>");
-    await serial.writeCommand("<+${Endpoint.shotSample.representation}>");
-    await serial.writeCommand("<+${Endpoint.waterLevels.representation}>");
-    await serial.writeCommand("<+${Endpoint.shotSettings.representation}>");
-    await serial.writeCommand("<+${Endpoint.readFromMMR.representation}>");
-    await serial.writeCommand("<+${Endpoint.fwMapRequest.representation}>");
-    await serial.writeCommand("<+${Endpoint.calibration.representation}>");
+  Future<void> _writeSerialSubscriptions(
+    SerialTransport serial, {
+    bool Function()? stillWanted,
+  }) async {
+    Future<void> write(String command) async {
+      if (stillWanted != null && !stillWanted()) return;
+      await serial.writeCommand(command);
+    }
+
+    await write("<+${Endpoint.stateInfo.representation}>");
+    await write("<+${Endpoint.shotSample.representation}>");
+    await write("<+${Endpoint.waterLevels.representation}>");
+    await write("<+${Endpoint.shotSettings.representation}>");
+    await write("<+${Endpoint.readFromMMR.representation}>");
+    await write("<+${Endpoint.fwMapRequest.representation}>");
+    await write("<+${Endpoint.calibration.representation}>");
     // Bengle 0xA014 estimator stream. Serial-only and unconditional: the
     // serial parser has no missing-characteristic stall hazard, and a plain
     // DE1 or an older Bengle firmware simply never emits `[T]`. Deliberately
     // NOT subscribed over BLE. (0xA013 `<+S>` is no longer subscribed here --
     // upstream moved it into the gated subscribeBengleShotSample path.)
-    await serial.writeCommand("<+${Endpoint.estimator.representation}>");
+    await write("<+${Endpoint.estimator.representation}>");
   }
 
   Future<T> runWithoutSerialKeepalive<T>(Future<T> Function() operation) async {
@@ -570,11 +578,14 @@ class UnifiedDe1Transport {
     _serialLineSinceSubscribe = false;
     final serial = _transport as SerialTransport;
     Future<void> resubscribe() async {
-      await _writeSerialSubscriptions(serial);
-      if (_bengleShotSampleEnabled && _serialLivenessActive(generation)) {
+      bool stillWanted() => _serialLivenessActive(generation);
+      await _writeSerialSubscriptions(serial, stillWanted: stillWanted);
+      if (_bengleShotSampleEnabled && stillWanted()) {
         await serial.writeCommand(
           '<+${Endpoint.bengleShotSample.representation}>',
         );
+      }
+      if (_bengleShotSampleEnabled && stillWanted()) {
         await serial.writeCommand('<-${Endpoint.shotSample.representation}>');
       }
     }
@@ -818,6 +829,7 @@ class UnifiedDe1Transport {
       final Uint8List payload = hexToBytes(input.substring(3));
       final ByteData data = ByteData.sublistView(payload);
       _serialLastFrameAt = clock.now();
+      _serialLineSinceSubscribe = true;
       final representation = input[1];
       switch (representation) {
         case "M":

@@ -19,6 +19,17 @@ const _connectSubscriptions = [
 ];
 const _bengleSubscriptions = [..._connectSubscriptions, '<+S>', '<-M>'];
 
+class _PausableSerial extends OwnershipSerialTransport {
+  Completer<void>? gate;
+
+  @override
+  Future<void> writeCommand(String command) async {
+    final pending = gate;
+    if (pending != null) await pending.future;
+    await super.writeCommand(command);
+  }
+}
+
 int _keepalives(FakeSerialTransport serial) =>
     serial.writes.where((w) => w == '<+N>').length;
 
@@ -288,6 +299,60 @@ void main() {
           containsAll(['N', 'M', 'Q', 'K', 'E', 'I', 'R', 'T']),
         );
         close(async);
+      });
+    });
+  });
+
+  group('a resubscribe cut short', () {
+    for (final cut in ['disconnect', 'firmware hold']) {
+      test('stops its writes at a $cut', () {
+        fakeAsync((async) {
+          final serial = _PausableSerial();
+          final transport = UnifiedDe1Transport(transport: serial);
+          transport.connect();
+          async.flushMicrotasks();
+          serial.writes.clear();
+
+          serial.gate = Completer<void>();
+          serial.injectSerial('\n');
+          async.flushMicrotasks();
+          if (cut == 'disconnect') {
+            transport.disconnect();
+          } else {
+            transport.runWithoutSerialKeepalive(() => Completer<void>().future);
+          }
+          async.flushMicrotasks();
+          serial.gate!.complete();
+          serial.gate = null;
+          async.flushMicrotasks();
+
+          final plusAfterFirst = serial.writes
+              .skip(1)
+              .where((w) => w.startsWith('<+'));
+          expect(serial.writes.first, '<+N>');
+          expect(plusAfterFirst, isEmpty);
+          transport.dispose();
+          async.flushMicrotasks();
+        });
+      });
+    }
+
+    test('frames without a newline still arm the lone-newline check', () {
+      fakeAsync((async) {
+        final serial = OwnershipSerialTransport()..ignoreAppLines = true;
+        final transport = UnifiedDe1Transport(transport: serial);
+        transport.connect();
+        async.flushMicrotasks();
+        serial.writes.clear();
+
+        serial.injectSerial('[N]0200[Q]002a000c[N]0200');
+        async.elapse(const Duration(seconds: 2));
+        serial.injectSerial('\n');
+        async.flushMicrotasks();
+
+        expect(serial.writes, _connectSubscriptions);
+        transport.dispose();
+        async.flushMicrotasks();
       });
     });
   });
