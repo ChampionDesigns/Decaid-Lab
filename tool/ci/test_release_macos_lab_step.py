@@ -47,6 +47,13 @@ if [ "${1:-}" = "attach" ]; then
 fi
 '''
 
+PASS_THEN_FAIL_BINARY = """#!/usr/bin/env python3
+import sys
+
+print("Native dependency check passed: 0 serial port(s) enumerated")
+sys.exit(3)
+"""
+
 
 def build_lab_app(directory, framework=BUILT_FRAMEWORK):
     app = Path(directory) / "{}.app".format(APP_NAME)
@@ -68,10 +75,14 @@ class LabReleaseMacosStepTest(unittest.TestCase):
     def setUp(self):
         self.step = render(step_run_script(RELEASE_WORKFLOW.read_text(), LAB_STEP))
 
-    def run_step(self, directory, mode="pass", framework=BUILT_FRAMEWORK):
+    def run_step(
+        self, directory, mode="pass", framework=BUILT_FRAMEWORK, binary=None
+    ):
         case = Path(directory)
         stage = case / "stage"
-        build_lab_app(stage, framework=framework)
+        app = build_lab_app(stage, framework=framework)
+        if binary is not None:
+            (app / "Contents" / "MacOS" / APP_NAME).write_text(binary)
         bin_dir = case / "bin"
         bin_dir.mkdir()
         hdiutil = bin_dir / "hdiutil"
@@ -133,6 +144,7 @@ class LabReleaseMacosStepTest(unittest.TestCase):
                 record.exists(),
                 "a bundle without the bundled serial framework must not launch",
             )
+            self.assertIn("missing bundled serial framework", result.stderr)
             self.assertIn("hdiutil detach", calls.read_text())
 
     def test_fails_when_the_success_line_is_missing(self):
@@ -147,6 +159,15 @@ class LabReleaseMacosStepTest(unittest.TestCase):
             result, _, _, _ = self.run_step(directory, mode="fail")
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Native dependency check failed", result.stdout)
+
+    def test_fails_when_the_binary_exits_non_zero_after_the_success_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, _, _, _ = self.run_step(
+                directory,
+                binary=PASS_THEN_FAIL_BINARY,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Native dependency check passed:", result.stdout)
 
 
 if __name__ == "__main__":
