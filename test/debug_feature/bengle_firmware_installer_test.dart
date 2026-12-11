@@ -1475,7 +1475,7 @@ void main() {
       return _clientFor(harness.installer, machine);
     }
 
-    test('a reconnect that reads the pinned build and clean source clears the '
+    test('a reconnect that reads the pinned build and clean source keeps the '
         'transfer intent', () async {
       final harness = _harness();
       addTearDown(harness.close);
@@ -1488,12 +1488,26 @@ void main() {
       );
       await _observe(client);
 
-      expect(_recordFor(harness.store, '42'), isA<FirmwareActivationMissing>());
-      final prepared = await _prepareFirstCandidate(client);
       expect(
-        prepared.status,
-        FirmwareOnlinePreviewStatus.prepared,
-        reason: prepared.reason,
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
+      );
+      final prepared = await _prepareFirstCandidate(client);
+      expect(prepared.status, FirmwareOnlinePreviewStatus.refused);
+      expect(prepared.reason, BenglePilotRefusal.pendingOperation);
+      final note = _readbackOf(client)?.note ?? '';
+      expect(note, contains('Restart the machine'));
+      expect(note, contains('while Decaid is connected to this machine'));
+      expect(note, contains('Update from file'));
+      expect(
+        (_recordFor(
+          harness.store,
+          '42',
+        ) as FirmwareActivationFound).record.state,
+        FirmwareActivationState.transferIntent,
       );
     });
 
@@ -1539,7 +1553,7 @@ void main() {
         expect(prepared.reason, BenglePilotRefusal.pendingOperation);
         final note = _readbackOf(client)?.note ?? '';
         expect(note, contains('did not finish'));
-        expect(note, contains('build $_candidateBuild'));
+        expect(note, isNot(contains('this clears')));
         expect(note, contains('Update from file'));
         expect(
           (_recordFor(
