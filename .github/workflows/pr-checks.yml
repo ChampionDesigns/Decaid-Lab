@@ -14,6 +14,14 @@ permissions:
   pull-requests: read
 
 jobs:
+  contribution-policy:
+    name: Contribution policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Report that this fork has no contribution policy check
+        run: echo "This fork has no issue-first contribution policy check."
+
   changes:
     name: Detect relevant changes
     runs-on: ubuntu-latest
