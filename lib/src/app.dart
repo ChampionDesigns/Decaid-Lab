@@ -68,10 +68,13 @@ import 'package:reaprime/src/account/account_page.dart';
 import 'package:reaprime/src/settings/data_management_page.dart';
 import 'package:reaprime/src/settings/device_management_page.dart';
 import 'package:reaprime/src/settings/advanced_page.dart';
+import 'package:reaprime/src/settings/firmware_release_check_section.dart';
 import 'package:reaprime/src/settings/plugins_settings_view.dart';
 import 'package:reaprime/src/skin_selector/skin_selector_page.dart';
 
 import 'debug_feature/debug_item_details_view.dart';
+import 'debug_feature/firmware_managed_install.dart';
+import 'services/firmware/firmware_release_manifest.dart';
 
 import 'debug_feature/debug_item_list_view.dart';
 import 'settings/feature_flags.dart';
@@ -277,6 +280,8 @@ class MyApp extends StatefulWidget {
     required this.scanStateGuardian,
     this.sensorController,
     this.updateCheckService,
+    this.firmwareReleaseCheck,
+    this.firmwareInstallBinding,
     this.macosUpdater,
     this.beanStorage,
     this.grinderStorage,
@@ -312,6 +317,8 @@ class MyApp extends StatefulWidget {
   final ConnectionManager connectionManager;
   final ScanStateGuardian scanStateGuardian;
   final UpdateCheckService? updateCheckService;
+  final FirmwareReleaseCheckRequest? firmwareReleaseCheck;
+  final FirmwareManagedInstallBindingBuilder? firmwareInstallBinding;
   final MacOSUpdater? macosUpdater;
   final BeanStorageService? beanStorage;
   final GrinderStorageService? grinderStorage;
@@ -559,6 +566,12 @@ class _MyAppState extends State<MyApp> {
                         return De1DebugView(
                           machine: device,
                           de1Controller: widget.de1Controller,
+                          managedInstall: widget.firmwareInstallBinding?.call(
+                            device,
+                            FirmwareReleaseChannel.stable,
+                          ),
+                          managedBetaInstall: widget.firmwareInstallBinding
+                              ?.call(device, FirmwareReleaseChannel.nightly),
                         );
                       }
                       if (device is Scale) {
@@ -581,6 +594,7 @@ class _MyAppState extends State<MyApp> {
                       return DebugItemListView(
                         controller: widget.deviceController,
                         de1Controller: widget.de1Controller,
+                        managedInstall: widget.firmwareInstallBinding,
                       );
                     case RealtimeShotFeature.routeName:
                       final args = routeSettings.arguments;
@@ -714,6 +728,7 @@ class _MyAppState extends State<MyApp> {
                       return AdvancedPage(
                         controller: widget.settingsController,
                         credentials: widget.credentials,
+                        firmwareReleaseCheck: widget.firmwareReleaseCheck,
                       );
                     case AccountPage.routeName:
                       if (widget.decentAccountService == null) {

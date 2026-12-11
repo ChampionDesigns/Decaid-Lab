@@ -364,6 +364,45 @@ because recovery was waiting for its backoff timer; the existing backoff can
 reach 60 seconds. No improved hardware timing is claimed until the rebased path
 is measured on Android hardware.
 
+### macOS native serial failure containment
+
+On macOS only, `SerialServiceDesktop` separates three states for its own backend:
+
+- **Healthy:** port enumeration succeeds, the periodic reconcile timer runs and
+discovery behaves as on every other desktop platform.
+- **Transient:** an enumeration, device or port error (for example a busy or
+  removed port) leaves the backend enabled. `initialize()` keeps its existing
+  contract of rethrowing to `DeviceController`, which records a per-service
+  initialization failure and can retry. A periodic scan reports its handled
+  failure as nonfatal and keeps its timer.
+- **Unavailable for this process:** only a confirmed native serial dependency
+  load or symbol resolution failure counts as permanent, including a lazy lookup
+  during port creation or metadata discovery after successful enumeration. The
+  backend then stops enumerating, cancels its periodic timer and reports the
+  handled failure once. Later `initialize()`, scan and quick-connect calls return
+  without throwing or reporting the failure again.
+
+Anything that is not a confirmed native dependency diagnostic — including an
+`ArgumentError` about an unrelated library — stays transient, so the
+containment cannot hide ordinary serial failures. Other discovery backends,
+their retries and the fatal top-level framework report path are unchanged.
+Other desktop platforms retain their existing handling of native failures.
+
+The handled report travels through the ordinary root-logger record path
+(`forwardLogRecordToTelemetry`), which appends the scrubbed line to the log
+buffer, applies the existing forwarded/transient filters and per-message
+throttle, and records the error as nonfatal with its diagnostic context. No
+other handler's severity changes.
+
+Because a disabled backend returns from `initialize()` instead of failing,
+`DeviceController` cannot use initialization success as evidence that it is
+serving. `SerialServiceDesktop.discoveryAvailable` is read-only, and the
+production startup-relevance predicate used by `main()` treats an unavailable
+desktop serial backend as not relevant. A startup whose only other relevant
+backend failed therefore still blocks and surfaces its failure instead of
+reporting a ready device layer, while the same startup with a working second
+backend proceeds normally.
+
 ---
 
 ## Device Controller
@@ -892,7 +931,7 @@ Settings changes need no restart and apply on the next transition or graceful
 exit; they do not reverse a power action already taken while sleeping. Firmware
 auto-sleep and operating-system force stops remain outside these guarantees.
 
-Decent Scale sleep is capability-gated but never intentionally disconnects a healthy link. After a connection is confirmed the scale runs an unawaited profile negotiation: the canonical LED ON/status command (`0A 01`, heartbeat byte `00`) followed by the HDS `0x22` voltage probe. Only a valid `0x22` response promotes the connection to Half Decent Scale capabilities (extended commands and power off). `displayOff` sends the shared `0A 00` display-off command and keeps the connection for unknown, original and pre-modern HDS scales; proven HDS SoftSleep (`0A 04`) is attempted first and falls back to `0A 00` on failure. Wake restores the same connection (`0A 01`, or `0A 04 00` then `0A 01` after SoftSleep). Decent Scale no longer advertises `DisconnectToSleepScale`, so `De1StateManager` does not mark it sleeping on machine sleep. Power-off is withheld unless the profile proves support. Capabilities are re-confirmed on every physical connection and are discarded if a response arrives after a reconnect.
+Decent Scale sleep is capability-gated but never intentionally disconnects a healthy link. After a connection is confirmed the scale runs an unawaited profile negotiation: the canonical LED ON/status command (`0A 01`, heartbeat byte `00`) followed by the HDS `0x22` voltage probe. Only a valid `0x22` response promotes the connection to Half Decent Scale capabilities (extended commands and power off). `displayOff` sends the shared `0A 00` display-off command and keeps the connection for unknown, original and pre-modern HDS scales; proven HDS SoftSleep (`0A 04`) is attempted first and falls back to `0A 00` on failure. Wake restores the same connection (`0A 01`, or `0A 04 00` then `0A 01` after SoftSleep). Decent Scale no longer advertises `DisconnectToSleepScale`, so `De1StateManager` does not mark it sleeping on machine sleep. Power-off is withheld unless the profile proves support. Capabilities are re-confirmed on every physical connection and are discarded if a response arrives after a reconnect. The reported device name follows the same negotiation: a promoted connection reports `Half Decent Scale`, and an unknown or original identity reports `Decent Scale`. Because negotiation finishes after the connected event, a late promotion emits a `DeviceNameChangeCapable.nameChanges` event and `/ws/v1/devices` pushes a fresh snapshot with the same device ID and state; repeated HDS or weight frames do not. Remembered-device records capture the name at the connected event, so a scale promoted later stays stored as `Decent Scale`. Discovery and remembered-device matching still key on the advertised BLE name, which both products share as `Decent Scale`.
 
 **Connection Flow:**
 ```dart
@@ -1664,6 +1703,25 @@ final stateManager = De1StateManager(
 ---
 
 ## Debugging Tips
+
+### Install published Bengle firmware
+
+Connect a compatible Bengle over USB or Bluetooth, then open Machine Debug.
+**Check stable firmware** opens the stable release dialog. Use **Check beta firmware**
+for prereleases. **Update from file** opens the local file picker.
+New releases in a supported format do not require a new Decaid build.
+
+1. Select the release and choose **Prepare install** to download and verify it.
+2. Check the machine serial and proposed build. Read and acknowledge any warnings
+   before choosing **Install now**. If you are unsure about compatibility, contact
+   Decent support before continuing. Reinstalling the current build or installing
+   an older build requires acknowledging the corresponding warning.
+3. Wait for **Firmware staged** before restarting the Bengle. After restarting,
+   reconnect and check the running build in Machine Debug.
+
+If the install outcome is unknown, firmware may have been erased or only
+partially written. Check the machine before retrying. If the update fails or you
+cannot confirm the running build, contact Decent support for recovery guidance.
 
 ### Enable Detailed Logging
 
