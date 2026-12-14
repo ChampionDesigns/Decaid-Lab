@@ -296,18 +296,40 @@ void main() {
       expect(bengle.latestPistonPurgeStatus, isNull);
     });
 
-    test('a dispose during the first read leaves no monitor', () async {
-      final (bengle, connecting) = await connectHoldingFirstRead();
-      await bengle.dispose();
-      answerPurgeRead(_purgeNeeded);
-      await connecting;
-      await transport.completeNativeShapeConnectRead();
-      transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
+    test(
+      'a dispose during the first read leaves no monitor (dispose stop)',
+      () async {
+        final (bengle, connecting) = await connectHoldingFirstRead();
+        await bengle.dispose();
+        answerPurgeRead(_purgeNeeded);
+        await connecting;
+        await transport.completeNativeShapeConnectRead();
+        transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        expect(bengle.pistonPurgeMonitorRunning, isFalse);
+        expect(_mmrReads(transport, MMRItem.pumpPurgeStatus), hasLength(1));
+        expect(bengle.latestPistonPurgeStatus, isNull);
+      },
+    );
+
+    test('a stop while a restart stops the old monitor wins', () async {
+      final bengle = await connectBengle(
+        featureCaps: 0x3,
+        purgeStatusWords: List.filled(10, _purgeNeeded),
+        pollInterval: const Duration(milliseconds: 20),
+      );
+      expect(bengle.pistonPurgeMonitorRunning, isTrue);
+      // ignore: invalid_use_of_protected_member
+      final restarting = bengle.startPistonPurgeMonitor();
+      // ignore: invalid_use_of_protected_member
+      await bengle.stopPistonPurgeMonitor();
+      await restarting;
+      final afterStop = _mmrReads(transport, MMRItem.pumpPurgeStatus).length;
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
       expect(bengle.pistonPurgeMonitorRunning, isFalse);
-      expect(_mmrReads(transport, MMRItem.pumpPurgeStatus), hasLength(1));
-      expect(bengle.latestPistonPurgeStatus, isNull);
+      expect(_mmrReads(transport, MMRItem.pumpPurgeStatus).length, afterStop);
     });
 
     test('a failed read keeps the last status and does not throw', () async {

@@ -65,9 +65,11 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
 
   @protected
   Future<void> startPistonPurgeMonitor() async {
+    final generation = _purgeMonitorGeneration + 1;
     await stopPistonPurgeMonitor();
-    if (!_pistonPurgeSupported) return;
-    final generation = _purgeMonitorGeneration;
+    if (!_pistonPurgeSupported || generation != _purgeMonitorGeneration) {
+      return;
+    }
     _lastPurgeStateKey = _purgeStateKey(_transport.latestStateInfo);
     await _readPurgeStatus();
     if (generation != _purgeMonitorGeneration) return;
