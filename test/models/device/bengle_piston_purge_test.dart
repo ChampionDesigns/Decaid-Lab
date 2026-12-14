@@ -252,6 +252,64 @@ void main() {
       );
     });
 
+    Future<(Bengle, Future<void>)> connectHoldingFirstRead() async {
+      final bengle = Bengle(
+        transport: transport,
+        pistonPurgeStatusPollInterval: const Duration(milliseconds: 20),
+      );
+      transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x3);
+      transport.queuePaletteHydrationResponses();
+      final connecting = bengle.onConnect();
+      for (var i = 0; i < 500; i++) {
+        if (_mmrReads(transport, MMRItem.pumpPurgeStatus).isNotEmpty) break;
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(_mmrReads(transport, MMRItem.pumpPurgeStatus), hasLength(1));
+      return (bengle, connecting);
+    }
+
+    void answerPurgeRead(int word) {
+      final address = MMRItem.pumpPurgeStatus.address;
+      final reply = ByteData(20)
+        ..setUint8(0, 0x04)
+        ..setUint8(1, address >> 16 & 0xFF)
+        ..setUint8(2, address >> 8 & 0xFF)
+        ..setUint8(3, address & 0xFF)
+        ..setInt32(4, word, Endian.little);
+      transport.emitNotification(
+        Endpoint.readFromMMR,
+        reply.buffer.asUint8List(),
+      );
+    }
+
+    test('a disconnect during the first read leaves no monitor', () async {
+      final (bengle, connecting) = await connectHoldingFirstRead();
+      await bengle.onDisconnect();
+      answerPurgeRead(_purgeNeeded);
+      await connecting;
+      await transport.completeNativeShapeConnectRead();
+      transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(bengle.pistonPurgeMonitorRunning, isFalse);
+      expect(_mmrReads(transport, MMRItem.pumpPurgeStatus), hasLength(1));
+      expect(bengle.latestPistonPurgeStatus, isNull);
+    });
+
+    test('a dispose during the first read leaves no monitor', () async {
+      final (bengle, connecting) = await connectHoldingFirstRead();
+      await bengle.dispose();
+      answerPurgeRead(_purgeNeeded);
+      await connecting;
+      await transport.completeNativeShapeConnectRead();
+      transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(bengle.pistonPurgeMonitorRunning, isFalse);
+      expect(_mmrReads(transport, MMRItem.pumpPurgeStatus), hasLength(1));
+      expect(bengle.latestPistonPurgeStatus, isNull);
+    });
+
     test('a failed read keeps the last status and does not throw', () async {
       final bengle = await connectBengle(featureCaps: 0x3);
       final before = bengle.latestPistonPurgeStatus;

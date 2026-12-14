@@ -14,6 +14,7 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
   int? _lastPurgeStateKey;
   bool _purgeReadInFlight = false;
   bool _purgeReadAgain = false;
+  int _purgeMonitorGeneration = 0;
 
   Duration get pistonPurgeStatusPollInterval;
 
@@ -25,6 +26,10 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
 
   @override
   Stream<PistonPurgeStatus?> get pistonPurgeStatus => _pistonPurgeStatus.stream;
+
+  @visibleForTesting
+  bool get pistonPurgeMonitorRunning =>
+      _purgePollTimer != null || _purgeStateSub != null;
 
   @override
   @protected
@@ -62,8 +67,10 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
   Future<void> startPistonPurgeMonitor() async {
     await stopPistonPurgeMonitor();
     if (!_pistonPurgeSupported) return;
+    final generation = _purgeMonitorGeneration;
     _lastPurgeStateKey = _purgeStateKey(_transport.latestStateInfo);
     await _readPurgeStatus();
+    if (generation != _purgeMonitorGeneration) return;
     _purgeStateSub = _transport.state.listen(_onPurgeStateFrame);
     _purgePollTimer = Timer.periodic(
       pistonPurgeStatusPollInterval,
@@ -73,6 +80,7 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
 
   @protected
   Future<void> stopPistonPurgeMonitor() async {
+    _purgeMonitorGeneration++;
     _purgePollTimer?.cancel();
     _purgePollTimer = null;
     await _purgeStateSub?.cancel();
@@ -131,6 +139,7 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
   }
 
   Future<void> _readPurgeStatusOnce() async {
+    final generation = _purgeMonitorGeneration;
     final word =
         await _mmrRead(
               MMRItem.pumpPurgeStatus,
@@ -143,7 +152,7 @@ mixin PistonPurgeCapability on UnifiedDe1 implements PistonPurgeInterface {
               return null;
             })
             .timeout(_readOuterTimeout, onTimeout: () => null);
-    if (word == null) return;
+    if (word == null || generation != _purgeMonitorGeneration) return;
     final status = PistonPurgeStatus.fromWord(word);
     if (!_pistonPurgeStatus.isClosed && status != _pistonPurgeStatus.value) {
       _pistonPurgeStatus.add(status);
