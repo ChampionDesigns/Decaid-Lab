@@ -8123,9 +8123,9 @@ components:
         supported:
           type: boolean
         status:
-          oneOf:
+          allOf:
             - $ref: "#/components/schemas/PistonPurgeStatus"
-            - type: "null"
+          nullable: true
     PistonPurgeStatus:
       type: object
       required:
@@ -8154,7 +8154,8 @@ components:
         causeCode:
           type: integer
         stage:
-          type: [string, "null"]
+          type: string
+          nullable: true
           description: >-
             Byte 2 is the stage + 1. Null when no purge runs (byte 2 is 0).
             Otherwise `check`, `open`, `fill`, `fast`, `bottom`,

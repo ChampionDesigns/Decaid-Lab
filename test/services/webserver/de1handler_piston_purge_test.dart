@@ -14,6 +14,7 @@ import 'package:reaprime/src/settings/settings_controller.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_plus/shelf_plus.dart';
 import 'package:web_socket_channel/io.dart';
+import 'package:yaml/yaml.dart';
 
 import '../../helpers/fake_ble_transport.dart';
 import '../../helpers/mock_device_discovery_service.dart';
@@ -213,6 +214,54 @@ void main() {
       final frames = await open();
       final first = await frames.first.timeout(const Duration(seconds: 2));
       expect(first, {'supported': false, 'status': null});
+    });
+  });
+
+  group('rest_v1.yml Piston Purge schemas', () {
+    late YamlMap schemas;
+
+    setUp(() {
+      final spec = loadYaml(
+        File('assets/api/rest_v1.yml').readAsStringSync(),
+      ) as YamlMap;
+      schemas = (spec['components'] as YamlMap)['schemas'] as YamlMap;
+    });
+
+    YamlMap property(String schema, String name) =>
+        ((schemas[schema] as YamlMap)['properties'] as YamlMap)[name]
+            as YamlMap;
+
+    test('status is a nullable PistonPurgeStatus in OpenAPI 3.0 form', () {
+      final status = property('PistonPurgeState', 'status');
+      expect(status['nullable'], isTrue);
+      expect(status['oneOf'], isNull);
+      expect((status['allOf'] as YamlList).single, {
+        r'$ref': '#/components/schemas/PistonPurgeStatus',
+      });
+    });
+
+    test('stage is a nullable string in OpenAPI 3.0 form', () {
+      final stage = property('PistonPurgeStatus', 'stage');
+      expect(stage['type'], 'string');
+      expect(stage['nullable'], isTrue);
+    });
+
+    test('no schema in the file uses a type list or the null type', () {
+      final offending = <String>[];
+      void visit(Object? node, String path) {
+        if (node is YamlMap) {
+          final type = node['type'];
+          if (type is YamlList || type == 'null') offending.add(path);
+          node.forEach((k, v) => visit(v, '$path/$k'));
+        } else if (node is YamlList) {
+          for (var i = 0; i < node.length; i++) {
+            visit(node[i], '$path/$i');
+          }
+        }
+      }
+
+      visit(loadYaml(File('assets/api/rest_v1.yml').readAsStringSync()), '');
+      expect(offending, isEmpty);
     });
   });
 }
