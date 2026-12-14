@@ -528,6 +528,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineStateError"
+        "409":
+          description: >-
+            `pistonPurge` was requested, but the connected machine does not
+            support Piston Purge. Nothing is sent to the machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PistonPurgeUnsupportedError"
         "503":
           description: Machine write queue is full for non-idle state changes
   /api/v1/machine/profile:
@@ -611,6 +619,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MachineCapabilities"
+  /api/v1/machine/pistonPurge:
+    get:
+      summary: Get Piston Purge support and status
+      description: |
+        Returns whether the connected machine supports Piston Purge and
+        the last decoded PumpPurgeStatus. The response comes from the
+        app's cache; it does not read the machine.
+      tags: [Machine]
+      responses:
+        "200":
+          description: Piston Purge support and status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PistonPurgeState"
+        "500":
+          description: No machine is connected
+    post:
+      summary: Request a Piston Purge
+      description: |
+        Sends the state request 0x17 (PistonPurge) to the machine. The
+        response says only that the request went out. Follow the machine
+        state, the substate and `/ws/v1/machine/pistonPurge` to see the
+        purge run. To stop a purge, request the `idle` state. The same
+        request is also `PUT /api/v1/machine/state/pistonPurge`.
+      tags: [Machine]
+      responses:
+        "202":
+          description: The request went out to the machine
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestSent]
+                properties:
+                  requestSent:
+                    type: boolean
+                    enum: [true]
+        "409":
+          description: >-
+            The connected machine does not support Piston Purge. Nothing is
+            sent to the machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PistonPurgeUnsupportedError"
+        "500":
+          description: No machine is connected, or the write failed
+        "503":
+          description: Machine write queue is full
   /api/v1/machine/cupWarmer:
     get:
       summary: Get cup-warmer state
@@ -8050,6 +8108,92 @@ components:
             refillKit: true
             voltage: 220
 
+    PistonPurgeState:
+      type: object
+      required: [supported, status]
+      description: |
+        Piston Purge support and the last decoded PumpPurgeStatus. Only a
+        Bengle whose FeatureCaps register has bit 1 (0x2) set supports it;
+        a DE1, or a Bengle whose firmware does not set the bit, gives
+        `supported: false` and `status: null`. The app reads the status
+        at connect, after each Idle or Busy state or substate change, and
+        every 30 s while the machine is Idle or Busy. A failed read keeps
+        the last status. `status` is null until the first read succeeds.
+      properties:
+        supported:
+          type: boolean
+        status:
+          oneOf:
+            - $ref: "#/components/schemas/PistonPurgeStatus"
+            - type: "null"
+    PistonPurgeStatus:
+      type: object
+      required:
+        [
+          purgeRequired,
+          cause,
+          causeCode,
+          stage,
+          stageCode,
+          lastResult,
+          lastResultCode,
+          raw,
+        ]
+      description: |
+        The decoded PumpPurgeStatus word. An unknown code decodes to the
+        name `unknown (<code>)`.
+      properties:
+        purgeRequired:
+          type: boolean
+          description: Byte 0. True when the pump needs a Piston Purge.
+        cause:
+          type: string
+          description: >-
+            Byte 1: `none`, `transport`, `reserved` (codes 2 and 3),
+            `service`, `readError`, or `unknown (<code>)`.
+        causeCode:
+          type: integer
+        stage:
+          type: [string, "null"]
+          description: >-
+            Byte 2 is the stage + 1. Null when no purge runs (byte 2 is 0).
+            Otherwise `check`, `open`, `fill`, `fast`, `bottom`,
+            `retractM1`, `walkM1`, `seatM1`, `retractM2`, `walkM2`,
+            `seatM2`, `retractSlow`, `flush`, `done`, or `unknown (<code>)`.
+        stageCode:
+          type: integer
+        lastResult:
+          type: string
+          description: >-
+            Byte 3, the result of the last purge: `none`, `done`,
+            `timeLimit`, `stopped`, `interrupted`, `needsSetup`, `notReady`,
+            `oldFirmware`, `stepFailed`, `overPressure`, `outletBlocked`,
+            `sensorFault`, `lowWater`, `pumpFault`, or `unknown (<code>)`.
+            Only `done` with `purgeRequired: false` is a success.
+        lastResultCode:
+          type: integer
+        raw:
+          type: integer
+          description: The register word as an unsigned 32-bit value.
+      example:
+        purgeRequired: true
+        cause: transport
+        causeCode: 1
+        stage: null
+        stageCode: 0
+        lastResult: none
+        lastResultCode: 0
+        raw: 257
+    PistonPurgeUnsupportedError:
+      type: object
+      required: [error, type]
+      properties:
+        error:
+          type: string
+          example: pistonPurge not supported by the connected machine
+        type:
+          type: string
+          enum: [piston_purge_unsupported]
     MachineCapabilities:
       type: object
       required: [capabilities]
@@ -8063,8 +8207,10 @@ components:
             `stopAtWeight` (autonomous in-FW stop-at-weight driven by the
             integrated scale; the app reflects
             `WorkflowContext.targetYield` into the SAW MMR), `ledStrip`,
-            `scaleCalibration`, `preheat` and `wakeSchedule`. Note: the
-            milk-probe scaffolding lives in `/sensors`, not here.
+            `scaleCalibration`, `preheat` and `wakeSchedule`. A Bengle
+            whose firmware sets FeatureCaps bit 1 also returns
+            `pistonPurge`. Note: the milk-probe scaffolding lives in
+            `/sensors`, not here.
           items:
             type: string
             enum:
@@ -8075,6 +8221,7 @@ components:
               - scaleCalibration
               - preheat
               - wakeSchedule
+              - pistonPurge
           example:
             - cupWarmer
             - integratedScale
@@ -8377,6 +8524,7 @@ components:
           needsWater,
           error,
           fwUpgrade,
+          pistonPurge,
         ]
       example: espresso
     MachineSubstate:
@@ -8419,6 +8567,21 @@ components:
           errorFrontSwitchOff,
           errorPumpFault,
           errorPumpSilent,
+          pumpPurgeNeeded,
+          pistonPurgeCheck,
+          pistonPurgeOpen,
+          pistonPurgeFill,
+          pistonPurgeFast,
+          pistonPurgeBottom,
+          pistonPurgeRetractM1,
+          pistonPurgeWalkM1,
+          pistonPurgeSeatM1,
+          pistonPurgeRetractM2,
+          pistonPurgeWalkM2,
+          pistonPurgeSeatM2,
+          pistonPurgeRetractSlow,
+          pistonPurgeFlush,
+          pistonPurgeDone,
         ]
       example: preparingForShot
     Profile:

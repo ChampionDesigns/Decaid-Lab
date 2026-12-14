@@ -58,6 +58,7 @@ class De1Handler {
             'wakeSchedule',
           ]);
         }
+        if (_pistonPurgeSupported(de1)) caps.add('pistonPurge');
         return jsonOk({'capabilities': caps});
       });
     });
@@ -195,6 +196,23 @@ class De1Handler {
         return jsonOk({'status': 'accepted'});
       });
     });
+
+    app.get('/api/v1/machine/pistonPurge', (Request _) async {
+      return withDe1((de1) async => jsonOk(_pistonPurgeJson(de1)));
+    });
+
+    app.post('/api/v1/machine/pistonPurge', (Request _) async {
+      return withDe1((de1) async {
+        if (!_pistonPurgeSupported(de1)) return _pistonPurgeUnsupported();
+        await _controller.requestMachineState(MachineState.pistonPurge);
+        return jsonAccepted({'requestSent': true});
+      });
+    });
+
+    app.get(
+      '/ws/v1/machine/pistonPurge',
+      admittedWebSocketHandler(_handlePistonPurge),
+    );
 
     app.get(
       '/ws/v1/machine/snapshot',
@@ -786,6 +804,8 @@ class De1Handler {
         'error': 'Machine operation refused',
         'message': '$e',
       });
+    } on PistonPurgeUnsupportedException {
+      return _pistonPurgeUnsupported();
     } catch (e, st) {
       return jsonError({'error': e.toString(), 'st': st.toString()});
     }
@@ -838,6 +858,24 @@ class De1Handler {
       throw const DeviceNotConnectedException.machine();
     }
   }
+
+  bool _pistonPurgeSupported(De1Interface de1) {
+    final Object device = de1;
+    return device is PistonPurgeInterface && device.pistonPurgeSupported;
+  }
+
+  Map<String, dynamic> _pistonPurgeJson(De1Interface de1) {
+    final supported = _pistonPurgeSupported(de1);
+    final status = supported
+        ? (de1 as PistonPurgeInterface).latestPistonPurgeStatus
+        : null;
+    return {'supported': supported, 'status': status?.toJson()};
+  }
+
+  Response _pistonPurgeUnsupported() => jsonConflict({
+    'error': 'pistonPurge not supported by the connected machine',
+    'type': 'piston_purge_unsupported',
+  });
 
   Response? _bengleFirmwareGate(De1Interface de1, String feature) {
     if (de1 is! BengleInterface) {
@@ -976,6 +1014,10 @@ class De1Handler {
           'type': 'block_no_scale',
         });
       }
+      if (requestState == MachineState.pistonPurge &&
+          !_pistonPurgeSupported(de1)) {
+        return _pistonPurgeUnsupported();
+      }
       final stoppingActiveShot =
           requestState == MachineState.idle &&
           _controller.currentShotState.state != ShotState.idle;
@@ -1072,6 +1114,24 @@ class De1Handler {
           socket.sink.add(json);
         } catch (e, st) {
           log.severe("failed to send: ", e, st);
+        }
+      });
+    });
+  }
+
+  Future<void> _handlePistonPurge(
+    WebSocketChannel socket,
+    String? protocol,
+  ) async {
+    _withDe1Ws(socket, (de1) {
+      final Stream<Object?> updates = _pistonPurgeSupported(de1)
+          ? (de1 as PistonPurgeInterface).pistonPurgeStatus
+          : Stream<Object?>.value(null);
+      return updates.listen((_) {
+        try {
+          socket.sink.add(jsonEncode(_pistonPurgeJson(de1)));
+        } catch (e, st) {
+          log.severe('failed to send piston purge status', e, st);
         }
       });
     });

@@ -69,6 +69,17 @@ channels:
     messages:
       waterLevelsMessage:
         $ref: '#/components/messages/WaterLevels'
+  PistonPurge:
+    description: >
+      Piston Purge support and the last decoded PumpPurgeStatus. The first
+      frame comes at connect; a new frame comes each time the status
+      changes. A machine without Piston Purge sends one frame with
+      `supported: false` and `status: null`. Re-binds across a machine
+      instance swap — see MachineSnapshot.
+    address: ws/v1/machine/pistonPurge
+    messages:
+      pistonPurgeMessage:
+        $ref: '#/components/messages/PistonPurge'
   ScaleSnapshot:
     description: >
       Real-time scale weight, smoothed flow, and battery data. The socket is
@@ -328,6 +339,10 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/WaterLevels'
+  pistonPurge:
+    action: receive
+    channel:
+      $ref: '#/channels/PistonPurge'
   shotState:
     action: receive
     channel:
@@ -460,6 +475,11 @@ components:
       title: Water Levels
       payload:
         $ref: '#/components/schemas/WaterLevels'
+    PistonPurge:
+      name: PistonPurge
+      title: Piston Purge
+      payload:
+        $ref: '#/components/schemas/PistonPurgeState'
     MachineRawMessage:
       name: MachineRawMessage
       title: Machine Raw BLE Message
@@ -1083,6 +1103,7 @@ components:
         - needsWater
         - error
         - fwUpgrade
+        - pistonPurge
       example: espresso
     MachineSubstate:
       type: string
@@ -1123,6 +1144,21 @@ components:
         - errorFrontSwitchOff
         - errorPumpFault
         - errorPumpSilent
+        - pumpPurgeNeeded
+        - pistonPurgeCheck
+        - pistonPurgeOpen
+        - pistonPurgeFill
+        - pistonPurgeFast
+        - pistonPurgeBottom
+        - pistonPurgeRetractM1
+        - pistonPurgeWalkM1
+        - pistonPurgeSeatM1
+        - pistonPurgeRetractM2
+        - pistonPurgeWalkM2
+        - pistonPurgeSeatM2
+        - pistonPurgeRetractSlow
+        - pistonPurgeFlush
+        - pistonPurgeDone
       example: preparingForShot
     ShotSettings:
       type: object
@@ -1143,6 +1179,82 @@ components:
           type: number
         groupTemp:
           type: number
+    PistonPurgeState:
+      type: object
+      required: [supported, status]
+      description: |
+        Piston Purge support and the last decoded PumpPurgeStatus. Only a
+        Bengle whose FeatureCaps register has bit 1 (0x2) set supports it;
+        a DE1, or a Bengle whose firmware does not set the bit, gives
+        `supported: false` and `status: null`. The app reads the status
+        at connect, after each Idle or Busy state or substate change, and
+        every 30 s while the machine is Idle or Busy. A failed read keeps
+        the last status. `status` is null until the first read succeeds.
+      properties:
+        supported:
+          type: boolean
+        status:
+          oneOf:
+            - $ref: '#/components/schemas/PistonPurgeStatus'
+            - type: "null"
+    PistonPurgeStatus:
+      type: object
+      required:
+        [
+          purgeRequired,
+          cause,
+          causeCode,
+          stage,
+          stageCode,
+          lastResult,
+          lastResultCode,
+          raw,
+        ]
+      description: |
+        The decoded PumpPurgeStatus word. An unknown code decodes to the
+        name `unknown (<code>)`.
+      properties:
+        purgeRequired:
+          type: boolean
+          description: Byte 0. True when the pump needs a Piston Purge.
+        cause:
+          type: string
+          description: >-
+            Byte 1: `none`, `transport`, `reserved` (codes 2 and 3),
+            `service`, `readError`, or `unknown (<code>)`.
+        causeCode:
+          type: integer
+        stage:
+          type: [string, "null"]
+          description: >-
+            Byte 2 is the stage + 1. Null when no purge runs (byte 2 is 0).
+            Otherwise `check`, `open`, `fill`, `fast`, `bottom`,
+            `retractM1`, `walkM1`, `seatM1`, `retractM2`, `walkM2`,
+            `seatM2`, `retractSlow`, `flush`, `done`, or `unknown (<code>)`.
+        stageCode:
+          type: integer
+        lastResult:
+          type: string
+          description: >-
+            Byte 3, the result of the last purge: `none`, `done`,
+            `timeLimit`, `stopped`, `interrupted`, `needsSetup`, `notReady`,
+            `oldFirmware`, `stepFailed`, `overPressure`, `outletBlocked`,
+            `sensorFault`, `lowWater`, `pumpFault`, or `unknown (<code>)`.
+            Only `done` with `purgeRequired: false` is a success.
+        lastResultCode:
+          type: integer
+        raw:
+          type: integer
+          description: The register word as an unsigned 32-bit value.
+      example:
+        purgeRequired: true
+        cause: transport
+        causeCode: 1
+        stage: null
+        stageCode: 0
+        lastResult: none
+        lastResultCode: 0
+        raw: 257
     WaterLevels:
       type: object
       properties:
