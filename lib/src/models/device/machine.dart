@@ -207,6 +207,7 @@ enum MachineState {
   needsWater,
   error,
   fwUpgrade,
+  pistonPurge,
 }
 
 enum MachineSubstate {
@@ -251,6 +252,22 @@ enum MachineSubstate {
   errorFrontSwitchOff,
   errorPumpFault,
   errorPumpSilent,
+
+  pumpPurgeNeeded,
+  pistonPurgeCheck,
+  pistonPurgeOpen,
+  pistonPurgeFill,
+  pistonPurgeFast,
+  pistonPurgeBottom,
+  pistonPurgeRetractM1,
+  pistonPurgeWalkM1,
+  pistonPurgeSeatM1,
+  pistonPurgeRetractM2,
+  pistonPurgeWalkM2,
+  pistonPurgeSeatM2,
+  pistonPurgeRetractSlow,
+  pistonPurgeFlush,
+  pistonPurgeDone,
 }
 
 class MachineStateSnapshot {

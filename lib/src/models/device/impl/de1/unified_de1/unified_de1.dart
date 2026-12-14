@@ -32,6 +32,7 @@ import 'package:reaprime/src/models/device/cup_warmer.dart';
 import 'package:reaprime/src/models/firmware_wake_window.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
 import 'package:reaprime/src/models/device/managed_firmware_upload.dart';
 import 'package:reaprime/src/models/device/scale.dart';
@@ -58,6 +59,7 @@ part 'scale_calibration_capability.dart';
 part 'cup_warmer_capability.dart';
 part 'wake_schedule_capability.dart';
 part 'puck_estimator_capability.dart';
+part 'piston_purge_capability.dart';
 
 enum _ProfileUploadPolicy { standard, maintenance }
 
@@ -683,6 +685,7 @@ class UnifiedDe1
       ]);
       _refillKitSetting = De1RefillKitSettings.auto;
 
+      await readConnectCapabilities();
       await enableUserPresenceFeature();
     } catch (_) {
       if (identical(_sessionOwner, owner)) {
@@ -734,6 +737,14 @@ class UnifiedDe1
     }
   }
 
+  bool get pistonPurgeSupported => false;
+
+  @protected
+  Future<void> readConnectCapabilities() async {}
+
+  @protected
+  int get appFeatureFlagWord => appFeatureFlagUserNotPresent;
+
   Future<void> onDisconnect() async {
     _stopNativeShapingWatch();
     _sessionOwner = null;
@@ -777,6 +788,9 @@ class UnifiedDe1
 
   @override
   Future<void> requestState(MachineState newState) async {
+    if (newState == MachineState.pistonPurge && !pistonPurgeSupported) {
+      throw const PistonPurgeUnsupportedException();
+    }
     await _prepareColdMaintenanceWorkaround(newState);
     final Uint8List data = Uint8List(1);
     data[0] = De1StateEnum.fromMachineState(newState).hexValue;
@@ -1098,7 +1112,7 @@ class UnifiedDe1
 
   @override
   Future<void> enableUserPresenceFeature() async {
-    await _writeMMRInt(MMRItem.appFeatureFlags, 1);
+    await _writeMMRInt(MMRItem.appFeatureFlags, appFeatureFlagWord);
   }
 
   @override
@@ -1138,6 +1152,10 @@ class UnifiedDe1
 
   @visibleForTesting
   bool get debugSerialKeepaliveHeld => _transport.serialKeepaliveHeld;
+
+  @visibleForTesting
+  void debugSetFirmwareUpdateState(FirmwareUpdateState state) =>
+      _firmwareUpdateState = state;
 
   @override
   Future<void> updateFirmware(

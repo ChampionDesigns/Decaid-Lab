@@ -21,15 +21,12 @@ extension MessageParsing on UnifiedDe1 {
     final steamTemp = shotSample.getUint8(18);
 
     var state = De1StateEnum.fromHexValue(stateSample.getUint8(0));
-    var subState =
-        De1SubState.fromHexValue(stateSample.getUint8(1)) ??
-        De1SubState.noState;
 
     return MachineSnapshot(
       timestamp: DateTime.now(),
       state: MachineStateSnapshot(
         state: mapDe1ToMachineState(state),
-        substate: mapDe1SubToMachineSubstate(subState),
+        substate: mapDe1StateSubstate(state, stateSample.getUint8(1)),
       ),
       pressure: groupPressure,
       flow: groupFlow,
@@ -51,15 +48,12 @@ extension MessageParsing on UnifiedDe1 {
     final sample = decodeBengleShotSample(shotSample);
     if (sample == null) return null;
     final state = De1StateEnum.fromHexValue(stateSample.getUint8(0));
-    final subState =
-        De1SubState.fromHexValue(stateSample.getUint8(1)) ??
-        De1SubState.noState;
 
     return MachineSnapshot(
       timestamp: DateTime.now(),
       state: MachineStateSnapshot(
         state: mapDe1ToMachineState(state),
-        substate: mapDe1SubToMachineSubstate(subState),
+        substate: mapDe1StateSubstate(state, stateSample.getUint8(1)),
       ),
       pressure: sample.groupPressure,
       flow: sample.groupFlow,

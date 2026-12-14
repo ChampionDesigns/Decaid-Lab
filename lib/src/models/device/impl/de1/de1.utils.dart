@@ -1,5 +1,6 @@
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/device/piston_purge.dart';
 
 MachineState mapDe1ToMachineState(De1StateEnum de1State) {
   switch (de1State) {
@@ -60,8 +61,54 @@ MachineState mapDe1ToMachineState(De1StateEnum de1State) {
 
     case De1StateEnum.fwUpgrade:
       return MachineState.fwUpgrade;
+    case De1StateEnum.pistonPurge:
+      return MachineState.pistonPurge;
     case De1StateEnum.unknown:
       return MachineState.error;
+  }
+}
+
+MachineSubstate mapDe1StateSubstate(De1StateEnum state, int rawSubstate) {
+  if (state == De1StateEnum.pistonPurge) {
+    return _pistonPurgeSubstate(PistonPurgeStage.fromSubstate(rawSubstate));
+  }
+  return mapDe1SubToMachineSubstate(
+    De1SubState.fromHexValue(rawSubstate) ?? De1SubState.noState,
+  );
+}
+
+MachineSubstate _pistonPurgeSubstate(PistonPurgeStage? stage) {
+  switch (stage) {
+    case null:
+      return MachineSubstate.idle;
+    case PistonPurgeStage.check:
+      return MachineSubstate.pistonPurgeCheck;
+    case PistonPurgeStage.open:
+      return MachineSubstate.pistonPurgeOpen;
+    case PistonPurgeStage.fill:
+      return MachineSubstate.pistonPurgeFill;
+    case PistonPurgeStage.fast:
+      return MachineSubstate.pistonPurgeFast;
+    case PistonPurgeStage.bottom:
+      return MachineSubstate.pistonPurgeBottom;
+    case PistonPurgeStage.retractM1:
+      return MachineSubstate.pistonPurgeRetractM1;
+    case PistonPurgeStage.walkM1:
+      return MachineSubstate.pistonPurgeWalkM1;
+    case PistonPurgeStage.seatM1:
+      return MachineSubstate.pistonPurgeSeatM1;
+    case PistonPurgeStage.retractM2:
+      return MachineSubstate.pistonPurgeRetractM2;
+    case PistonPurgeStage.walkM2:
+      return MachineSubstate.pistonPurgeWalkM2;
+    case PistonPurgeStage.seatM2:
+      return MachineSubstate.pistonPurgeSeatM2;
+    case PistonPurgeStage.retractSlow:
+      return MachineSubstate.pistonPurgeRetractSlow;
+    case PistonPurgeStage.flush:
+      return MachineSubstate.pistonPurgeFlush;
+    case PistonPurgeStage.done:
+      return MachineSubstate.pistonPurgeDone;
   }
 }
 
@@ -79,6 +126,8 @@ MachineSubstate mapDe1SubToMachineSubstate(De1SubState de1SubState) {
       return MachineSubstate.puffing;
     case De1SubState.pumpZeroing:
       return MachineSubstate.pumpZeroing;
+    case De1SubState.pumpPurgeNeeded:
+      return MachineSubstate.pumpPurgeNeeded;
 
     case De1SubState.heatWaterTank:
     case De1SubState.heatWaterHeater:
