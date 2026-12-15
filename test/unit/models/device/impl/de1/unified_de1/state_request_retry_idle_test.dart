@@ -66,7 +66,12 @@ void main() {
       if (w.characteristicUUID == Endpoint.requestedState.uuid) w.data.first,
   ];
 
-  for (final state in [MachineState.espresso, MachineState.steam]) {
+  for (final state in [
+    MachineState.espresso,
+    MachineState.steam,
+    MachineState.calibration,
+    MachineState.selfTest,
+  ]) {
     test('idle during the BLE recovery of a timed-out ${state.name} write '
         'keeps ${state.name} from a retry', () async {
       transport.timeoutStateByte = _code(state);

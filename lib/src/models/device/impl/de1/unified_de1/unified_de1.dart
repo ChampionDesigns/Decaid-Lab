@@ -825,6 +825,8 @@ class UnifiedDe1
     MachineState.descaling,
     MachineState.airPurge,
     MachineState.skipStep,
+    MachineState.calibration,
+    MachineState.selfTest,
   };
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
