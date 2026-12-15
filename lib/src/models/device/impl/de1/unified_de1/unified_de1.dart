@@ -1247,8 +1247,10 @@ class UnifiedDe1
   Future<void> requestFirmwareState(MachineState state) {
     final dispatch = _managedFirmwareDispatch;
     if (dispatch == null) {
-      if (state == MachineState.fwUpgrade) {
-        _fwCancelToken?.updateModeRequested = true;
+      final token = _fwCancelToken;
+      if (state == MachineState.fwUpgrade && token != null) {
+        _throwIfFirmwareCancelled(token);
+        token.updateModeRequested = true;
       }
       return requestState(state);
     }

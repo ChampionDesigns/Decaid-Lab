@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +7,7 @@ import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/firmware/firmware_managed_apply.dart';
 
+import '../../../../../helpers/fake_ble_transport.dart';
 import '../../../../../helpers/profile_upload_transport.dart';
 
 final _stateWrite = '<${Endpoint.requestedState.representation}>';
@@ -141,6 +141,109 @@ void main() {
 
       expect(await failure, isA<FirmwareUpdateCancelledException>());
       expect(transport.stateRequests, [_sleep, _fwUpgrade, _sleep]);
+    });
+  });
+
+  group('a non-managed Bengle upload', () {
+    test('a failed erase write ends update mode with one sleep', () async {
+      final (machine, transport) = await _connectedBengle();
+      transport.failErase = true;
+
+      expect(
+        await _failure(
+          machine.updateFirmware(Uint8List(32), onProgress: (_) {}),
+        ),
+        isNotNull,
+      );
+
+      expect(transport.stateRequests, [_sleep, _fwUpgrade, _sleep]);
+      expect(transport.inUpdateMode, isFalse);
+      expect(transport.subscribeLinesInUpdateMode, isEmpty);
+    });
+
+    test('a cancel during the update-mode delay sends no update-mode '
+        'request', () async {
+      final (machine, transport) = await _connectedBengle();
+
+      final failure = _failure(
+        machine.updateFirmware(Uint8List(32), onProgress: (_) {}),
+      );
+      while (transport.stateRequests.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await machine.cancelFirmwareUpload();
+
+      expect(await failure, isA<FirmwareUpdateCancelledException>());
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(transport.stateRequests, [_sleep, _sleep]);
+      expect(transport.inUpdateMode, isFalse);
+    });
+  });
+
+  group('a Bengle upload that reaches verification', () {
+    final eraseBusy = Uint8List.fromList([0, 0, 1, 1, 0, 0, 0]);
+    final eraseDone = Uint8List.fromList([0, 0, 0, 1, 0, 0, 0]);
+    final verifyPending = Uint8List.fromList([0, 0, 0, 1, 0xff, 0xff, 0xff]);
+    final verifySuccess = Uint8List.fromList([0, 0, 0, 1, 0xff, 0xff, 0xfd]);
+
+    Future<(Bengle, FakeBleTransport)> connected() async {
+      final transport = FakeBleTransport();
+      addTearDown(transport.dispose);
+      transport.queueOnConnectResponses(v13Model: 128);
+      transport.queuePaletteHydrationResponses();
+      final machine = Bengle(transport: transport);
+      await machine.onConnect();
+      await transport.completeNativeShapeConnectRead();
+      transport.writes.clear();
+      return (machine, transport);
+    }
+
+    List<int> states(FakeBleTransport transport) => [
+      for (final w in transport.writes)
+        if (w.characteristicUUID == Endpoint.requestedState.uuid) w.data.first,
+    ];
+
+    int code(MachineState state) =>
+        De1StateEnum.fromMachineState(state).hexValue;
+
+    test('a successful upload sends no exit sleep', () async {
+      final (machine, transport) = await connected();
+      for (final reply in [
+        eraseBusy,
+        eraseDone,
+        verifyPending,
+        verifySuccess,
+      ]) {
+        transport.queueRead(Endpoint.fwMapRequest.uuid, reply);
+      }
+
+      await machine
+          .updateFirmware(Uint8List(16), onProgress: (_) {})
+          .timeout(const Duration(seconds: 5));
+
+      expect(states(transport), [
+        code(MachineState.sleeping),
+        code(MachineState.fwUpgrade),
+      ]);
+    });
+
+    test('a failed verification ends update mode with one sleep', () async {
+      final (machine, transport) = await connected();
+      for (final reply in [eraseBusy, eraseDone, verifyPending, eraseDone]) {
+        transport.queueRead(Endpoint.fwMapRequest.uuid, reply);
+      }
+
+      expect(
+        await _failure(
+          machine.updateFirmware(Uint8List(16), onProgress: (_) {}),
+        ),
+        isA<StateError>(),
+      );
+      expect(states(transport), [
+        code(MachineState.sleeping),
+        code(MachineState.fwUpgrade),
+        code(MachineState.sleeping),
+      ]);
     });
   });
 

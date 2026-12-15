@@ -86,6 +86,7 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
         );
       } catch (error) {
         if (error is! FirmwareUpdateCancelledException &&
+            !cancelToken.isCancelled &&
             cancelToken.updateModeRequested) {
           await _leaveFirmwareUpdateMode(managedBoundary);
         }
