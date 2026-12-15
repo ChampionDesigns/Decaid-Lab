@@ -530,12 +530,17 @@ paths:
                 $ref: "#/components/schemas/MachineStateError"
         "409":
           description: >-
-            `pistonPurge` was requested, but the connected machine does not
-            support Piston Purge. Nothing is sent to the machine.
+            Nothing is sent to the machine. Either `pistonPurge` was requested
+            and the connected machine does not support Piston Purge, or an
+            `idle` request arrived while this request still waited in the
+            machine write queue. An `idle` request is sent at once and drops
+            every state request that waits in the queue.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PistonPurgeUnsupportedError"
+                oneOf:
+                  - $ref: "#/components/schemas/PistonPurgeUnsupportedError"
+                  - $ref: "#/components/schemas/MachineStateRequestSupersededError"
         "503":
           description: Machine write queue is full for non-idle state changes
   /api/v1/machine/profile:
@@ -659,12 +664,15 @@ paths:
                     enum: [true]
         "409":
           description: >-
-            The connected machine does not support Piston Purge. Nothing is
-            sent to the machine.
+            Nothing is sent to the machine. Either the connected machine does
+            not support Piston Purge, or an `idle` request arrived while this
+            request still waited in the machine write queue.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PistonPurgeUnsupportedError"
+                oneOf:
+                  - $ref: "#/components/schemas/PistonPurgeUnsupportedError"
+                  - $ref: "#/components/schemas/MachineStateRequestSupersededError"
         "500":
           description: No machine is connected, or the write failed
         "503":
@@ -8185,6 +8193,19 @@ components:
         lastResult: none
         lastResultCode: 0
         raw: 257
+    MachineStateRequestSupersededError:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+          enum: [Machine write was superseded]
+        message:
+          type: string
+          example: >-
+            MachineStateRequestSupersededException: an idle request
+            superseded the queued pistonPurge request; it was not sent to
+            the machine
     PistonPurgeUnsupportedError:
       type: object
       required: [error, type]

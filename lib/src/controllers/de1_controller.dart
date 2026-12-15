@@ -145,6 +145,7 @@ class De1Controller {
   bool _firmwareUpdateStarted = false;
   bool _firmwareCancellationRequested = false;
   _PendingDe1Write<dynamic>? _pendingFirmwareWrite;
+  int _stateRequestEpoch = 0;
   _ManagedFirmwareBinding? _activeManagedUpload;
 
   int _connectionGeneration = 0;
@@ -853,6 +854,7 @@ class De1Controller {
 
   Future<void> requestMachineState(MachineState state) {
     if (state == MachineState.idle) {
+      _supersedeQueuedStateRequests();
       final device = connectedDe1();
       final admission = _admission;
       if (admission == null) return device.requestState(state);
@@ -866,18 +868,26 @@ class De1Controller {
         Future.sync(() => device.requestState(state)),
       );
     }
-    return runDeviceWrite((device) => device.requestState(state));
+    return _enqueueDeviceWrite(
+      (device) => device.requestState(state),
+      replayPolicy: De1ReplayPolicy.never,
+      stateRequest: state,
+    );
   }
 
   Future<bool> requestMachineStateIf(
     MachineState state,
     bool Function() stillApplicable,
   ) {
-    return runDeviceWrite((device) async {
-      if (!stillApplicable()) return false;
-      await device.requestState(state);
-      return true;
-    });
+    return _enqueueDeviceWrite(
+      (device) async {
+        if (!stillApplicable()) return false;
+        await device.requestState(state);
+        return true;
+      },
+      replayPolicy: De1ReplayPolicy.never,
+      stateRequest: state,
+    );
   }
 
   Future<void> sendUserPresent() {

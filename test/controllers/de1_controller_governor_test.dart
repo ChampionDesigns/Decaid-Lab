@@ -615,6 +615,26 @@ void main() {
     await Future.wait([active, ...pending]);
   });
 
+  test('idle drops a state request that is active but not yet sent', () async {
+    await controller.dispose();
+    machine = _GovernorTestDe1(deviceId: 'unsettled-de1');
+    controller = De1Controller(controller: devices, maxPendingDeviceWrites: 2);
+    await controller.connectToDe1(machine);
+    machine.events.clear();
+
+    final espresso = controller.requestMachineState(MachineState.espresso);
+    final outcome = espresso.then<Object?>((_) => null, onError: (e) => e);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.pendingDeviceWriteCount, 0);
+
+    await controller.requestMachineState(MachineState.idle);
+    machine.emitShotSettings(_shotSettings());
+    await controller.initSettled.firstWhere((generation) => generation != null);
+
+    expect(await outcome, isA<De1WriteSupersededException>());
+    expect(machine.events, ['idle']);
+  });
+
   test('firmware excludes earlier and later ordinary writes', () async {
     final ordinaryRelease = Completer<void>();
     final ordinaryStarted = Completer<void>();
