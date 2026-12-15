@@ -792,11 +792,18 @@ class UnifiedDe1
     if (newState == MachineState.pistonPurge && !pistonPurgeSupported) {
       throw const PistonPurgeUnsupportedException();
     }
+    if (newState == MachineState.idle) _idleRequestEpoch++;
+    final idleEpoch = _idleRequestEpoch;
     await _prepareColdMaintenanceWorkaround(newState);
+    if (idleEpoch != _idleRequestEpoch) {
+      throw De1WriteSupersededException('${newState.name} state request');
+    }
     final Uint8List data = Uint8List(1);
     data[0] = De1StateEnum.fromMachineState(newState).hexValue;
     await _transport.writeWithResponse(Endpoint.requestedState, data);
   }
+
+  int _idleRequestEpoch = 0;
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
     final isMaintenance =
