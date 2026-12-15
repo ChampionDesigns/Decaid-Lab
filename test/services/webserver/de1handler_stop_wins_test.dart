@@ -172,6 +172,24 @@ void main() {
       expect(_requestedStates(transport), [_idle]);
     });
 
+    test('a scheduled wake queued before idle still goes out', () async {
+      final wake = controller.requestMachineStateIf(
+        MachineState.schedIdle,
+        () => true,
+      );
+      await _settle();
+
+      await controller.requestMachineState(MachineState.idle);
+      slowWrite.complete();
+
+      expect(await wake, isTrue);
+      await _settle();
+      expect(_requestedStates(transport), [
+        _idle,
+        De1StateEnum.fromMachineState(MachineState.schedIdle).hexValue,
+      ]);
+    });
+
     test('a state request made after idle still goes out', () async {
       await controller.requestMachineState(MachineState.idle);
       final purge = controller.requestMachineState(MachineState.pistonPurge);

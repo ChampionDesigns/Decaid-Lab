@@ -871,7 +871,7 @@ class De1Controller {
     return _enqueueDeviceWrite(
       (device) => device.requestState(state),
       replayPolicy: De1ReplayPolicy.never,
-      stateRequest: state,
+      stateRequest: _supersedableByIdle(state),
     );
   }
 
@@ -886,9 +886,12 @@ class De1Controller {
         return true;
       },
       replayPolicy: De1ReplayPolicy.never,
-      stateRequest: state,
+      stateRequest: _supersedableByIdle(state),
     );
   }
+
+  MachineState? _supersedableByIdle(MachineState state) =>
+      state == MachineState.schedIdle ? null : state;
 
   Future<void> sendUserPresent() {
     return runDeviceWrite((device) => device.sendUserPresent());
