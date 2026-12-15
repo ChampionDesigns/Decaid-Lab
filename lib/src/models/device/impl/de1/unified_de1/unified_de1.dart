@@ -795,7 +795,7 @@ class UnifiedDe1
     if (newState == MachineState.idle) _idleRequestEpoch++;
     final idleEpoch = _idleRequestEpoch;
     await _prepareColdMaintenanceWorkaround(newState);
-    if (idleEpoch != _idleRequestEpoch) {
+    if (newState != MachineState.idle && idleEpoch != _idleRequestEpoch) {
       throw De1WriteSupersededException('${newState.name} state request');
     }
     final Uint8List data = Uint8List(1);

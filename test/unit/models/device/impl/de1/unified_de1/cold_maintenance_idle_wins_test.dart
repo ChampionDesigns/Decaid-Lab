@@ -52,6 +52,17 @@ void main() {
     });
   }
 
+  test('two overlapping idle requests both complete', () async {
+    final first = de1.requestState(MachineState.idle);
+    final second = de1.requestState(MachineState.idle);
+
+    await expectLater(Future.wait([first, second]), completes);
+    expect(requestedStates(), [
+      code(MachineState.idle),
+      code(MachineState.idle),
+    ]);
+  });
+
   test('the cold workaround still sends the state with no idle', () async {
     await de1.requestState(MachineState.cleaning);
 
