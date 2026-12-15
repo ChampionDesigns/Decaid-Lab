@@ -1749,10 +1749,13 @@ that the install was not cancelled and that the connection did not change. If a
 check fails, that request is not sent. Decaid never repeats these two requests
 on a new connection after a Bluetooth timeout; the install stops instead.
 
-If the transfer stops after Decaid may have asked the machine to sleep and to
-enter its firmware update mode, but before the erase, the dialog says so. Leave the app
-idle for 60 seconds: the machine then leaves its update mode and goes to sleep.
-If it does not, power cycle the machine.
+If an install stops after Decaid may have asked the machine to enter its
+firmware update mode, Decaid sends one request to sleep on the same connection.
+That request ends the update mode. Decaid does not repeat it and does not send it
+on a new connection. The serial keepalive stays stopped until that request is
+sent, because the machine counts each keepalive line as upload activity and stays
+in its update mode. If the transfer stopped before the erase, the dialog says so.
+If the machine does not go to sleep, power cycle the machine.
 
 An install that did not finish blocks the next install on that serial. To clear
 the block, restart the machine. Then, while Decaid is connected to that machine,

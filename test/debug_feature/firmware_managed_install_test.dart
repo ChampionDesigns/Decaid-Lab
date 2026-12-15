@@ -1025,7 +1025,7 @@ void main() {
           reached ? findsOneWidget : findsNothing,
         );
         expect(
-          find.textContaining('Leave the app idle for 60 seconds'),
+          find.textContaining('once to leave that mode and go to sleep'),
           reached ? findsOneWidget : findsNothing,
         );
         expect(

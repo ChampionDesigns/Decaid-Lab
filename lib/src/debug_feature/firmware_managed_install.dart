@@ -783,9 +783,9 @@ class _FirmwareManagedInstallDialogState
           ),
           _caption(
             theme,
-            'Leave the app idle for 60 seconds: the machine then leaves its '
-            'update mode and goes to sleep. If it does not, power cycle the '
-            'machine.',
+            'If Decaid asked for the update mode, it then asked the machine '
+            'once to leave that mode and go to sleep. If the machine does not '
+            'go to sleep, power cycle the machine.',
           ),
         ];
       case FirmwareOnlineConfirmStatus.indeterminate:
