@@ -1691,6 +1691,9 @@ For clients this means:
 - **A gap in frames is not a dead socket.** If a client needs a liveness signal, use `/ws/v1/devices`.
 - `/ws/v1/machine/raw` writes are delivered to the machine the socket is *currently* bound to, not the
   one that was present when the socket was opened.
+- A raw write of idle (`02`) to the requested-state characteristic acts as a stop: every state request
+  that still waits in the machine write queue is dropped and never sent (REST callers get 409
+  `Machine write was superseded`).
 - A raw write to the profile header or frame characteristic replaces the profile on the machine.
   After it, the app sends the selected profile again when the workflow selects it, also when the
   raw write failed or did not finish yet.

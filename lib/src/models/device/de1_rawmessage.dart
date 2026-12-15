@@ -1,3 +1,5 @@
+import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+
 final class De1RawMessage {
   final De1RawMessageType type;
   final De1RawOperationType operation;
@@ -33,3 +35,12 @@ final class De1RawMessage {
 enum De1RawMessageType { request, response }
 
 enum De1RawOperationType { read, write, notify }
+
+extension De1RawStateRequest on De1RawMessage {
+  bool get requestsIdle =>
+      operation == De1RawOperationType.write &&
+      Endpoint.fromUuid(characteristicUUID) == Endpoint.requestedState &&
+      payload.length >= 2 &&
+      int.tryParse(payload.substring(0, 2), radix: 16) ==
+          De1StateEnum.idle.hexValue;
+}

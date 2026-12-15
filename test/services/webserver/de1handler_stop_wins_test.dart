@@ -7,6 +7,7 @@ import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
@@ -27,6 +28,15 @@ List<int> _requestedStates(FakeBleTransport t) => t.writes
     .where((w) => w.characteristicUUID == Endpoint.requestedState.uuid)
     .map((w) => w.data.first)
     .toList();
+
+De1RawMessage _rawStateWrite(String payload) => De1RawMessage(
+  type: De1RawMessageType.request,
+  operation: De1RawOperationType.write,
+  characteristicUUID: Endpoint.requestedState.uuid,
+  payload: payload,
+);
+
+De1RawMessage _rawIdle() => _rawStateWrite('02');
 
 Future<void> _settle() async {
   for (var i = 0; i < 20; i++) {
@@ -170,6 +180,37 @@ void main() {
       expect(checked, isFalse);
       await _settle();
       expect(_requestedStates(transport), [_idle]);
+    });
+
+    test('a raw idle write drops queued REST espresso and pistonPurge '
+        'requests', () async {
+      final espresso = send('PUT', '/api/v1/machine/state/espresso');
+      final purge = send('POST', '/api/v1/machine/pistonPurge');
+      await _settle();
+
+      await controller.sendRawMessage(_rawIdle());
+      await _settle();
+      expect(_requestedStates(transport), [_idle]);
+      slowWrite.complete();
+
+      expect((await espresso).statusCode, 409);
+      final purgeRes = await purge;
+      expect(purgeRes.statusCode, 409);
+      expect((await body(purgeRes))['error'], 'Machine write was superseded');
+      await _settle();
+      expect(_requestedStates(transport), [_idle]);
+    });
+
+    test('a raw write that is not idle drops nothing', () async {
+      final espresso = send('PUT', '/api/v1/machine/state/espresso');
+      await _settle();
+
+      await controller.sendRawMessage(_rawStateWrite('00'));
+      slowWrite.complete();
+
+      expect((await espresso).statusCode, 200);
+      await _settle();
+      expect(_requestedStates(transport), [0x00, 0x04]);
     });
 
     test('a scheduled wake queued before idle still goes out', () async {

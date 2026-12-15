@@ -142,6 +142,10 @@ channels:
       replayed values, serial settings seeds and local settings writes do not
       emit notify frames. Firmware-map and calibration notifications retain
       typed-only delivery. Raw command read/write receipts are unchanged.
+      A raw write of idle (0x02) to the requested-state characteristic acts
+      as a stop: state requests that still wait in the machine write queue
+      are dropped and never sent, and their REST callers get 409
+      "Machine write was superseded".
     address: ws/v1/machine/raw
     messages:
       machineRawMessage:

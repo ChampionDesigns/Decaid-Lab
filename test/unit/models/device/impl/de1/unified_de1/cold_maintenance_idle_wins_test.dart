@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/machine.dart';
@@ -51,6 +52,27 @@ void main() {
       expect(requestedStates(), [code(MachineState.idle)]);
     });
   }
+
+  test('a raw idle write during the cold cleaning workaround keeps '
+      'cleaning off the wire', () async {
+    final uploaded = awaitProfileEnd(transport.profilePayloads, 1);
+    final maintenance = de1
+        .requestState(MachineState.cleaning)
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    await uploaded;
+
+    de1.sendRawMessage(
+      De1RawMessage(
+        type: De1RawMessageType.request,
+        operation: De1RawOperationType.write,
+        characteristicUUID: Endpoint.requestedState.uuid,
+        payload: '02',
+      ),
+    );
+
+    expect(await maintenance, isA<De1WriteSupersededException>());
+    expect(requestedStates(), [code(MachineState.idle)]);
+  });
 
   test('two overlapping idle requests both complete', () async {
     final first = de1.requestState(MachineState.idle);

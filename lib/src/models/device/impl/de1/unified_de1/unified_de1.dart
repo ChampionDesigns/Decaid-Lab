@@ -842,6 +842,7 @@ class UnifiedDe1
   bool _rawStreamInitialized = false;
   @override
   void sendRawMessage(De1RawMessage message) {
+    if (message.requestsIdle) _idleRequestEpoch++;
     _rawInputController.add(message);
   }
 

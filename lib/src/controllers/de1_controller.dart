@@ -899,6 +899,7 @@ class De1Controller {
 
   Future<void> sendRawMessage(De1RawMessage message) async {
     final device = connectedDe1();
+    if (message.requestsIdle) _supersedeQueuedStateRequests();
     final admission = _admission;
     if (admission == null) {
       device.sendRawMessage(message);
