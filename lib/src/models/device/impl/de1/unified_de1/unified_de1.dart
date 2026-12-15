@@ -794,16 +794,38 @@ class UnifiedDe1
     }
     if (newState == MachineState.idle) _idleRequestEpoch++;
     final idleEpoch = _idleRequestEpoch;
-    await _prepareColdMaintenanceWorkaround(newState);
-    if (newState != MachineState.idle && idleEpoch != _idleRequestEpoch) {
-      throw De1WriteSupersededException('${newState.name} state request');
+    void refuseIfIdleOvertook() {
+      if (_pumpStartStates.contains(newState) &&
+          idleEpoch != _idleRequestEpoch) {
+        throw De1WriteSupersededException('${newState.name} state request');
+      }
     }
+
+    await _prepareColdMaintenanceWorkaround(newState);
+    refuseIfIdleOvertook();
     final Uint8List data = Uint8List(1);
     data[0] = De1StateEnum.fromMachineState(newState).hexValue;
-    await _transport.writeWithResponse(Endpoint.requestedState, data);
+    await _transport.writeWithResponse(
+      Endpoint.requestedState,
+      data,
+      beforeDispatch: refuseIfIdleOvertook,
+    );
   }
 
   int _idleRequestEpoch = 0;
+
+  static const _pumpStartStates = {
+    MachineState.espresso,
+    MachineState.steam,
+    MachineState.hotWater,
+    MachineState.flush,
+    MachineState.steamRinse,
+    MachineState.pistonPurge,
+    MachineState.cleaning,
+    MachineState.descaling,
+    MachineState.airPurge,
+    MachineState.skipStep,
+  };
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
     final isMaintenance =
