@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,7 @@ bool _isSubscribeLine(String command) =>
 
 final class _UpdateModeSerialTransport extends ProfileUploadSerialTransport {
   bool failErase = false;
+  Completer<void>? eraseHold;
   bool failExitSleep = false;
   bool inUpdateMode = false;
   final List<String> subscribeLinesInUpdateMode = [];
@@ -43,6 +45,11 @@ final class _UpdateModeSerialTransport extends ProfileUploadSerialTransport {
       inUpdateMode = command == _fwUpgrade;
     } else if (inUpdateMode && _isSubscribeLine(command)) {
       subscribeLinesInUpdateMode.add(command);
+    }
+    final hold = eraseHold;
+    if (hold != null && _isErase(command)) {
+      await hold.future;
+      throw StateError('erase write failed');
     }
     if (failErase && _isErase(command)) {
       throw StateError('erase write failed');
@@ -143,6 +150,28 @@ void main() {
       expect(transport.stateRequests, [_sleep, _fwUpgrade, _sleep]);
     });
   });
+
+  test(
+    'a cancel during a held erase that then fails sends one sleep',
+    () async {
+      final (machine, transport) = await _connectedBengle();
+      final hold = transport.eraseHold = Completer<void>();
+
+      final failure = _failure(_upload(machine));
+      while (transport.stateRequests.length < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      final cancel = machine.cancelFirmwareUpload();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      hold.complete();
+      await cancel;
+
+      expect(await failure, isNotNull);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(transport.stateRequests, [_sleep, _fwUpgrade, _sleep]);
+    },
+  );
 
   group('a non-managed Bengle upload', () {
     test('a failed erase write ends update mode with one sleep', () async {
