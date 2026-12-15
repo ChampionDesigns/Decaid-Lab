@@ -77,6 +77,7 @@ final class _ManagedFirmwareDispatch {
 
 final class _FirmwareCancellationToken {
   final Completer<void> _cancelled = Completer<void>();
+  bool updateModeRequested = false;
 
   bool get isCancelled => _cancelled.isCompleted;
   Future<void> get cancelled => _cancelled.future;
@@ -1238,12 +1239,22 @@ class UnifiedDe1
   @protected
   Future<void> requestFirmwareState(MachineState state) {
     final dispatch = _managedFirmwareDispatch;
-    if (dispatch == null) return requestState(state);
+    if (dispatch == null) {
+      if (state == MachineState.fwUpgrade) {
+        _fwCancelToken?.updateModeRequested = true;
+      }
+      return requestState(state);
+    }
     return _transport.writeWithResponse(
       Endpoint.requestedState,
       Uint8List.fromList([De1StateEnum.fromMachineState(state).hexValue]),
       retryOnTimeout: false,
-      beforeDispatch: () => _checkManagedFirmwareDispatch(dispatch, state),
+      beforeDispatch: () {
+        _checkManagedFirmwareDispatch(dispatch, state);
+        if (state == MachineState.fwUpgrade) {
+          dispatch.token.updateModeRequested = true;
+        }
+      },
     );
   }
 

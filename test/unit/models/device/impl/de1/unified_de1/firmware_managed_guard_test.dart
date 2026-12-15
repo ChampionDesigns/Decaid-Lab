@@ -589,6 +589,7 @@ void main() {
       expect(stateWrites().map((write) => write.data), [
         [De1StateEnum.fromMachineState(MachineState.sleeping).hexValue],
         [De1StateEnum.fromMachineState(MachineState.fwUpgrade).hexValue],
+        [De1StateEnum.fromMachineState(MachineState.sleeping).hexValue],
       ]);
       expect(guardCalls, 0);
       expect(_eraseWrites(transport), isEmpty);

@@ -74,36 +74,88 @@ extension UnifiedDe1Firmware on UnifiedDe1 {
     );
     _throwIfFirmwareCancelled(cancelToken);
     if (managedBoundary != null) _refuseChangedManagedSession(managedBoundary);
-    await _runFirmwareStage('preflight', beforeFirmwareUpload);
-    _throwIfFirmwareCancelled(cancelToken);
+    await _transport.runWithoutSerialKeepalive(() async {
+      try {
+        await _runFirmwareStage('preflight', beforeFirmwareUpload);
+        _throwIfFirmwareCancelled(cancelToken);
+        await _runFirmwareExclusive(
+          fwImage,
+          onProgress,
+          cancelToken,
+          managedEraseGuard,
+        );
+      } catch (error) {
+        if (error is! FirmwareUpdateCancelledException &&
+            cancelToken.updateModeRequested) {
+          await _leaveFirmwareUpdateMode(managedBoundary);
+        }
+        rethrow;
+      }
+    });
+  }
 
+  Future<void> _runFirmwareExclusive(
+    Uint8List fwImage,
+    void Function(double) onProgress,
+    _FirmwareCancellationToken cancelToken,
+    FirmwareManagedPreEraseGuard? managedEraseGuard,
+  ) {
     final gateStopwatch = Stopwatch()..start();
     _log.fine('firmware stage=firmware-gate waiting elapsed=0ms');
-    await _firmwareMmrGate.runFirmwareExclusive(() async {
+    return _firmwareMmrGate.runFirmwareExclusive(() async {
       _log.fine(
         'firmware stage=firmware-gate acquired '
         'elapsed=${gateStopwatch.elapsedMilliseconds}ms',
       );
       _throwIfFirmwareCancelled(cancelToken);
-      await _transport.runWithoutSerialKeepalive(
-        () => _updateFirmwareExclusive(
-          fwImage,
-          onProgress,
-          cancelToken,
-          managedEraseGuard,
-        ),
+      await _updateFirmwareExclusive(
+        fwImage,
+        onProgress,
+        cancelToken,
+        managedEraseGuard,
       );
     });
   }
 
-  void _refuseChangedManagedSession(FirmwareManagedEraseBoundary admitted) {
+  Future<void> _leaveFirmwareUpdateMode(
+    FirmwareManagedEraseBoundary? admitted,
+  ) async {
+    _log.warning('firmware stage=leave-update-mode start');
+    try {
+      await _transport.writeWithResponse(
+        Endpoint.requestedState,
+        Uint8List.fromList([
+          De1StateEnum.fromMachineState(MachineState.sleeping).hexValue,
+        ]),
+        retryOnTimeout: false,
+        beforeDispatch: admitted == null
+            ? null
+            : () {
+                if (!_isAdmittedManagedSession(admitted)) {
+                  throw StateError('the transport session changed');
+                }
+              },
+      );
+      _log.info('firmware stage=leave-update-mode complete');
+    } catch (error, stackTrace) {
+      _log.warning(
+        'firmware stage=leave-update-mode failed cause=$error',
+        error,
+        stackTrace,
+      );
+    }
+  }
+
+  bool _isAdmittedManagedSession(FirmwareManagedEraseBoundary admitted) {
     final current = managedFirmwareBoundary;
-    if (current != null &&
+    return current != null &&
         current.sessionId == admitted.sessionId &&
         current.connectionGeneration == admitted.connectionGeneration &&
-        current.durableMachineId == admitted.durableMachineId) {
-      return;
-    }
+        current.durableMachineId == admitted.durableMachineId;
+  }
+
+  void _refuseChangedManagedSession(FirmwareManagedEraseBoundary admitted) {
+    if (_isAdmittedManagedSession(admitted)) return;
     _log.warning('firmware stage=sleep session changed; preflight not sent');
     throw const FirmwareManagedPreEraseRejected(
       FirmwareManagedPreEraseRejection.sessionMismatch,
