@@ -335,16 +335,18 @@ void main() {
   });
 
   group('connect', () {
-    test('a Bengle does not read the FeatureCaps register', () async {
+    test('a Bengle reads FeatureCaps once, for Piston Purge only, and '
+        'gates no DE1 emulation on bit 0', () async {
       final (bengle, transport) = await _connectBengle();
       expect(
         transport.writes.where((w) => _isMmrReadOf(w, _featureCapsAddress)),
-        isEmpty,
+        hasLength(1),
       );
       expect(
         bengle.machineInfo.extra.containsKey('de1EmulationSupported'),
         isFalse,
       );
+      expect(bengle.pistonPurgeSupported, isFalse);
     });
 
     test('a DE1 does not read the FeatureCaps register', () async {
