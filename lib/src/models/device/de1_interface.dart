@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
@@ -11,7 +13,7 @@ abstract class De1Interface extends Machine {
   Stream<bool> get ready;
 
   Stream<De1RawMessage> get rawOutStream;
-  void sendRawMessage(De1RawMessage message);
+  FutureOr<void> sendRawMessage(De1RawMessage message);
 
   Stream<De1ShotSettings> get shotSettings;
   Future<void> updateShotSettings(De1ShotSettings newSettings);

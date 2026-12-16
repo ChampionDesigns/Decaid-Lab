@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
@@ -50,26 +51,50 @@ bool isSerialStopCommand(List<int> line) {
   return state != null && stopStateBytes.contains(state);
 }
 
+enum _StateWritePhase { admitted, dispatched, mayBeOnWire, withdrawn }
+
 final class StateWriteTicket {
   final int stopEpoch;
   final bool pumpStart;
+  final bool stop;
+  final int? stateSequence;
   final String label;
+  _StateWritePhase _phase = _StateWritePhase.admitted;
 
-  const StateWriteTicket._(this.stopEpoch, this.pumpStart, this.label);
+  StateWriteTicket._(
+    this.stopEpoch,
+    this.pumpStart,
+    this.stop,
+    this.stateSequence,
+    this.label,
+  );
+
+  bool _isNewerStateWriteThan(int sequence) {
+    final own = stateSequence;
+    return own != null && own > sequence;
+  }
 }
 
 final class StopEpoch {
   int _value = 0;
+  int _stateSequence = 0;
+  int _newestStateWriteOnWire = 0;
+  final Set<StateWriteTicket> _dispatchedStateWrites = {};
+  Completer<void>? _dispatchEnded;
 
   StateWriteTicket admit(
     LogicalEndpoint endpoint,
     List<int> data, {
     String? label,
   }) {
-    if (isStopStateWrite(endpoint, data)) _value++;
+    final stop = isStopStateWrite(endpoint, data);
+    if (stop) _value++;
+    final stateWrite = endpoint == Endpoint.requestedState && data.isNotEmpty;
     return StateWriteTicket._(
       _value,
       isPumpStartStateWrite(endpoint, data),
+      stop,
+      stateWrite ? ++_stateSequence : null,
       label ?? _describe(endpoint, data),
     );
   }
@@ -78,6 +103,56 @@ final class StopEpoch {
 
   bool overtook(StateWriteTicket ticket) =>
       ticket.pumpStart && ticket.stopEpoch != _value;
+
+  void dispatch(StateWriteTicket ticket) {
+    if (ticket.stateSequence == null) return;
+    ticket._phase = _StateWritePhase.dispatched;
+    _dispatchedStateWrites.add(ticket);
+  }
+
+  void returnUnsent(StateWriteTicket ticket) {
+    if (ticket._phase != _StateWritePhase.dispatched) return;
+    ticket._phase = _StateWritePhase.admitted;
+    _endDispatch(ticket);
+  }
+
+  void markMayBeOnWire(StateWriteTicket ticket) {
+    final sequence = ticket.stateSequence;
+    if (sequence == null) return;
+    ticket._phase = _StateWritePhase.mayBeOnWire;
+    if (sequence > _newestStateWriteOnWire) _newestStateWriteOnWire = sequence;
+    _endDispatch(ticket);
+  }
+
+  void withdraw(StateWriteTicket ticket) {
+    if (ticket._phase == _StateWritePhase.mayBeOnWire) return;
+    ticket._phase = _StateWritePhase.withdrawn;
+    _endDispatch(ticket);
+  }
+
+  bool newerStateWriteStands(StateWriteTicket ticket) {
+    final sequence = ticket.stateSequence;
+    if (sequence == null) return false;
+    return _newestStateWriteOnWire > sequence;
+  }
+
+  Future<void>? newerDispatchEnded(StateWriteTicket ticket) {
+    final sequence = ticket.stateSequence;
+    if (sequence == null) return null;
+    if (!_dispatchedStateWrites.any(
+      (o) => o._isNewerStateWriteThan(sequence),
+    )) {
+      return null;
+    }
+    return (_dispatchEnded ??= Completer<void>()).future;
+  }
+
+  void _endDispatch(StateWriteTicket ticket) {
+    if (!_dispatchedStateWrites.remove(ticket)) return;
+    final ended = _dispatchEnded;
+    _dispatchEnded = null;
+    ended?.complete();
+  }
 
   static String _describe(LogicalEndpoint endpoint, List<int> data) {
     final first = data.isEmpty
