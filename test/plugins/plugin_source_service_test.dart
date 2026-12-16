@@ -16,6 +16,7 @@ import 'package:reaprime/src/util/remote_update_exception.dart';
 import 'package:reaprime/src/util/remote_update_report.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/monotonic_clock.dart';
 import 'plugin_test_helpers.dart';
 
 class _FailingSeedSourceService extends PluginSourceService {
@@ -147,7 +148,7 @@ function createPlugin() {
       for (final plugin in loader.availablePlugins) {
         await loader.removePlugin(plugin.id);
       }
-      service = PluginSourceService(loader);
+      service = PluginSourceService(loader, now: monotonicClock().now);
     });
 
     tearDown(() async {
