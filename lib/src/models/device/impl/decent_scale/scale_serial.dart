@@ -22,9 +22,13 @@ class HDSSerial implements Scale, TransportHandoffScale {
   static const _warningTicks = 3;
   static const _disconnectTicks = 6;
 
-  HDSSerial({required this._transport}) {
+  HDSSerial({required this._transport, this._now = _defaultNow}) {
     _log = Logger("Serial HDS#${_transport.name}");
   }
+
+  final DateTime Function() _now;
+
+  static DateTime _defaultNow() => DateTime.now();
 
   final BehaviorSubject<ConnectionState> _connectionSubject =
       BehaviorSubject.seeded(ConnectionState.discovered);
@@ -306,7 +310,7 @@ class HDSSerial implements Scale, TransportHandoffScale {
         : unsignedWeight;
     _snapshotHandler.add(
       ScaleSnapshot(
-        timestamp: DateTime.now(),
+        timestamp: _now(),
         weight: signedWeight / 10,
         batteryLevel: 100,
       ),

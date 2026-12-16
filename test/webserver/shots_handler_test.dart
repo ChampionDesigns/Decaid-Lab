@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
@@ -15,6 +16,8 @@ import 'package:reaprime/src/services/storage/drift_bean_storage.dart';
 import 'package:reaprime/src/services/storage/drift_storage_service.dart';
 import 'package:reaprime/src/services/webserver/shots_handler.dart';
 import 'package:shelf_plus/shelf_plus.dart';
+
+import '../helpers/monotonic_clock.dart';
 
 void main() {
   late AppDatabase db;
@@ -663,25 +666,28 @@ void main() {
       }
     });
 
-    test('non-bookkeeping extras change advances updatedAt', () async {
-      await persistAnnotatedShot();
+    test(
+      'non-bookkeeping extras change advances updatedAt',
+      () => withClock(monotonicClock(), () async {
+        await persistAnnotatedShot();
 
-      final before = await decode(await sendGet('/api/v1/shots/annotated'));
+        final before = await decode(await sendGet('/api/v1/shots/annotated'));
 
-      final (putJson, getJson) = await putAndGet('annotated', {
-        'annotations': {
-          'extras': {'favorite': true},
-        },
-      });
+        final (putJson, getJson) = await putAndGet('annotated', {
+          'annotations': {
+            'extras': {'favorite': true},
+          },
+        });
 
-      for (final json in [putJson, getJson]) {
-        expect(
-          DateTime.parse(json['updatedAt'])
-              .isAfter(DateTime.parse(before['updatedAt'] as String)),
-          isTrue,
-        );
-      }
-    });
+        for (final json in [putJson, getJson]) {
+          expect(
+            DateTime.parse(json['updatedAt'])
+                .isAfter(DateTime.parse(before['updatedAt'] as String)),
+            isTrue,
+          );
+        }
+      }),
+    );
 
     test('PUT with measurements is rejected', () async {
       await persistAnnotatedShot();
@@ -743,24 +749,27 @@ void main() {
       expect((getJson['annotations'] as Map)['enjoyment'], isNull);
     });
 
-    test('content patch advances updatedAt', () async {
-      await persistAnnotatedShot();
+    test(
+      'content patch advances updatedAt',
+      () => withClock(monotonicClock(), () async {
+        await persistAnnotatedShot();
 
-      final before = await decode(await sendGet('/api/v1/shots/annotated'));
+        final before = await decode(await sendGet('/api/v1/shots/annotated'));
 
-      final (putJson, getJson) = await putAndGet('annotated', {
-        'annotations': {'espressoNotes': 'edited'},
-      });
+        final (putJson, getJson) = await putAndGet('annotated', {
+          'annotations': {'espressoNotes': 'edited'},
+        });
 
-      for (final json in [putJson, getJson]) {
-        expect(json['updatedAt'], endsWith('Z'));
-        expect(
-          DateTime.parse(json['updatedAt'])
-              .isAfter(DateTime.parse(before['updatedAt'] as String)),
-          isTrue,
-        );
-      }
-    });
+        for (final json in [putJson, getJson]) {
+          expect(json['updatedAt'], endsWith('Z'));
+          expect(
+            DateTime.parse(json['updatedAt'])
+                .isAfter(DateTime.parse(before['updatedAt'] as String)),
+            isTrue,
+          );
+        }
+      }),
+    );
 
     test('first uploaded_to_decent write on a shot with no annotations '
         'preserves updatedAt', () async {
@@ -861,7 +870,7 @@ void main() {
 
     test(
       'mixed bookkeeping plus meaningful extra advances updatedAt',
-      () async {
+      () => withClock(monotonicClock(), () async {
         await persistAnnotatedShot();
         final before = await decode(await sendGet('/api/v1/shots/annotated'));
 
@@ -880,7 +889,7 @@ void main() {
             isTrue,
           );
         }
-      },
+      }),
     );
 
     test(

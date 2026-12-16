@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/import/parsers/enjoyment_scale.dart';
@@ -281,7 +282,7 @@ class ShotsHandler {
             .sameContent(existingShot);
         merged['updatedAt'] =
             (contentChanged
-                    ? DateTime.now().toUtc()
+                    ? clock.now().toUtc()
                     : existingShot.updatedAt ??
                           existingShot.createdAt ??
                           existingShot.timestamp)
