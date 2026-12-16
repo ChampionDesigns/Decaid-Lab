@@ -247,6 +247,8 @@ final class QueueRoutedBleTransport extends FakeBleTransport {
 
   final UniversalBleTransport ble;
   bool routeWrites = false;
+  bool linkRecoveryThroughBle = false;
+  Object? connectFailure;
   static final Set<String> _routed = {
     Endpoint.requestedState.uuid,
     Endpoint.writeToMMR.uuid,
@@ -320,6 +322,15 @@ final class QueueRoutedBleTransport extends FakeBleTransport {
     }
     final hold = disconnectHold;
     if (hold != null) await hold.future;
+    if (routeWrites && linkRecoveryThroughBle) await ble.disconnect();
     await super.disconnect();
+  }
+
+  @override
+  Future<void> connect() async {
+    final failure = connectFailure;
+    if (failure != null) throw failure;
+    if (routeWrites && linkRecoveryThroughBle) await ble.connect();
+    await super.connect();
   }
 }

@@ -202,6 +202,50 @@ void main() {
     });
   });
 
+  group('an idle that starts on the wire behind a write that fails with a '
+      'GATT error, and that the link teardown aborts', () {
+    Future<(Future<Object?>, Future<Object?>)> idleAbortedByTeardown() async {
+      transport.linkRecoveryThroughBle = true;
+      final recovery = transport.disconnectHold = Completer<void>();
+      final espressoHold = platform.holdState(_espresso);
+      platform.failState(_espresso, UniversalBleErrorCode.gattError);
+      final (first,) = await heldEspresso();
+      final heldIdle = platform.holdState(_idle);
+      platform.failState(_idle, UniversalBleErrorCode.deviceDisconnected);
+      final idle = requestState(MachineState.idle);
+      await time.until(() => _pendingInQueue(transport) == 1);
+
+      espressoHold.complete();
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+      expect(platform.requestedStates, [_espresso, _idle]);
+      heldIdle.complete();
+      await time.elapse(const Duration(milliseconds: 10));
+      recovery.complete();
+      return (first, idle);
+    }
+
+    test('goes out after the link recovery', () async {
+      await start();
+      final (first, idle) = await idleAbortedByTeardown();
+
+      expect(await settle(idle), isNull);
+      expect(await settle(first), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_espresso, _idle, _idle]);
+    });
+
+    test('fails with a not-connected error and is not sent again when the '
+        'link recovery fails', () async {
+      await start();
+      transport.connectFailure = StateError('simulated reconnect failure');
+      final (first, idle) = await idleAbortedByTeardown();
+
+      expect(await settle(idle), isA<DeviceNotConnectedException>());
+      await settle(first);
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_espresso, _idle]);
+    });
+  });
+
   group('a GATT error that clears the queue', () {
     Future<(Object?, Object?)> espressoThenFillerThenIdle() async {
       final held = platform.holdState(_espresso);
