@@ -1196,6 +1196,7 @@ void main() {
     harness.uploader.gate = Completer<void>();
     final machine = TestDe1();
     addTearDown(machine.dispose);
+    final openedAt = tester.binding.clock.now();
     await _pumpView(
       tester,
       machine: machine,
@@ -1203,6 +1204,7 @@ void main() {
       binding: FirmwareManagedInstallBinding(
         machine: machine,
         client: harness.client,
+        uploadElapsed: () => tester.binding.clock.now().difference(openedAt),
       ),
     );
 
@@ -1222,8 +1224,7 @@ void main() {
     report!(0.4);
     await tester.pump();
     const estimateThreshold = Duration(milliseconds: 1100);
-    // real-time-test: the dialog estimates from a real Stopwatch
-    await tester.runAsync(() => Future<void>.delayed(estimateThreshold));
+    await tester.pump(estimateThreshold);
     report(0.6);
     await tester.pump();
     expect(find.text('60%'), findsOneWidget);
