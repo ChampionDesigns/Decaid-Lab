@@ -154,9 +154,27 @@ Discovery services are responsible for scanning and creating device instances. E
     DE1 machines remain on `M`.
   - Missing observed data is temporarily unavailable; endpoints without a
     serial representation are unsupported. These are distinct errors.
-  - Notification liveness uses the existing snapshot watchdog and normal
-    `ConnectionManager` reconnect lifecycle. Serial has no separate keepalive
-    or reconnect loop.
+  - The firmware gives the app conversation to one wire at a time. A complete
+    line from another wire (BLE or the second USB port) takes it and drops
+    every serial subscription. `UnifiedDe1Transport` therefore sends `<+N>`
+    every 5 s while a serial session is connected; it takes the conversation
+    back, and the firmware replies with an immediate `[N]`.
+  - The transport resends every subscription (the `_serialConnect` set, plus
+    `<+S>` and `<-M>` after Bengle shot samples are enabled; never `<B>02`)
+    after a sign that the conversation was lost: an empty line, a newline
+    that ends a line torn more than 1 s earlier, or no frame for 7 s. The 7 s
+    limit is one keepalive period plus 2 s for the `[N]` reply, and it stays
+    below the 10 s snapshot watchdog. Any frame counts, not only `[N]`: a lost
+    conversation drops every subscription at once, and a DE1 that does not
+    answer `<+N>` with `[N]` still streams `[M]`. One event gives one
+    resubscribe; the first newline of a connect is ignored.
+  - The keepalive and the resubscribe stop at disconnect and do not run while
+    a firmware transfer holds the firmware gate
+    (`UnifiedDe1Transport.runWithoutSerialKeepalive`), because the firmware
+    then hears only the upload's wire.
+  - The snapshot watchdog and the normal `ConnectionManager` reconnect
+    lifecycle stay as the last resort when a resubscribe does not restore
+    the stream.
   - SensorBasket serial discovery accepts finite and non-finite values in all
     four telemetry slots and firmware whitespace variants. Invalid channel
     readings remain present as `null` in sensor snapshots; valid values and
@@ -1722,6 +1740,36 @@ New releases in a supported format do not require a new Decaid build.
 If the install outcome is unknown, firmware may have been erased or only
 partially written. Check the machine before retrying. If the update fails or you
 cannot confirm the running build, contact Decent support for recovery guidance.
+
+Decaid checks again that the machine is idle when the install reaches the front
+of the machine write queue. If the machine left idle while the install waited,
+the install is refused and nothing is sent. At the same point, and again just
+before each request to sleep and to enter the firmware update mode, Decaid checks
+that the install was not cancelled and that the connection did not change. If a
+check fails, that request is not sent. Decaid never repeats these two requests
+on a new connection after a Bluetooth timeout; the install stops instead.
+
+If an install stops after Decaid may have asked the machine to enter its
+firmware update mode, Decaid sends one request to sleep on the same connection.
+That request ends the update mode. Decaid does not repeat it and does not send it
+on a new connection. The serial keepalive stays stopped until that request is
+sent, because the machine counts each keepalive line as upload activity and stays
+in its update mode. If the transfer stopped before the erase, the dialog says so.
+If the machine does not go to sleep, power cycle the machine.
+
+An install that did not finish blocks the next install on that serial. To clear
+the block, restart the machine. Then, while Decaid is connected to that machine,
+install a firmware file with **Update from file** in Machine Debug. When that
+upload completes on the same connection, Decaid clears the block.
+
+A firmware readback does not clear the block, also after a reconnect. The
+interrupted transfer can leave a complete image in the machine's update storage,
+and the bootloader can program that image at the next start. No machine register
+shows that the machine restarted after the failed transfer.
+
+**Update from file** clears the block only while the machine is Decaid's
+connected machine. An upload to a machine that Machine Debug reaches directly,
+without that connection, leaves the block in place.
 
 ### Enable Detailed Logging
 

@@ -211,6 +211,7 @@ enum _UploadScript {
   approveThenFailBeforeErase,
   throwBeforeErase,
   throwAfterErase,
+  checkThenErase,
 }
 
 /// Fake dispatch adapter: counts transfers, guard approvals and erase calls, and
@@ -227,12 +228,15 @@ final class _CountingUploader implements FirmwareManagedUploader {
   int refusals = 0;
   int erases = 0;
   FirmwareManagedPreEraseGuard? captured;
+  FirmwareManagedDispatchCheck? capturedCheck;
+  int checks = 0;
   void Function()? atDispatch;
 
   @override
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) async {
     transfers++;
@@ -274,6 +278,7 @@ final class _CountingUploader implements FirmwareManagedUploader {
         );
       case _UploadScript.captureOnly:
         captured = guard;
+        capturedCheck = dispatchCheck;
         return const FirmwareManagedTransferOutcome.cancelled();
       case _UploadScript.awaitThenErase:
         _approve(guard);
@@ -298,6 +303,22 @@ final class _CountingUploader implements FirmwareManagedUploader {
         _approve(guard);
         erases++;
         throw StateError(uploaderFaultMarker);
+      case _UploadScript.checkThenErase:
+        await Future<void>.delayed(Duration.zero);
+        try {
+          dispatchCheck(boundary);
+          checks++;
+          dispatchCheck(boundary);
+          checks++;
+        } on FirmwareManagedPreEraseRejected {
+          refusals++;
+          return const FirmwareManagedTransferOutcome.failedBeforeErase(
+            'dispatch check refused',
+          );
+        }
+        _approve(guard);
+        erases++;
+        return const FirmwareManagedTransferOutcome.succeeded();
     }
   }
 
@@ -1054,6 +1075,67 @@ void main() {
       expect(
         recordedState(proposal.operationId)?.state,
         FirmwareActivationState.transferIntent,
+      );
+    });
+
+    test('the dispatch check approves nothing, so the guard still approves the '
+        'one erase', () async {
+      uploader.script = _UploadScript.checkThenErase;
+      final proposal = await readyProposal();
+      final acknowledgement = service.acknowledge(proposal);
+
+      final result = await service.apply(
+        proposal: proposal,
+        acknowledgement: acknowledgement,
+      );
+
+      expect(uploader.checks, 2);
+      expect(uploader.approvals, 1);
+      expect(uploader.erases, 1);
+      expect(result.status, FirmwareManagedApplyStatus.staged);
+    });
+
+    test(
+      'the dispatch check refuses a cancelled apply before any write',
+      () async {
+        uploader.script = _UploadScript.checkThenErase;
+        final proposal = await readyProposal();
+        final acknowledgement = service.acknowledge(proposal);
+        final cancellation = Completer<void>();
+        uploader.atDispatch = cancellation.complete;
+
+        final result = await service.apply(
+          proposal: proposal,
+          acknowledgement: acknowledgement,
+          cancellation: cancellation.future,
+        );
+
+        expect(uploader.checks, 0);
+        expect(uploader.refusals, 1);
+        expect(uploader.approvals, 0);
+        expect(uploader.erases, 0);
+        expect(result.status, FirmwareManagedApplyStatus.notStarted);
+        expect(result.intentCleanup, FirmwareManagedIntentCleanup.released);
+        expect(recordedState(proposal.operationId), isNull);
+      },
+    );
+
+    test('the dispatch check refuses once the operation finished', () async {
+      uploader.script = _UploadScript.captureOnly;
+      final proposal = await readyProposal();
+      final acknowledgement = service.acknowledge(proposal);
+
+      await service.apply(proposal: proposal, acknowledgement: acknowledgement);
+
+      expect(
+        () => uploader.capturedCheck!(boundaryFor()),
+        throwsA(
+          isA<FirmwareManagedPreEraseRejected>().having(
+            (rejection) => rejection.reason,
+            'reason',
+            FirmwareManagedPreEraseRejection.notArmed,
+          ),
+        ),
       );
     });
 

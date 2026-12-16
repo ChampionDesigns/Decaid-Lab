@@ -906,9 +906,11 @@ final class FirmwareActivationStore {
 
   /// Releases the exact pre-erase transfer intent of [operationId].
   ///
-  /// This deletion exists for one proven outcome: the transfer of that operation
-  /// failed or was cancelled before any erase could have been dispatched, so the
-  /// machine is untouched and the operation will never be resumed. A staged or
+  /// This deletion exists for two proven outcomes. The transfer of that
+  /// operation failed or was cancelled before any erase could have been
+  /// dispatched, so the machine is untouched and the operation will never be
+  /// resumed. Or a completed upload from file on the same connection proved
+  /// what the machine holds. A staged or
   /// verified operation is refused because its evidence may describe a machine
   /// that was already erased, and a target or pinned candidate that differs from
   /// the recorded one is refused because it is not this operation's intent. Every

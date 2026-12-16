@@ -74,6 +74,7 @@ enum De1StateEnum {
   airPurge(0x14),
   schedIdle(0x15),
   fwUpgrade(0x16),
+  pistonPurge(0x17),
   unknown(-1);
 
   final int hexValue;
@@ -121,6 +122,8 @@ enum De1StateEnum {
         return De1StateEnum.fatalError;
       case MachineState.fwUpgrade:
         return De1StateEnum.fwUpgrade;
+      case MachineState.pistonPurge:
+        return De1StateEnum.pistonPurge;
       case MachineState.busy:
         return De1StateEnum.busy;
       case MachineState.schedIdle:
@@ -164,6 +167,7 @@ enum De1SubState {
   userNotPresent(0x13, 'User is not present.'),
   puffing(0x14, 'Puffing.'),
   pumpZeroing(0x15, 'Waiting for the pump boards to zero.'),
+  pumpPurgeNeeded(0x1A, 'Idle only: the pump needs a Piston Purge.'),
 
   errorNaN(200, 'Something died with a NaN.'),
   errorInf(201, 'Something died with an Inf.'),
@@ -371,6 +375,19 @@ enum MMRItem implements MmrAddress {
     MmrValueKind.int32,
     "ProfileModeCaps bitmask: 0x1 = per-frame Power, 0x2 = per-frame Lever, "
     "0x4 = per-frame HOLD, 0x8 = cross-variable power exit",
+  ),
+  featureCaps(
+    0x00803970,
+    4,
+    MmrValueKind.int32,
+    "FeatureCaps bitmask, read only: 0x2 = Piston Purge (state 0x17)",
+  ),
+  pumpPurgeStatus(
+    0x00803994,
+    4,
+    MmrValueKind.int32,
+    "PumpPurgeStatus, read only: byte0 flag, byte1 cause, "
+    "byte2 stage + 1, byte3 last result",
   ),
   nativeShapeLatched(
     0x00803974,

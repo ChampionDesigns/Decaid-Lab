@@ -18,6 +18,7 @@ final class _PendingDe1Write<T> {
     this.coalescingKey,
     this.firmwareDiagnostic,
     this.admissionLease,
+    this.stateRequest,
   });
 
   final Future<T> Function(De1Interface device) call;
@@ -28,6 +29,19 @@ final class _PendingDe1Write<T> {
   final String? coalescingKey;
   final _FirmwareDiagnosticContext? firmwareDiagnostic;
   final HostOperationLease? admissionLease;
+  final MachineState? stateRequest;
+}
+
+final class MachineStateRequestSupersededException
+    extends De1WriteSupersededException {
+  const MachineStateRequestSupersededException(this.state) : super('stop');
+
+  final MachineState state;
+
+  @override
+  String toString() =>
+      'MachineStateRequestSupersededException: a stop request superseded '
+      'the queued ${state.name} request; it was not sent to the machine';
 }
 
 extension De1Governor on De1Controller {
@@ -51,6 +65,7 @@ extension De1Governor on De1Controller {
     required De1ReplayPolicy replayPolicy,
     String? coalescingKey,
     bool firmwareDiagnostic = false,
+    MachineState? stateRequest,
   }) {
     final admission = _admission;
     final admissionResult = admission?.tryAcquireHostOperation(
@@ -68,7 +83,9 @@ extension De1Governor on De1Controller {
     }
     final completer = Completer<T>();
     final operation = _PendingDe1Write<T>(
-      call: write,
+      call: stateRequest == null
+          ? write
+          : _unlessSupersededByStop(stateRequest, write),
       completer: completer,
       targetMachineIdentity: _connectionMachineIdentity,
       connectionGeneration: _connectionGeneration,
@@ -78,6 +95,7 @@ extension De1Governor on De1Controller {
           ? _FirmwareDiagnosticContext()
           : null,
       admissionLease: admissionLease,
+      stateRequest: stateRequest,
     );
 
     if (coalescingKey != null) {
@@ -121,6 +139,36 @@ extension De1Governor on De1Controller {
       _pendingDeviceWrites.addLast(operation);
     }
     return completer.future;
+  }
+
+  Future<T> Function(De1Interface device) _unlessSupersededByStop<T>(
+    MachineState state,
+    Future<T> Function(De1Interface device) write,
+  ) {
+    final epoch = _stateRequestEpoch;
+    return (device) {
+      if (epoch != _stateRequestEpoch) {
+        return Future.error(MachineStateRequestSupersededException(state));
+      }
+      return write(device);
+    };
+  }
+
+  void _supersedeQueuedStateRequests() {
+    _stateRequestEpoch++;
+    final dropped = _pendingDeviceWrites
+        .where((pending) => pending.stateRequest != null)
+        .toList(growable: false);
+    if (dropped.isEmpty) return;
+    _pendingDeviceWrites.removeWhere((pending) => pending.stateRequest != null);
+    for (final pending in dropped) {
+      if (pending.admissionLease != null) {
+        _admission?.release(pending.admissionLease!);
+      }
+      pending.completer.completeError(
+        MachineStateRequestSupersededException(pending.stateRequest!),
+      );
+    }
   }
 
   Future<void> _executeActiveDeviceWrite() async {

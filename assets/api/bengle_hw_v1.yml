@@ -1,10 +1,17 @@
 # =============================================================================
 # Bengle firmware <-> app hardware contract (bengle_hw_v1.yml)
 # =============================================================================
-# contract_version: 7
+# contract_version: 8
 #
 # Generated from the firmware register table at firmware commit
 # a279dc215ce2276afec03a26e297ca91becd7c7b (rev-list count 733).
+#
+# contract_version 8: adds row 63 FeatureCaps (read-only bitmask; bit 1 =
+# the firmware knows the API state PistonPurge 0x17) and row 67
+# PumpPurgeStatus (read-only word: flag, cause, stage + 1, last result), both
+# since: unreleased. AppFeatureFlags defines bit 0x4 (PistonPurgeState). The
+# pin does not move: both rows are on a firmware lane, not on the firmware
+# master branch.
 #
 # contract_version 7: the pin moves from ebb12ab3 (rev-list count 711) to
 # a279dc21. The only register table change between them is row 64
@@ -106,13 +113,13 @@
 #     addresses is discarded).
 # =============================================================================
 
-contract_version: 7
+contract_version: 8
 firmware:
   commit: a279dc215ce2276afec03a26e297ca91becd7c7b
   build: null # no released build number for this commit
   source: the firmware register table
 generated: 2026-12-11
-updated: 2026-12-11 # contract_version 7: pin a279dc21, row 64 CPUFirmwareSHA
+updated: 2026-12-15 # contract_version 8: rows 63 FeatureCaps, 67 PumpPurgeStatus (unreleased)
 
 # -----------------------------------------------------------------------------
 # MMR register table
@@ -513,9 +520,9 @@ registers:
     max: 2147483647 # 0x7FFFFFFF -- top bit unavailable (parts of FW treat it as signed)
     effective_min: 0
     effective_max: 16777215
-    bound_note: "Values 0 to 16777215 (2^24 - 1) are stored exactly. Above that, the firmware rounds the value through a float, so low bits are lost; 2147483584 or more stores 0. The value is held in RAM only, not saved across a reboot. The only defined flag is 0x1 (UserNotPresent)."
+    bound_note: "Values 0 to 16777215 (2^24 - 1) are stored exactly. Above that, the firmware rounds the value through a float, so low bits are lost; 2147483584 or more stores 0. The value is held in RAM only, not saved across a reboot. The defined flags are 0x1 (UserNotPresent) and 0x4 (PistonPurgeState, contract_version 8); 0x2 is not used by the app."
     unit: bitmask
-    semantics: "App-reported feature flags; bit0 = app supports the UserNotPresent substate (app writes 1 on connect)."
+    semantics: "App-reported feature flags; bit0 = app supports the UserNotPresent substate (app writes 1 on connect); bit2 = app supports the API state PistonPurge 0x17 and its substates (the app writes 0x5 on connect only when FeatureCaps bit 1 is set; else 0x1). Without bit2 the firmware reports a purge as AirPurge 0x14 + NoState."
 
   - name: RefillKitPresent
     fw_row: 30
@@ -1006,6 +1013,21 @@ registers:
     unit: bitmask
     semantics: "Pump extended-mode capabilities: bit0 constant-power steps, bit1 lever steps, bit2 hold transitions, bit3 cross-variable power-exit steps. Read-only; 0xF at this pin."
 
+  # --- Firmware feature capabilities (contract_version 8) ---------------------
+  - name: FeatureCaps
+    fw_row: 63
+    address: "0x00803970"
+    length: 4
+    perms: R
+    mult: 1
+    value_kind: int32
+    min: 0
+    max: 3
+    unit: bitmask
+    since: unreleased
+    requires_firmware: "a firmware lane image only, not on the firmware master branch; on firmware without it, the read fails and the app counts every bit as 0"
+    semantics: "Firmware feature capabilities. Bit 0 = the shot tail byte 2 is the DE1 emulation switch. Bit 1 = the firmware knows the API state PistonPurge (0x17); an app sends request 0x17 only when bit 1 is 1, and a failed read counts as bit 1 = 0. 0x3 on the lane image. The app reads it once at each Bengle connect (one attempt, 4 s) and never on a DE1."
+
   # --- Native shaping report (contract_version 5) -----------------------------
   - name: NativeShapeLatched
     fw_row: 66
@@ -1020,6 +1042,21 @@ registers:
     since: unreleased
     requires_firmware: "firmware newer than the pin (contract_version 6: the version 2 block in bytes 4-31); not in a released build yet -- on firmware without it, reads fail and the app records no report"
     semantics: "The native shaping settings that the machine latched for the shot. Byte n is at address 0x00803974 + n. Byte 0 source: 0 CLI values, 1 profile block, 2 CLI values because the profile block was refused, 3 DE1 emulation (latched but not used). Byte 1 block rule that refused the block: 0 none, 1 version (every version but 2), 2 mode code, 3 point count, 4 tau range (flow, pressure, filter), 5 ramp range (pressure ramp, flow ramp), 6 unused bytes, 7 P range, 8 P rise, 9 Q range, 10 Q rise. Byte 2 latch count: +1 at each latch for a shot (espresso entry, or a re-latch after a profile upload in heat-up); the latches in the first second after boot do not count. Byte 3 flags: bit 0 = a CLI value is not on the wire step, so the settings in bytes 4-31 are rounded and can break the block rules (the app keeps the report with no settings); the bit covers the pressure goal filter tau too; bit 1 = this image accepts profile block version 2 (always 1 on such an image; information only, the app does not gate the upload on it). Bytes 4-31 the settings the shot runs with, as a version 2 profile block (28 bytes), also for a CLI source: byte 4 version 2, byte 8 pressure ramp tau, byte 25 the pressure goal filter tau, byte 26 flow ramp tau (each U8, 0.02 s, 0-250), bytes 27-31 zero. The app decodes only a version 2 block; any other version gives no settings. Read rule: read bytes 0-15 (Len 3 at 0x00803974) and bytes 16-31 (Len 3 at 0x00803984), then read bytes 0-15 again; equal byte 2 in the first and the last read means one latch, else start again (the app makes at most 3 passes). One Len 7 request gives the same 32 bytes in two reply frames (0x00803974, 0x00803984). The app reads it after the shot starts and accepts a latch count that differs from the count it read before the shot."
+
+  # --- Pump purge status (contract_version 8) ---------------------------------
+  - name: PumpPurgeStatus
+    fw_row: 67
+    address: "0x00803994"
+    length: 4
+    perms: R # read-only; RAM only
+    mult: 1
+    value_kind: int32
+    min: 0
+    max: 2147483647 # 0x7FFFFFFF -- byte 3 is at most 13
+    unit: null
+    since: unreleased
+    requires_firmware: "a firmware lane image only, not on the firmware master branch; the app reads it only when FeatureCaps bit 1 is set"
+    semantics: "One little-endian U32, served as a whole word; byte n is at 0x00803994 + n; packed each main-loop pass. Byte 0 purge-required flag (0 clear, 1 set). Byte 1 cause of the last set: 0 None, 1 Transport, 2 and 3 reserved, 4 Service, 5 ReadError; a clear keeps the cause. Byte 2 purge stage + 1 (the PistonPurge substate 1-14), 0 when the API state is not PistonPurge. Byte 3 result of the last purge: 0 None, 1 Done, 2 TimeLimit, 3 Stopped, 4 Interrupted, 5 NeedsSetup, 6 NotReady, 7 OldFirmware, 8 StepFailed, 9 OverPressure, 10 OutletBlocked, 11 SensorFault, 12 LowWater, 13 PumpFault. The app decodes an unknown code as unknown (<code>). The app reads it at connect, after each Idle or Busy state or substate change, and every 30 s while Idle or Busy."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle
@@ -1086,11 +1123,11 @@ serial_verbs:
     frame: '"<F>" + EXACTLY 40 hex chars: 20-byte the MMR write frame -- byte[0] Len = TRUE payload byte count (firmware requires 1..16), byte[1..3] 24-bit address BIG-endian, byte[4..19] data (int values LE int32 at offset 4, unused tail zeros)'
     zero_pad_rule: "The firmware serial parser consumes exactly sizeof(the MMR write frame) = 20 bytes (40 hex chars) per <F> frame before accepting the newline; a short frame desyncs it. The app zero-pads ONLY writeToMMR frames shorter than 20 bytes (the DFU uploader's final chunk is the sole short-frame producer). The Len byte carries the true length so padding is inert; the BLE path is unchanged and other endpoints are never padded."
   one_shot_read: 'Endpoints without a continuous subscription (versions "A", temperatures "J", calibration "R") read as a round trip: "<+X>" -> await the fresh "[X]" (listener armed before the write) -> "<-X>" sent even on failure; bounded timeout (default 2 s). Continuously-subscribed endpoints serve their latest-received frame; endpoints the firmware cannot emit throw a descriptive UnsupportedError.'
-  keepalive: 'A 5 s periodic "<+N>" actively drives the shared BLE/USB serial view: the firmware source arbitration is last-writer-wins (any byte on the BLE-module UART silently steals the notify stream from a passive USB listener), so the client must keep writing; because add-notify forces an immediate [N], it doubles as a resync for the checksum-less ASCII framing.'
-  throughput: "Downlink ceiling ~1920 B/s: the firmware main loop drains at most 16 bytes per ~120 Hz tick and polls for input only on ticks where it sent nothing (half-duplex, downlink-prioritised). Dual 15 Hz [M]+[S] streams (~42 + ~60 chars/frame) overrun the budget -- hardware-confirmed truncated frames and weight flicker -- so on a confirmed Bengle the app unsubscribes 0xA00D over serial with <-M> (BLE has headroom and keeps 0xA00D subscribed, parse-and-dropped)."
+  keepalive: 'One wire owns the app conversation at a time. A wire becomes the owner when the firmware receives a COMPLETE write line or subscribe line from it; stray bytes and BLE-module "{...}" lines never change the owner. A change of owner clears the old owner''s subscriptions (all of them), cancels a memory read, empties the output queue, and starts the new owner''s stream with a newline. A complete line from another wire still takes the conversation and drops every subscription. The client keeps a 5 s periodic "<+N>": it reclaims the conversation if another wire took it, and because add-notify forces an immediate [N] it doubles as a resync. After any sign that ownership was lost (a lone newline starting the stream, or [N] silence), resend every subscription (<+E>, <+S>, ...). During a firmware upload the firmware hears only the upload''s wire and ignores the other USB port and BLE; an upload with 60 s of silence is abandoned.'
+  throughput: "Downlink ceiling about 30 kB/s: the firmware main loop sends up to 255 bytes per ~120 Hz pass to the USB board and fetches USB input on every pass. The stream is checksum-less ASCII, so a queue overflow still tears a frame, but the budget is now well above the dual 15 Hz [M]+[S] streams. The app still sends <-M> on a confirmed Bengle over serial to keep the stream small; this is a precaution, no longer a measured need."
   bengle_specifics:
     - '"<+S>" is sent unconditionally at serial connect (a plain DE1 simply never emits [S]); "[S]" + 56 hex chars = one 0xA013 frame; the <28-byte drop rule applies on serial too.'
-    - '"<-M>" is sent after Bengle identity is confirmed (v13Model >= 128) -- see throughput.'
+    - '"<-M>" is sent after Bengle identity is confirmed (v13Model >= 128); the reason is in throughput (a precaution, no longer a measured need).'
     - '"<-S>" mirrors at disconnect.'
   usb_identity: # the USB half of brief-Section-5 invariant 11
     enumeration: 'The Bengle enumerates with the pico-sdk DEFAULT VID:PID 0x2E8A:0x000A and product string "TinyUSB Device" (the device ships TinyUSB default descriptors). Captured from hardware.'

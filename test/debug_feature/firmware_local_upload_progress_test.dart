@@ -6,10 +6,15 @@ import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/controllers/de1_controller.dart';
+import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/debug_feature/debug_item_details_view.dart';
+import 'package:reaprime/src/debug_feature/firmware_managed_install.dart';
 import 'package:reaprime/src/debug_feature/firmware_upload_progress.dart';
+import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
 
+import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 
 final class _FirmwarePicker extends FilePickerPlatform {
@@ -58,12 +63,72 @@ final class _UploadDe1 extends TestDe1 {
   }
 }
 
-Future<void> _pumpMachine(WidgetTester tester, _UploadDe1 machine) async {
+final class _LocalInstall implements FirmwareManagedLocalInstall {
+  int completions = 0;
+
+  @override
+  void completed() => completions++;
+}
+
+final class _RecoveryClient
+    implements
+        FirmwareManagedInstallClient,
+        FirmwareManagedInstallLocalRecovery {
+  final _LocalInstall localInstall = _LocalInstall();
+  int starts = 0;
+
+  @override
+  FirmwareManagedInstallTarget? get target => null;
+
+  @override
+  FirmwareManagedLocalInstall? startLocalInstall() {
+    starts++;
+    return localInstall;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> _connect(
+  DeviceController devices,
+  De1Controller controller,
+  _UploadDe1 machine,
+) async {
+  await devices.initialize();
+  await controller.connectToDe1(machine);
+  machine.emitShotSettings(
+    De1ShotSettings(
+      steamSetting: 0,
+      targetSteamTemp: 150,
+      targetSteamDuration: 30,
+      targetHotWaterTemp: 75,
+      targetHotWaterVolume: 50,
+      targetHotWaterDuration: 30,
+      targetShotVolume: 36,
+      groupTemp: 94,
+    ),
+  );
+  await controller.initSettled.firstWhere((generation) => generation != null);
+}
+
+Future<void> _pumpMachine(
+  WidgetTester tester,
+  _UploadDe1 machine, {
+  De1Controller? controller,
+  FirmwareManagedInstallBinding? managedInstall,
+}) async {
   await tester.binding.setSurfaceSize(const Size(1200, 2000));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     ScaffoldMessenger(
-      child: ShadApp(home: De1DebugView(machine: machine, de1Controller: null)),
+      child: ShadApp(
+        home: De1DebugView(
+          machine: machine,
+          de1Controller: controller,
+          managedInstall: managedInstall,
+        ),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -174,5 +239,107 @@ void main() {
     expect(machine.cancels, 1);
     expect(find.text('Updating firmware…'), findsNothing);
     expect(find.text('Firmware update failed'), findsNothing);
+  });
+
+  testWidgets(
+    'a completed upload from file reports the local install it started',
+    (tester) async {
+      final directory = Directory.systemTemp.createTempSync('firmware-pick-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/firmware.bin')
+        ..writeAsBytesSync(const [1, 2, 3, 4]);
+      final picker = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _FirmwarePicker(file.path);
+      addTearDown(() => FilePickerPlatform.instance = picker);
+      final machine = _UploadDe1();
+      final devices = DeviceController([MockDeviceDiscoveryService()]);
+      final controller = De1Controller(controller: devices);
+      await tester.runAsync(() => _connect(devices, controller, machine));
+      addTearDown(() async {
+        await tester.runAsync(controller.dispose);
+        devices.dispose();
+        machine.dispose();
+      });
+      final client = _RecoveryClient();
+      await _pumpMachine(
+        tester,
+        machine,
+        controller: controller,
+        managedInstall: FirmwareManagedInstallBinding(
+          machine: machine,
+          client: client,
+        ),
+      );
+
+      await _openLocalUpload(tester);
+      for (var turn = 0; turn < 500 && !machine.wired; turn++) {
+        await tester.runAsync(() => pumpEventQueue(times: 1));
+        await tester.pump();
+      }
+      expect(machine.wired, isTrue, reason: 'the upload never started');
+      expect(client.starts, 1);
+      expect(client.localInstall.completions, 0);
+
+      machine.upload.complete();
+      for (
+        var turn = 0;
+        turn < 500 && client.localInstall.completions == 0;
+        turn++
+      ) {
+        await tester.runAsync(() => pumpEventQueue(times: 1));
+        await tester.pump();
+      }
+      expect(client.localInstall.completions, 1);
+      await tester.pump(const Duration(milliseconds: 400));
+    },
+  );
+
+  testWidgets('a failed upload from file reports no completed local install', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('firmware-pick-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/firmware.bin')
+      ..writeAsBytesSync(const [1, 2, 3, 4]);
+    final picker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = _FirmwarePicker(file.path);
+    addTearDown(() => FilePickerPlatform.instance = picker);
+    final machine = _UploadDe1();
+    final devices = DeviceController([MockDeviceDiscoveryService()]);
+    final controller = De1Controller(controller: devices);
+    await tester.runAsync(() => _connect(devices, controller, machine));
+    addTearDown(() async {
+      await tester.runAsync(controller.dispose);
+      devices.dispose();
+      machine.dispose();
+    });
+    final client = _RecoveryClient();
+    await _pumpMachine(
+      tester,
+      machine,
+      controller: controller,
+      managedInstall: FirmwareManagedInstallBinding(
+        machine: machine,
+        client: client,
+      ),
+    );
+
+    await _openLocalUpload(tester);
+    for (var turn = 0; turn < 500 && !machine.wired; turn++) {
+      await tester.runAsync(() => pumpEventQueue(times: 1));
+      await tester.pump();
+    }
+    machine.upload.completeError(StateError('verify failed'));
+    for (
+      var turn = 0;
+      turn < 500 && find.text('Firmware update failed').evaluate().isEmpty;
+      turn++
+    ) {
+      await tester.runAsync(() => pumpEventQueue(times: 1));
+      await tester.pump();
+    }
+    expect(find.text('Firmware update failed'), findsOneWidget);
+    expect(client.starts, 1);
+    expect(client.localInstall.completions, 0);
   });
 }

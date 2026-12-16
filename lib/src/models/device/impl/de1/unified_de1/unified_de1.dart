@@ -26,12 +26,14 @@ import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
 import 'package:reaprime/src/models/firmware_wake_window.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
 import 'package:reaprime/src/models/device/managed_firmware_upload.dart';
 import 'package:reaprime/src/models/device/scale.dart';
@@ -58,11 +60,25 @@ part 'scale_calibration_capability.dart';
 part 'cup_warmer_capability.dart';
 part 'wake_schedule_capability.dart';
 part 'puck_estimator_capability.dart';
+part 'piston_purge_capability.dart';
 
 enum _ProfileUploadPolicy { standard, maintenance }
 
+final class _ManagedFirmwareDispatch {
+  _ManagedFirmwareDispatch({
+    required this.token,
+    required this.admitted,
+    required this.check,
+  });
+
+  final _FirmwareCancellationToken token;
+  final FirmwareManagedEraseBoundary admitted;
+  final FirmwareManagedDispatchCheck check;
+}
+
 final class _FirmwareCancellationToken {
   final Completer<void> _cancelled = Completer<void>();
+  bool updateModeRequested = false;
 
   bool get isCancelled => _cancelled.isCompleted;
   Future<void> get cancelled => _cancelled.future;
@@ -671,6 +687,7 @@ class UnifiedDe1
       ]);
       _refillKitSetting = De1RefillKitSettings.auto;
 
+      await readConnectCapabilities();
       await enableUserPresenceFeature();
     } catch (_) {
       if (identical(_sessionOwner, owner)) {
@@ -722,6 +739,14 @@ class UnifiedDe1
     }
   }
 
+  bool get pistonPurgeSupported => false;
+
+  @protected
+  Future<void> readConnectCapabilities() async {}
+
+  @protected
+  int get appFeatureFlagWord => appFeatureFlagUserNotPresent;
+
   Future<void> onDisconnect() async {
     _stopNativeShapingWatch();
     _sessionOwner = null;
@@ -765,10 +790,24 @@ class UnifiedDe1
 
   @override
   Future<void> requestState(MachineState newState) async {
+    if (newState == MachineState.pistonPurge && !pistonPurgeSupported) {
+      throw const PistonPurgeUnsupportedException();
+    }
+    final data = Uint8List.fromList([
+      De1StateEnum.fromMachineState(newState).hexValue,
+    ]);
+    final ticket = _transport.admitStateWrite(
+      Endpoint.requestedState,
+      data,
+      label: '${newState.name} state request',
+    );
     await _prepareColdMaintenanceWorkaround(newState);
-    final Uint8List data = Uint8List(1);
-    data[0] = De1StateEnum.fromMachineState(newState).hexValue;
-    await _transport.writeWithResponse(Endpoint.requestedState, data);
+    _transport.refuseIfStopOvertook(ticket);
+    await _transport.writeWithResponse(
+      Endpoint.requestedState,
+      data,
+      ticket: ticket,
+    );
   }
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
@@ -802,13 +841,13 @@ class UnifiedDe1
     await Future.delayed(const Duration(seconds: 1));
   }
 
-  final StreamController<De1RawMessage> _rawInputController =
-      StreamController();
+  final StreamController<(De1RawMessage, StateWriteTicket?)>
+  _rawInputController = StreamController();
 
   bool _rawStreamInitialized = false;
   @override
   void sendRawMessage(De1RawMessage message) {
-    _rawInputController.add(message);
+    _rawInputController.add((message, _admitRawStateWrite(message)));
   }
 
   @override
@@ -1086,7 +1125,7 @@ class UnifiedDe1
 
   @override
   Future<void> enableUserPresenceFeature() async {
-    await _writeMMRInt(MMRItem.appFeatureFlags, 1);
+    await _writeMMRInt(MMRItem.appFeatureFlags, appFeatureFlagWord);
   }
 
   @override
@@ -1118,10 +1157,18 @@ class UnifiedDe1
   DeviceType get type => DeviceType.machine;
 
   _FirmwareCancellationToken? _fwCancelToken;
+  _ManagedFirmwareDispatch? _managedFirmwareDispatch;
   FirmwareUpdateState _firmwareUpdateState = FirmwareUpdateState.idle;
 
   @override
   FirmwareUpdateState get firmwareUpdateState => _firmwareUpdateState;
+
+  @visibleForTesting
+  bool get debugSerialKeepaliveHeld => _transport.serialKeepaliveHeld;
+
+  @visibleForTesting
+  void debugSetFirmwareUpdateState(FirmwareUpdateState state) =>
+      _firmwareUpdateState = state;
 
   @override
   Future<void> updateFirmware(
@@ -1145,19 +1192,32 @@ class UnifiedDe1
     Uint8List fwImage, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) {
-    if (managedFirmwareBoundary == null) {
+    final admitted = managedFirmwareBoundary;
+    if (admitted == null) {
       throw StateError(
         'updateFirmwareManaged requires an active transport session',
       );
     }
-    return _startFirmwareUpload(fwImage, onProgress, managedEraseGuard: guard);
+    return _startFirmwareUpload(
+      fwImage,
+      onProgress,
+      managedEraseGuard: guard,
+      managedDispatch: (token) => _ManagedFirmwareDispatch(
+        token: token,
+        admitted: admitted,
+        check: dispatchCheck,
+      ),
+    );
   }
 
   Future<void> _startFirmwareUpload(
     Uint8List fwImage,
     void Function(double progress) onProgress, {
     FirmwareManagedPreEraseGuard? managedEraseGuard,
+    _ManagedFirmwareDispatch Function(_FirmwareCancellationToken token)?
+    managedDispatch,
   }) {
     if (_firmwareUpdateState != FirmwareUpdateState.idle) {
       throw FirmwareUpdateInProgressException();
@@ -1165,17 +1225,51 @@ class UnifiedDe1
     _firmwareUpdateState = FirmwareUpdateState.erasing;
     final token = _FirmwareCancellationToken();
     _fwCancelToken = token;
+    final dispatch = managedDispatch?.call(token);
+    _managedFirmwareDispatch = dispatch;
     return _updateFirmware(
       fwImage,
       onProgress,
       token,
       managedEraseGuard,
     ).whenComplete(() {
+      if (identical(_managedFirmwareDispatch, dispatch)) {
+        _managedFirmwareDispatch = null;
+      }
       if (identical(_fwCancelToken, token)) {
         _fwCancelToken = null;
         _firmwareUpdateState = FirmwareUpdateState.idle;
       }
     });
+  }
+
+  /// Requests [state] as one step of a firmware upload.
+  ///
+  /// During a managed upload the request is checked immediately before it is
+  /// dispatched and is never retried on a replacement session. Any other
+  /// upload uses [requestState].
+  @protected
+  Future<void> requestFirmwareState(MachineState state) {
+    final dispatch = _managedFirmwareDispatch;
+    if (dispatch == null) {
+      final token = _fwCancelToken;
+      if (state == MachineState.fwUpgrade && token != null) {
+        _throwIfFirmwareCancelled(token);
+        token.updateModeRequested = true;
+      }
+      return requestState(state);
+    }
+    return _transport.writeWithResponse(
+      Endpoint.requestedState,
+      Uint8List.fromList([De1StateEnum.fromMachineState(state).hexValue]),
+      retryOnTimeout: false,
+      beforeDispatch: () {
+        _checkManagedFirmwareDispatch(dispatch, state);
+        if (state == MachineState.fwUpgrade) {
+          dispatch.token.updateModeRequested = true;
+        }
+      },
+    );
   }
 
   /// The exact durable identity the machine itself reported, or null when it

@@ -70,13 +70,14 @@ endpoints 404 only on non-Bengle machines.
 | 59 | MatPreheatEnable | 0x008038D0 | int32 0..1 | persisted |
 | 60 | MatPreheatLeadMin | 0x008038D4 | int32 0..120 | persisted |
 | 61 | MatPreheatActive | 0x008038D8 | int32 0..1 | read-only |
-| 63 | FeatureCaps | 0x00803970 | int32 bits | read-only; bit 0 = DE1 emulation; Decaid does not read it |
+| 63 | FeatureCaps | 0x00803970 | int32 bits | read-only; bit 0 = DE1 emulation, bit 1 = Piston Purge; Decaid reads it at connect for bit 1 only; not on the firmware master branch |
+| 67 | PumpPurgeStatus | 0x00803994 | int32 word | read-only, RAM only; flag, cause, stage + 1, last result; not on the firmware master branch |
 
 ## DE1 emulation
 
-- Every Bengle firmware supports DE1 emulation. Decaid does not read
-  FeatureCaps; the `Bengle` device class is the support check. A DE1 is
-  never supported.
+- Every Bengle firmware supports DE1 emulation. Decaid ignores
+  FeatureCaps bit 0; the `Bengle` device class is the support check. A DE1
+  is never supported.
 - The firmware reads `T_ShotTail.Unused[0]` (tail frame byte 3; byte 0 is
   the frame number) as the DE1 emulation switch.
 - Decaid writes 1 there only when the profile's `de1_emulation` is true and
@@ -84,6 +85,28 @@ endpoints 404 only on non-Bengle machines.
   A Power step, a Lever step or a hold transition gives 0. The firmware
   would run those steps native with the switch on, which is a partial
   emulation.
+
+## Piston Purge (rows 29, 63, 67; state 0x17)
+
+- Rows 63 and 67 and state 0x17 are on a firmware lane image, not on the
+  firmware master branch. Their numbers can change before the lane merges.
+- At each Bengle connect, Decaid reads FeatureCaps once (one attempt, 4 s).
+  Bit 1 set means the firmware knows state 0x17. A failed read or a clear
+  bit means no support. A DE1 never reads it.
+- With support, Decaid writes AppFeatureFlags 0x5 (0x1 UserNotPresent and
+  0x4 PistonPurgeState). Without support, it writes 0x1, as before. Without
+  0x4 the firmware reports a purge as AirPurge 0x14 + NoState.
+- Decaid sends request 0x17 only with support. Idle 0x02 stops a purge.
+- The substate in state 0x17 is the purge stage + 1 (1-14). Decaid decodes
+  it by the state, because the same numbers mean other substates elsewhere.
+  The walks run M1, M2, M2, M1, so the order is not monotonic.
+- Idle substate 26 is PumpPurgeNeeded.
+- Decaid reads PumpPurgeStatus at connect, after each Idle or Busy state or
+  substate change, and every 30 s while Idle or Busy and no firmware upload
+  runs. The flag changes at transport mode, at a purge end, at boot or by a
+  service CLI command. The first three change the state, which starts a
+  read. The 30 s poll finds the CLI case. A failed read keeps the last
+  status.
 
 ## Scale calibration (rows 39-41)
 

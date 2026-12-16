@@ -155,6 +155,7 @@ void main() {
       MMRItem.refillKitPresent: 0,
       MMRItem.profileModeCaps: 0,
       MMRItem.calFlowEst: 1000,
+      MMRItem.featureCaps: 0,
     }.entries) {
       await respondToMmr(entry.key.address, [entry.value]);
     }

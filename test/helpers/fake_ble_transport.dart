@@ -429,6 +429,9 @@ class FakeBleTransport extends BLETransport {
     // instantly instead of eating the fail-closed read timeout; a test for the
     // new pump modes passes 0x3 (Power|Lever) or 0x7 (+HOLD).
     int profileModeCaps = 0,
+    // FeatureCaps (reg 63), read on every Bengle connect. Default 0 (no
+    // Piston Purge) answers the read at once; null leaves it unanswered.
+    int? featureCaps = 0,
   }) {
     queueMmrResponseInt(MMRItem.v13Model, v13Model);
     queueMmrResponseInt(MMRItem.ghcInfo, ghcInfo);
@@ -438,6 +441,9 @@ class FakeBleTransport extends BLETransport {
     queueMmrResponseInt(MMRItem.refillKitPresent, refillKitPresent);
     queueMmrResponseInt(MMRItem.calFlowEst, calFlowEst);
     queueMmrResponseInt(MMRItem.profileModeCaps, profileModeCaps);
+    if (featureCaps != null) {
+      queueMmrResponseInt(MMRItem.featureCaps, featureCaps);
+    }
   }
 
   Future<void> completeNativeShapeConnectRead({int latchCount = 0}) async {

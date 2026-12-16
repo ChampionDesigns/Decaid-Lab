@@ -51,10 +51,18 @@
 ///   legacy or unrecognized value, a build that differs or a dirty tree is never
 ///   read as the pinned candidate, and the flow keeps saying the firmware is
 ///   staged rather than verified.
-/// * The operating-state check happens before the attempt is confirmed. It is not
-///   a lock on the machine, so a state change between that check and the guarded
-///   erase is not detectable here; the guarded upload still refuses a replaced
-///   connection, session or serial.
+/// * The operating-state check happens before the attempt is confirmed and
+///   again at the front of the controller write queue, immediately before the
+///   sleep request. The managed apply checks its cancellation, its armed
+///   operation and its session there too, without the erase approval. It is
+///   not a lock on the machine, so a state change after that request is not
+///   detectable here; the guarded upload still refuses a replaced connection,
+///   session or serial.
+/// * A transfer intent left by an interrupted install keeps refusing that serial
+///   until a completed upload from file on the same controller connection
+///   proves what the machine holds. A firmware readback is never that proof:
+///   at each start the bootloader can program an image that the interrupted
+///   transfer staged, and no machine register shows that a restart happened.
 library;
 
 // ignore_for_file: prefer_initializing_formals
@@ -193,6 +201,17 @@ final class BenglePilotEvidence {
   final MachineState? operatingState;
 }
 
+/// Thrown at the front of the controller write queue when the machine left the
+/// operating states an attempt is admitted from while the attempt was queued.
+class BenglePilotMachineNotQuiescent implements Exception {
+  const BenglePilotMachineNotQuiescent(this.state);
+
+  final MachineState? state;
+
+  @override
+  String toString() => 'BenglePilotMachineNotQuiescent(${state?.name})';
+}
+
 /// Thrown by an evidence reader that could not produce a usable readback.
 class BenglePilotEvidenceUnavailable implements Exception {
   const BenglePilotEvidenceUnavailable(this.reason);
@@ -217,6 +236,13 @@ abstract interface class BenglePilotEvidenceReader {
   /// Reads model, serial, installed build, source identity and operating state
   /// from [machine] now.
   Future<BenglePilotEvidence> read(De1Interface machine);
+
+  /// The operating state [machine] reported most recently, or null when it
+  /// reported none.
+  ///
+  /// Synchronous, because it is checked at the front of the controller write
+  /// queue immediately before the first state request of a transfer.
+  MachineState? operatingStateNow(De1Interface machine);
 }
 
 /// Reports of one firmware source word: the built source and its dirty flag.
@@ -257,6 +283,10 @@ final class BengleMmrEvidenceReader implements BenglePilotEvidenceReader {
   bool supportsTransport(De1Interface machine) =>
       machine is UnifiedDe1 &&
       benglePilotTransports.contains(machine.transportType);
+
+  @override
+  MachineState? operatingStateNow(De1Interface machine) =>
+      machine is UnifiedDe1 ? machine.latestMachineState : null;
 
   @override
   Future<BenglePilotEvidence> read(De1Interface machine) async {
@@ -410,6 +440,19 @@ final class BengleFirmwareInstaller {
 
   DateTime _sessionFirstSeenAt(String sessionId) =>
       _sessionFirstSeen.putIfAbsent(sessionId, _clock);
+
+  bool _releaseIntent(FirmwareActivationRecord record) {
+    try {
+      _store.releaseTransferIntent(
+        operationId: record.operationId,
+        target: record.target,
+        pin: record.pin,
+      );
+      return true;
+    } on Object {
+      return false;
+    }
+  }
 }
 
 final class _BenglePilotBinding {
@@ -430,7 +473,9 @@ final class _BenglePilotClient
     implements
         FirmwareManagedInstallClient,
         FirmwareManagedInstallReadbackSource,
-        FirmwareManagedInstallEarlyEntry {
+        FirmwareManagedInstallEarlyEntry,
+        FirmwareManagedInstallDispatchReport,
+        FirmwareManagedInstallLocalRecovery {
   _BenglePilotClient({
     required BengleFirmwareInstaller installer,
     required De1Interface machine,
@@ -482,6 +527,27 @@ final class _BenglePilotClient
 
   @override
   FirmwareManagedInstallTarget? get target => _target;
+
+  @override
+  bool get lastTransferReachedMachine => _session.reachedMachine;
+
+  @override
+  FirmwareManagedLocalInstall? startLocalInstall() {
+    final controller = _installer._controller;
+    if (!identical(controller.connectedDe1OrNull, _machine)) return null;
+    final capability = _machine is ManagedFirmwareUploadCapability
+        ? _machine as ManagedFirmwareUploadCapability
+        : null;
+    final boundary = capability?.managedFirmwareBoundary;
+    final serial = boundary?.durableMachineId;
+    if (capability == null || boundary == null || serial == null) return null;
+    return _BenglePilotLocalInstall(
+      client: this,
+      capability: capability,
+      boundary: boundary,
+      controllerGeneration: controller.connectionGeneration,
+    );
+  }
 
   @override
   FirmwareManagedInstallReadback? get readback {
@@ -644,6 +710,7 @@ final class _BenglePilotClient
       );
     }
     _session.progressSink = onProgress;
+    _session.reachedMachine = false;
     try {
       return await _previews.confirm(confirmation: confirmation);
     } finally {
@@ -833,6 +900,18 @@ final class _BenglePilotClient
       case FirmwareActivationFound(:final record):
         if (record.state == FirmwareActivationState.verifiedActive) return null;
         _verified = null;
+        if (record.state == FirmwareActivationState.transferIntent) {
+          return _refuse(
+            BenglePilotRefusal.pendingOperation,
+            note:
+                'An earlier install on serial $serial did not finish, so the '
+                'firmware on the machine is not known. A firmware readback '
+                'cannot show which image the machine programs at its next '
+                'start. Restart the machine. Then, while Decaid is connected '
+                'to this machine, install a firmware file with Update from '
+                'file on this screen, and open this again.',
+          );
+        }
         return _refuse(
           BenglePilotRefusal.pendingOperation,
           note:
@@ -973,6 +1052,7 @@ final class _BenglePilotSession
 
   FirmwareManagedSessionAdapter? adapter;
   void Function(double)? progressSink;
+  bool reachedMachine = false;
 
   void capture() {
     final machine = client._machine;
@@ -1010,11 +1090,22 @@ final class _BenglePilotSession
     Uint8List image, {
     required void Function(double progress) onProgress,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
   }) => client._installer._controller.updateFirmwareManaged(
     image,
     onProgress: onProgress,
     guard: guard,
+    dispatchCheck: dispatchCheck,
+    beforeStart: _refuseUnlessQuiescent,
+    onStart: () => reachedMachine = true,
   );
+
+  void _refuseUnlessQuiescent(De1Interface device) {
+    final state = client._installer._evidenceReader.operatingStateNow(device);
+    if (!benglePilotQuiescentStates.contains(state)) {
+      throw BenglePilotMachineNotQuiescent(state);
+    }
+  }
 
   @override
   Future<FirmwareManagedMachineEvidence> read() {
@@ -1029,6 +1120,7 @@ final class _BenglePilotSession
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) {
     final current = adapter;
@@ -1038,8 +1130,60 @@ final class _BenglePilotSession
     return current.transfer(
       package: package,
       guard: guard,
+      dispatchCheck: dispatchCheck,
       cancellation: cancellation,
     );
+  }
+}
+
+/// One local-file upload on the connection a client captured before it started.
+///
+/// A completed upload releases a transfer intent the store holds for that
+/// machine. The upload finished with the machine's own verification of a whole
+/// image, on the same connection and serial, so the earlier interrupted
+/// transfer no longer describes what the machine holds. A staged or verified
+/// record is never touched.
+final class _BenglePilotLocalInstall implements FirmwareManagedLocalInstall {
+  _BenglePilotLocalInstall({
+    required this.client,
+    required this.capability,
+    required this.boundary,
+    required this.controllerGeneration,
+  });
+
+  final _BenglePilotClient client;
+  final ManagedFirmwareUploadCapability capability;
+  final FirmwareManagedEraseBoundary boundary;
+  final int controllerGeneration;
+
+  @override
+  void completed() {
+    final installer = client._installer;
+    final controller = installer._controller;
+    final current = capability.managedFirmwareBoundary;
+    if (!identical(controller.connectedDe1OrNull, client._machine) ||
+        controller.connectionGeneration != controllerGeneration ||
+        current == null ||
+        current.sessionId != boundary.sessionId ||
+        current.connectionGeneration != boundary.connectionGeneration ||
+        current.durableMachineId != boundary.durableMachineId) {
+      return;
+    }
+    final FirmwareActivationLookup lookup;
+    try {
+      lookup = installer._store.readForTarget(
+        FirmwareActivationTarget(
+          family: benglePilotFamily,
+          model: benglePilotModel,
+          durableMachineId: boundary.durableMachineId,
+        ),
+      );
+    } on Object {
+      return;
+    }
+    if (lookup is! FirmwareActivationFound) return;
+    if (lookup.record.state != FirmwareActivationState.transferIntent) return;
+    installer._releaseIntent(lookup.record);
   }
 }
 

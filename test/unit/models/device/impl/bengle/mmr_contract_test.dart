@@ -17,9 +17,9 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 
 /// The contract_version this registration table was written against.
 /// Bump deliberately, together with the enum updates the new contract needs.
-const int _expectedContractVersion = 7;
+const int _expectedContractVersion = 8;
 
-const int _expectedRegisterCount = 63;
+const int _expectedRegisterCount = 65;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -67,7 +67,9 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(MMRItem.refillKitPresent, 'RefillKitPresent'),
   ContractEntry(MMRItem.userPresent, 'UserPresent'),
   ContractEntry(MMRItem.profileModeCaps, 'ProfileModeCaps'),
+  ContractEntry(MMRItem.featureCaps, 'FeatureCaps'),
   ContractEntry(MMRItem.nativeShapeLatched, 'NativeShapeLatched'),
+  ContractEntry(MMRItem.pumpPurgeStatus, 'PumpPurgeStatus'),
   ContractEntry(BengleScaleMmr.endOfShotWeight, 'EndOfShotWeight'),
   ContractEntry(BengleScaleMmr.scaleTare, 'ScaleTare'),
   ContractEntry(BengleMmr.matSetPoint, 'MatSetPoint'),
@@ -495,7 +497,11 @@ registers:
       final unreleased = _contract().rows.where((r) => r.unreleased).toList();
       final fixtureNames = firmwareRows.map((r) => r.name).toSet();
       final fixtureRows = firmwareRows.map((r) => r.fwRow).toSet();
-      expect(unreleased.map((r) => r.name), ['NativeShapeLatched']);
+      expect(unreleased.map((r) => r.name), [
+        'FeatureCaps',
+        'NativeShapeLatched',
+        'PumpPurgeStatus',
+      ]);
       for (final row in unreleased) {
         expect(fixtureNames, isNot(contains(row.name)));
         expect(row.fwRow, isNotNull, reason: '${row.name} has no fw_row');

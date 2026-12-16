@@ -145,6 +145,31 @@ abstract interface class FirmwareManagedInstallReadbackSource {
   Future<void> observe();
 }
 
+/// A client that reports whether its last confirmed transfer reached the
+/// machine.
+///
+/// A transfer reaches the machine when the machine is asked to sleep and to
+/// enter its firmware update mode. Both requests go out before the erase, so a
+/// transfer that stops before the erase can still leave the machine in Sleep or
+/// in its update mode.
+abstract interface class FirmwareManagedInstallDispatchReport {
+  bool get lastTransferReachedMachine;
+}
+
+/// One local-file firmware upload on the machine a client is bound to.
+abstract interface class FirmwareManagedLocalInstall {
+  /// Records that the local-file upload finished with a verified image. Call it
+  /// only after the upload completed without an error.
+  void completed();
+}
+
+/// A client that accepts a completed local-file upload as recovery evidence.
+abstract interface class FirmwareManagedInstallLocalRecovery {
+  /// Captures the bound machine connection before a local-file upload, or
+  /// returns null when this client is not connected to its machine now.
+  FirmwareManagedLocalInstall? startLocalInstall();
+}
+
 /// A client that establishes its own target from the first fresh observation.
 ///
 /// Such a client is offered before the machine has identified itself, so the
@@ -736,10 +761,32 @@ class _FirmwareManagedInstallDialogState
           _caption(theme, 'Nothing was written to the machine.'),
         ];
       case FirmwareOnlineConfirmStatus.notStarted:
+        final client = widget.client;
+        final reached =
+            client is FirmwareManagedInstallDispatchReport &&
+            (client as FirmwareManagedInstallDispatchReport)
+                .lastTransferReachedMachine;
+        if (!reached) {
+          return [
+            const Divider(height: 20),
+            _line('The transfer did not start.'),
+            _caption(theme, 'Nothing was written to the machine.'),
+          ];
+        }
         return [
           const Divider(height: 20),
-          _line('The transfer did not start.'),
-          _caption(theme, 'Nothing was written to the machine.'),
+          _line('The transfer stopped before the erase.'),
+          _caption(
+            theme,
+            'Decaid may have asked the machine to sleep and to enter its '
+            'firmware update mode. No firmware was erased or written.',
+          ),
+          _caption(
+            theme,
+            'If Decaid asked for the update mode, it then asked the machine '
+            'once to leave that mode and go to sleep. If the machine does not '
+            'go to sleep, power cycle the machine.',
+          ),
         ];
       case FirmwareOnlineConfirmStatus.indeterminate:
         return _unknownOutcome(theme);

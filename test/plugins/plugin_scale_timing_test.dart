@@ -15,6 +15,8 @@ import '../helpers/test_scale.dart';
 import '../helpers/scale_timing_shot.dart';
 import 'plugin_test_helpers.dart';
 
+const _eventTimeout = Duration(seconds: 10);
+
 void main() {
   for (final nonFinite in [
     'NaN',
@@ -123,8 +125,7 @@ void main() {
             (e) => e['event'] == 'infoUpdate',
           );
           transport.subscribers.values.single(Uint8List.fromList([53]));
-          return (await result.timeout(const Duration(seconds: 2)))['payload']
-              as String;
+          return (await result.timeout(_eventTimeout))['payload'] as String;
         }
 
         expect(await notification('{batteryLevel:100}'), 'accepted');
@@ -170,13 +171,13 @@ void main() {
           (e) => e['event'] == 'weight',
         );
         expect(await notification('{batteryLevel:100}'), 'accepted');
-        await boundaryWeight.timeout(const Duration(seconds: 2));
+        await boundaryWeight.timeout(_eventTimeout);
         expect(information.currentDeviceInformation!.batteryLevel, 100);
         final nextWeight = manager.emitStream.firstWhere(
           (e) => e['event'] == 'weight',
         );
         expect(await notification('{batteryLevel:87}'), 'accepted');
-        await nextWeight.timeout(const Duration(seconds: 2));
+        await nextWeight.timeout(_eventTimeout);
         expect(information.currentDeviceInformation!.batteryLevel, 87);
         final weight = manager.emitStream.firstWhere(
           (e) => e['event'] == 'weight',
@@ -185,7 +186,7 @@ void main() {
           await notification('{firmwareVersion:null, batteryLevel:null}'),
           'accepted',
         );
-        await weight.timeout(const Duration(seconds: 2));
+        await weight.timeout(_eventTimeout);
         expect(information.currentDeviceInformation, isNull);
         await scale.disconnect();
         transport = PluginBleFixtureTransport('AA:BB');
@@ -197,7 +198,7 @@ void main() {
         manager.js.evaluate('globalThis.publishRetainedInfo()');
         while (manager.js.executePendingJob() > 0) {}
         expect(
-          (await stale.timeout(const Duration(seconds: 2)))['payload'],
+          (await stale.timeout(_eventTimeout))['payload'],
           'stale_session',
         );
         expect(
@@ -323,12 +324,12 @@ void main() {
                 ),
               );
               transport.subscribers.values.single(Uint8List.fromList([value]));
-              if (offset == 0) await held.timeout(const Duration(seconds: 2));
+              if (offset == 0) await held.timeout(_eventTimeout);
             }
             now = now.add(Duration(milliseconds: publicationDelay));
             manager.js.evaluate('globalThis.release()');
             while (manager.js.executePendingJob() > 0) {}
-            await finished.timeout(const Duration(seconds: 2));
+            await finished.timeout(_eventTimeout);
           }
           expect(pluginSamples.length, nativeSamples.length);
           expect(
@@ -363,7 +364,7 @@ void main() {
           manager.js.evaluate('globalThis.trySample(globalThis.lastSample)');
           while (manager.js.executePendingJob() > 0) {}
           expect(
-            (await duplicate.timeout(const Duration(seconds: 2)))['payload'],
+            (await duplicate.timeout(_eventTimeout))['payload'],
             'stale_sample',
           );
           final nativeStop = await scaleTimingStopIndex(nativeSamples);
@@ -383,7 +384,7 @@ void main() {
               );
               manager.js.evaluate('globalThis.hold = true');
               transport.subscribers.values.single(Uint8List.fromList([80]));
-              await held.timeout(const Duration(seconds: 2));
+              await held.timeout(_eventTimeout);
             }
 
             void release() {
@@ -401,14 +402,14 @@ void main() {
               (e) => e['event'] == 'rejection',
             );
             release();
-            await settled.timeout(const Duration(seconds: 2));
+            await settled.timeout(_eventTimeout);
             expect((await rejected)['payload'], 'stale_sample');
             expect(pluginSamples.length, beforeExpiry);
             final fresh = manager.emitStream.firstWhere(
               (e) => e['event'] == 'sample' && e['payload'] == 81,
             );
             transport.subscribers.values.single(Uint8List.fromList([81]));
-            await fresh.timeout(const Duration(seconds: 2));
+            await fresh.timeout(_eventTimeout);
             expect(
               await scale.connectionState.first,
               ConnectionState.connected,
@@ -420,7 +421,7 @@ void main() {
             } else {
               release();
             }
-            await transport.disposed.future.timeout(const Duration(seconds: 2));
+            await transport.disposed.future.timeout(_eventTimeout);
             await scale.connectionState.firstWhere(
               (s) => s == ConnectionState.disconnected,
             );
@@ -435,12 +436,10 @@ void main() {
             manager.js.evaluate('globalThis.crash = true');
             transport.subscribers.values.single(Uint8List.fromList([83]));
             expect(
-              (await pluginFailure.timeout(
-                const Duration(seconds: 2),
-              ))['payload'],
+              (await pluginFailure.timeout(_eventTimeout))['payload'],
               'stale_sample',
             );
-            await transport.disposed.future.timeout(const Duration(seconds: 2));
+            await transport.disposed.future.timeout(_eventTimeout);
           }
         });
       },

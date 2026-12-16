@@ -180,6 +180,7 @@ final class _RecordingUploader implements FirmwareManagedUploader {
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) async {
     transfers++;

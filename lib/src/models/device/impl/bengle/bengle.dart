@@ -19,9 +19,17 @@ class Bengle extends UnifiedDe1
         ScaleCalibrationCapability,
         CupWarmerCapability,
         WakeScheduleCapability,
-        PuckEstimatorCapability
+        PuckEstimatorCapability,
+        PistonPurgeCapability
     implements BengleInterface {
-  Bengle({required super.transport, super.nativeShapingReadTimings});
+  Bengle({
+    required super.transport,
+    super.nativeShapingReadTimings,
+    this.pistonPurgeStatusPollInterval = const Duration(seconds: 30),
+  });
+
+  @override
+  final Duration pistonPurgeStatusPollInterval;
 
   @override
   DeviceImplementation get implementation => DeviceImplementation.bengle;
@@ -41,7 +49,7 @@ class Bengle extends UnifiedDe1
   @protected
   Future<void> beforeFirmwareUpload() async {
     await Future.delayed(Duration(milliseconds: 500), () async {
-      await requestState(MachineState.fwUpgrade);
+      await requestFirmwareState(MachineState.fwUpgrade);
     });
   }
 
@@ -120,11 +128,19 @@ class Bengle extends UnifiedDe1
         .listen(_handleProbeSample);
     await initIntegratedScale();
     await initLedStrip();
+    await startPistonPurgeMonitor();
     startNativeShapingConnectRead();
   }
 
   @override
+  Future<void> dispose() async {
+    await super.dispose();
+    await disposePistonPurge();
+  }
+
+  @override
   Future<void> onDisconnect() async {
+    await stopPistonPurgeMonitor();
     await _probeSub?.cancel();
     _probeSub = null;
     await disposeLedStrip();

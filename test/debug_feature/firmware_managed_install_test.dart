@@ -132,17 +132,20 @@ final class _Uploader implements FirmwareManagedUploader {
   int transfers = 0;
   int erases = 0;
   bool indeterminate = false;
+  bool failBeforeGuard = false;
   Completer<void>? gate;
 
   @override
   Future<FirmwareManagedTransferOutcome> transfer({
     required FirmwareVerifiedPackage package,
     required FirmwareManagedPreEraseGuard guard,
+    required FirmwareManagedDispatchCheck dispatchCheck,
     Future<void>? cancellation,
   }) async {
     transfers++;
     final pending = gate;
     if (pending != null) await pending.future;
+    if (failBeforeGuard) throw StateError('scripted write timeout');
     guard(
       const FirmwareManagedEraseBoundary(
         sessionId: _sessionId,
@@ -218,6 +221,14 @@ final class _Client implements FirmwareManagedInstallClient {
   }
 }
 
+final class _ReportingClient extends _Client
+    implements FirmwareManagedInstallDispatchReport {
+  _ReportingClient({required super.previews, required super.discovery});
+
+  @override
+  bool lastTransferReachedMachine = false;
+}
+
 final class _Harness {
   _Harness({
     required this.supportRoot,
@@ -245,6 +256,7 @@ final class _Harness {
 _Harness _harness({
   int installedBuild = 1300,
   String warningCode = 'compatibility_history_unknown',
+  bool reportsDispatch = false,
 }) {
   final supportRoot = Directory.systemTemp.createTempSync(
     'managed-install-ui-',
@@ -263,6 +275,12 @@ _Harness _harness({
     uploader: uploader,
     operationIdFactory: () => 'op-${++minted}',
   );
+  final previews = FirmwareOnlinePreviewService(
+    discovery: discovery.check,
+    delegate: managed,
+    clock: () => _startedAt,
+    lifetime: const Duration(minutes: 2),
+  );
   return _Harness(
     supportRoot: supportRoot,
     package: package,
@@ -270,15 +288,9 @@ _Harness _harness({
     session: session,
     acquirer: acquirer,
     uploader: uploader,
-    client: _Client(
-      previews: FirmwareOnlinePreviewService(
-        discovery: discovery.check,
-        delegate: managed,
-        clock: () => _startedAt,
-        lifetime: const Duration(minutes: 2),
-      ),
-      discovery: discovery,
-    ),
+    client: reportsDispatch
+        ? _ReportingClient(previews: previews, discovery: discovery)
+        : _Client(previews: previews, discovery: discovery),
   );
 }
 
@@ -965,6 +977,61 @@ void main() {
         );
         expect(find.textContaining('Nothing was written'), findsNothing);
         expect(find.textContaining('Firmware staged'), findsNothing);
+      },
+    );
+  }
+
+  for (final reached in [false, true]) {
+    testWidgets(
+      'a transfer that stops before the erase ${reached ? 'names the requests sent and the recovery' : 'reports that nothing was written'}',
+      (tester) async {
+        final harness = _harness(reportsDispatch: true);
+        addTearDown(harness.close);
+        final client = harness.client as _ReportingClient;
+        final machine = TestDe1();
+        addTearDown(machine.dispose);
+        await _pumpView(
+          tester,
+          machine: machine,
+          binding: FirmwareManagedInstallBinding(
+            machine: machine,
+            client: client,
+          ),
+        );
+
+        await _openDialog(tester);
+        await _check(tester);
+        await _selectPublished(tester);
+        await _prepare(tester);
+        await _acknowledge(tester);
+        harness.uploader.failBeforeGuard = true;
+        client.lastTransferReachedMachine = reached;
+        await tester.tap(find.byKey(managedFirmwareConfirmKey));
+        await tester.pumpAndSettle();
+
+        expect(harness.uploader.transfers, 1);
+        expect(harness.uploader.erases, 0);
+        expect(find.textContaining('outcome is unknown'), findsNothing);
+        expect(
+          find.textContaining('Nothing was written'),
+          reached ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.textContaining('stopped before the erase'),
+          reached ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('may have asked the machine to sleep'),
+          reached ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('once to leave that mode and go to sleep'),
+          reached ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('power cycle the machine'),
+          reached ? findsOneWidget : findsNothing,
+        );
       },
     );
   }

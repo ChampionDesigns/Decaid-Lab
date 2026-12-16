@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
@@ -8,6 +9,7 @@ import 'package:reaprime/src/models/device/ble_service_identifier.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
@@ -32,6 +34,10 @@ const _defaultShotSettingsFrame = <int>[
 ];
 
 const _firmwareMapPollReadTimeout = Duration(seconds: 2);
+
+const _serialKeepaliveInterval = Duration(seconds: 5);
+const _serialFrameSilenceLimit = Duration(seconds: 7);
+const _serialTornLineGap = Duration(seconds: 1);
 
 class _RecoveryCancelled implements Exception {
   const _RecoveryCancelled();
@@ -108,9 +114,22 @@ class UnifiedDe1Transport {
       PublishSubject();
   int _linkGeneration = 0;
   int _appConnects = 0;
+  final StopEpoch _stopEpoch = StopEpoch();
   Future<bool>? _recovery;
   Completer<bool>? _recoveryCancel;
   bool _firmwareMapReadUnavailable = false;
+
+  Timer? _serialKeepaliveTimer;
+  Timer? _serialFrameSilenceTimer;
+  int _serialLivenessGeneration = -1;
+  int _serialKeepaliveHolds = 0;
+  bool _serialLineHasContent = false;
+  DateTime? _serialLineLastByteAt;
+  bool _serialLineSinceSubscribe = false;
+  bool _serialResubscribing = false;
+  DateTime _serialLastFrameAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  bool get serialKeepaliveHeld => _serialKeepaliveHolds > 0;
 
   Stream<device.ConnectionState> get connectionState => _LinkStateStream(
     _transport.connectionState.where(
@@ -434,25 +453,19 @@ class UnifiedDe1Transport {
     }
     await _transportSubscription?.cancel();
 
+    _stopSerialLiveness();
     final generation = ++_notificationGeneration;
+    _serialLineHasContent = false;
+    _serialLineLastByteAt = null;
+    _serialLineSinceSubscribe = false;
     _transportSubscription = _transport.readStream.listen((input) {
       if (generation == _notificationGeneration) _processSerialInput(input);
     });
 
-    await _transport.writeCommand("<+${Endpoint.stateInfo.representation}>");
-    await _transport.writeCommand("<+${Endpoint.shotSample.representation}>");
-    await _transport.writeCommand("<+${Endpoint.waterLevels.representation}>");
-    await _transport.writeCommand("<+${Endpoint.shotSettings.representation}>");
-    await _transport.writeCommand("<+${Endpoint.readFromMMR.representation}>");
-    await _transport.writeCommand("<+${Endpoint.fwMapRequest.representation}>");
-    await _transport.writeCommand("<+${Endpoint.calibration.representation}>");
-    // Bengle 0xA014 estimator stream. Serial-only and unconditional: the
-    // serial parser has no missing-characteristic stall hazard, and a plain
-    // DE1 or an older Bengle firmware simply never emits `[T]`. Deliberately
-    // NOT subscribed over BLE. (0xA013 `<+S>` is no longer subscribed here --
-    // upstream moved it into the gated subscribeBengleShotSample path.)
-    await _transport.writeCommand("<+${Endpoint.estimator.representation}>");
+    await _writeSerialSubscriptions(_transport);
+    _startSerialLiveness(generation);
 
+    _stopEpoch.raise();
     await _transport.writeCommand("<B>02");
 
     // Seed the subject from the local mirror so reads succeed without any
@@ -460,6 +473,168 @@ class UnifiedDe1Transport {
     _shotSettingsSubject.add(
       ByteData.sublistView(Uint8List.fromList(_localShotSettings)),
     );
+  }
+
+  Future<void> _writeSerialSubscriptions(
+    SerialTransport serial, {
+    bool Function()? stillWanted,
+  }) async {
+    Future<void> write(String command) async {
+      if (stillWanted != null && !stillWanted()) return;
+      await serial.writeCommand(command);
+    }
+
+    await write("<+${Endpoint.stateInfo.representation}>");
+    await write("<+${Endpoint.shotSample.representation}>");
+    await write("<+${Endpoint.waterLevels.representation}>");
+    await write("<+${Endpoint.shotSettings.representation}>");
+    await write("<+${Endpoint.readFromMMR.representation}>");
+    await write("<+${Endpoint.fwMapRequest.representation}>");
+    await write("<+${Endpoint.calibration.representation}>");
+    // Bengle 0xA014 estimator stream. Serial-only and unconditional: the
+    // serial parser has no missing-characteristic stall hazard, and a plain
+    // DE1 or an older Bengle firmware simply never emits `[T]`. Deliberately
+    // NOT subscribed over BLE. (0xA013 `<+S>` is no longer subscribed here --
+    // upstream moved it into the gated subscribeBengleShotSample path.)
+    await write("<+${Endpoint.estimator.representation}>");
+  }
+
+  Future<T> runWithoutSerialKeepalive<T>(Future<T> Function() operation) async {
+    _serialKeepaliveHolds++;
+    _cancelSerialLivenessTimers();
+    try {
+      return await operation();
+    } finally {
+      _serialKeepaliveHolds--;
+      if (_serialKeepaliveHolds == 0 &&
+          _serialLivenessGeneration == _notificationGeneration) {
+        _startSerialLiveness(_serialLivenessGeneration);
+      }
+    }
+  }
+
+  void _startSerialLiveness(int generation) {
+    if (transportType != TransportType.serial) return;
+    if (generation != _notificationGeneration) return;
+    _serialLivenessGeneration = generation;
+    if (serialKeepaliveHeld) return;
+    _cancelSerialLivenessTimers();
+    _serialKeepaliveTimer = Timer.periodic(
+      _serialKeepaliveInterval,
+      (_) => _sendSerialKeepalive(generation),
+    );
+    _serialLastFrameAt = clock.now();
+    _armSerialFrameSilence(generation, _serialFrameSilenceLimit);
+  }
+
+  void _stopSerialLiveness() {
+    _serialLivenessGeneration = -1;
+    _cancelSerialLivenessTimers();
+  }
+
+  void _cancelSerialLivenessTimers() {
+    _serialKeepaliveTimer?.cancel();
+    _serialKeepaliveTimer = null;
+    _serialFrameSilenceTimer?.cancel();
+    _serialFrameSilenceTimer = null;
+  }
+
+  bool _serialLivenessActive(int generation) =>
+      generation == _serialLivenessGeneration &&
+      generation == _notificationGeneration &&
+      !serialKeepaliveHeld;
+
+  void _armSerialFrameSilence(int generation, Duration delay) {
+    _serialFrameSilenceTimer?.cancel();
+    _serialFrameSilenceTimer = Timer(delay, () {
+      if (!_serialLivenessActive(generation)) return;
+      final silence = clock.now().difference(_serialLastFrameAt);
+      if (silence < _serialFrameSilenceLimit) {
+        _armSerialFrameSilence(generation, _serialFrameSilenceLimit - silence);
+        return;
+      }
+      _log.warning(
+        'No serial frame for ${_serialFrameSilenceLimit.inSeconds}s; '
+        'resending every subscription',
+      );
+      _resubscribeSerial(generation);
+      _serialLastFrameAt = clock.now();
+      _armSerialFrameSilence(generation, _serialFrameSilenceLimit);
+    });
+  }
+
+  void _sendSerialKeepalive(int generation) {
+    if (!_serialLivenessActive(generation)) return;
+    final serial = _transport as SerialTransport;
+    unawaited(
+      serial.writeCommand('<+${Endpoint.stateInfo.representation}>').catchError(
+        (Object e, StackTrace st) {
+          _log.fine('Serial keepalive write failed', e, st);
+        },
+      ),
+    );
+  }
+
+  void _resubscribeSerial(int generation) {
+    if (_serialResubscribing) return;
+    _serialResubscribing = true;
+    _serialLineSinceSubscribe = false;
+    final serial = _transport as SerialTransport;
+    Future<void> resubscribe() async {
+      bool stillWanted() => _serialLivenessActive(generation);
+      await _writeSerialSubscriptions(serial, stillWanted: stillWanted);
+      if (_bengleShotSampleEnabled && stillWanted()) {
+        await serial.writeCommand(
+          '<+${Endpoint.bengleShotSample.representation}>',
+        );
+      }
+      if (_bengleShotSampleEnabled && stillWanted()) {
+        await serial.writeCommand('<-${Endpoint.shotSample.representation}>');
+      }
+    }
+
+    unawaited(
+      resubscribe()
+          .catchError((Object e, StackTrace st) {
+            _log.warning('Serial resubscribe failed', e, st);
+          })
+          .whenComplete(() => _serialResubscribing = false),
+    );
+  }
+
+  void _watchSerialStreamStart(String input) {
+    final generation = _notificationGeneration;
+    final now = clock.now();
+    final lastByteAt = _serialLineLastByteAt;
+    var lineFromEarlierChunk = _serialLineHasContent;
+    for (final unit in input.codeUnits) {
+      if (unit == 0x0A) {
+        final tornLine =
+            lineFromEarlierChunk &&
+            lastByteAt != null &&
+            now.difference(lastByteAt) >= _serialTornLineGap;
+        lineFromEarlierChunk = false;
+        if (!_serialLineHasContent || tornLine) {
+          _onSerialStreamStart(generation);
+        } else {
+          _serialLineSinceSubscribe = true;
+        }
+        _serialLineHasContent = false;
+      } else if (unit != 0x0D && unit != 0x20 && unit != 0x09) {
+        _serialLineHasContent = true;
+      }
+    }
+    _serialLineLastByteAt = now;
+  }
+
+  void _onSerialStreamStart(int generation) {
+    if (!_serialLineSinceSubscribe) return;
+    if (!_serialLivenessActive(generation)) return;
+    _log.warning(
+      'Serial stream restarted with a lone newline; '
+      'resending every subscription',
+    );
+    _resubscribeSerial(generation);
   }
 
   void _cancelRecovery() {
@@ -477,6 +652,7 @@ class UnifiedDe1Transport {
 
   Future<void> dispose() async {
     _cancelRecovery();
+    _stopSerialLiveness();
     _notificationGeneration++;
     _serialResponses.failAll(StateError('Serial transport disposed'));
     await _transportSubscription?.cancel();
@@ -505,6 +681,7 @@ class UnifiedDe1Transport {
 
   Future<void> disconnect() async {
     _cancelRecovery();
+    _stopSerialLiveness();
     _notificationGeneration++;
     _serialResponses.failAll(StateError('Serial transport disconnected'));
     _log.warning('disconnect() called by app code', null, StackTrace.current);
@@ -564,6 +741,7 @@ class UnifiedDe1Transport {
   void _resetCachedState() {
     if (_cacheCleared) return;
     _cacheCleared = true;
+    _stopSerialLiveness();
     _notificationGeneration++;
     _currentBuffer = '';
     _stateSubject.close();
@@ -604,6 +782,7 @@ class UnifiedDe1Transport {
   }
 
   void _processSerialInput(String input) {
+    _watchSerialStreamStart(input);
     _currentBuffer += input;
 
     final firstBracket = _currentBuffer.indexOf('[');
@@ -652,6 +831,8 @@ class UnifiedDe1Transport {
     try {
       final Uint8List payload = hexToBytes(input.substring(3));
       final ByteData data = ByteData.sublistView(payload);
+      _serialLastFrameAt = clock.now();
+      _serialLineSinceSubscribe = true;
       final representation = input[1];
       switch (representation) {
         case "M":
@@ -1021,11 +1202,24 @@ class UnifiedDe1Transport {
     return read(Endpoint.fwMapRequest);
   }
 
+  StateWriteTicket admitStateWrite(
+    LogicalEndpoint endpoint,
+    List<int> data, {
+    String? label,
+  }) => _stopEpoch.admit(endpoint, data, label: label);
+
+  void refuseIfStopOvertook(StateWriteTicket ticket) {
+    if (_stopEpoch.overtook(ticket)) {
+      throw De1WriteSupersededException(ticket.label);
+    }
+  }
+
   Future<void> write(
     LogicalEndpoint endpoint,
     Uint8List data, {
     bool retryOnTimeout = true,
   }) async {
+    final ticket = admitStateWrite(endpoint, data);
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1046,6 +1240,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.write: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            refuseIfStopOvertook(ticket);
             await _bleWrite(endpoint, data, false);
             break;
           case TransportType.serial:
@@ -1054,6 +1249,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.write: endpoint ${endpoint.name} has no serial wire support',
               );
             }
+            refuseIfStopOvertook(ticket);
             await _serialWrite(endpoint, data);
             break;
           default:
@@ -1083,7 +1279,9 @@ class UnifiedDe1Transport {
     Uint8List data, {
     void Function()? beforeDispatch,
     bool retryOnTimeout = true,
+    StateWriteTicket? ticket,
   }) async {
+    final stateTicket = ticket ?? admitStateWrite(endpoint, data);
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1105,6 +1303,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.writeWithResponse: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             await _bleWrite(endpoint, data, true);
             break;
@@ -1114,6 +1313,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.writeWithResponse: endpoint ${endpoint.name} has no serial wire support',
               );
             }
+            refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             await _serialWrite(endpoint, data);
             break;
