@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/transport/ble_operation_cancelled_exception.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
@@ -93,23 +95,152 @@ void main() {
     expect(platform.requestedStates, [_espresso]);
   });
 
-  test('an idle whose own write times out fails by the deadline when the '
-      'link-recovery disconnect stalls, and is not sent later', () async {
+  Future<Object?> idleTimedOutWhileLinkRecoveryStalls() async {
+    platform.failState(_idle, UniversalBleErrorCode.gattError);
+    final (outcome, elapsed) = await _settled(
+      _outcome(de1.requestState(MachineState.idle)),
+    );
+    expect(elapsed, lessThan(_deadline + _margin));
+    expect(platform.requestedStates, [_idle]);
+    return outcome;
+  }
+
+  test('an idle whose own write times out answers its timeout by the '
+      'deadline when the link recovery is slow, and is sent again after '
+      'the recovery', () async {
     await start();
+    final stall = transport.disconnectHold = Completer<void>();
+
+    final outcome = await idleTimedOutWhileLinkRecoveryStalls();
+
+    expect(outcome, isA<BleTimeoutException>());
+    stall.complete();
+    await _until(() => platform.requestedStates.length == 2);
+    expect(platform.requestedStates, [_idle, _idle]);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(platform.requestedStates, [_idle, _idle]);
+  });
+
+  test('an idle whose own write timed out gets the result of its resend '
+      'when the link recovery ends in time and the resend is slow', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    platform.failState(_idle, UniversalBleErrorCode.gattError);
+    final since = Stopwatch()..start();
+    final idle = _outcome(de1.requestState(MachineState.idle));
+    await transport.linkRecoveryStarted.future;
+    UniversalBle.timeout = const Duration(seconds: 3);
+    final heldResend = platform.holdState(_idle);
+
+    stall.complete();
+    await _until(() => platform.requestedStates.length == 2);
+    await Future<void>.delayed(_deadline + const Duration(milliseconds: 200));
+    heldResend.complete();
+
+    expect(await idle, isNull);
+    expect(since.elapsed, greaterThan(_deadline));
+    expect(platform.requestedStates, [_idle, _idle]);
+  });
+
+  test('a late resend of a timed-out idle that fails again is not retried '
+      'and raises no error', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    expect(
+      await idleTimedOutWhileLinkRecoveryStalls(),
+      isA<BleTimeoutException>(),
+    );
+    platform.failState(_idle, UniversalBleErrorCode.gattError);
+
+    stall.complete();
+    await _until(() => platform.requestedStates.length == 2);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    expect(platform.requestedStates, [_idle, _idle]);
+  });
+
+  test('an idle whose own write timed out is not sent after a slow link '
+      'recovery when the app disconnects after the timeout', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    expect(
+      await idleTimedOutWhileLinkRecoveryStalls(),
+      isA<BleTimeoutException>(),
+    );
+
+    final disconnected = de1.disconnect();
+    stall.complete();
+    await disconnected;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    expect(platform.requestedStates, [_idle]);
+  });
+
+  test('a write without response of an idle that timed out answers by '
+      'the deadline and is sent again after a slow link recovery', () async {
+    (platform, transport) = await QueueRoutedBleTransport.start();
+    addTearDown(transport.stop);
+    transport.queueOnConnectResponses();
+    final unified = UnifiedDe1Transport(
+      transport: transport,
+      stopRecoveryDeadline: _deadline,
+    );
+    await unified.connect();
+    transport.routeWrites = true;
     final stall = transport.disconnectHold = Completer<void>();
     platform.failState(_idle, UniversalBleErrorCode.gattError);
 
     final (outcome, elapsed) = await _settled(
-      _outcome(de1.requestState(MachineState.idle)),
+      _outcome(
+        unified.write(Endpoint.requestedState, Uint8List.fromList([_idle])),
+      ),
     );
 
     expect(outcome, isA<BleTimeoutException>());
     expect(elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_idle]);
+    stall.complete();
+    await _until(() => platform.requestedStates.length == 2);
+    expect(platform.requestedStates, [_idle, _idle]);
+  });
+
+  test('an idle whose own write timed out is not sent after a slow link '
+      'recovery when a newer espresso reached the wire', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    expect(
+      await idleTimedOutWhileLinkRecoveryStalls(),
+      isA<BleTimeoutException>(),
+    );
+
+    expect(await _outcome(de1.requestState(MachineState.espresso)), isNull);
+    stall.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+
+    expect(platform.requestedStates, [_idle, _espresso]);
+  });
+
+  test('an idle whose own write timed out waits after a slow link recovery '
+      'for a newer espresso in flight, then is not sent', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    expect(
+      await idleTimedOutWhileLinkRecoveryStalls(),
+      isA<BleTimeoutException>(),
+    );
+    UniversalBle.timeout = const Duration(seconds: 3);
+    final held = platform.holdState(_espresso);
+    final espresso = _outcome(de1.requestState(MachineState.espresso));
+    await _until(() => platform.requestedStates.contains(_espresso));
 
     stall.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    expect(platform.requestedStates, [_idle]);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(platform.requestedStates, [_idle, _espresso]);
+    held.complete();
+
+    expect(await espresso, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(platform.requestedStates, [_idle, _espresso]);
   });
 
   test('an idle that waits for a newer dispatched espresso fails by the '

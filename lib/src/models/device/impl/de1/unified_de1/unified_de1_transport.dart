@@ -53,8 +53,10 @@ final class _StopRecoveryDeadline {
   final StackTrace _trace;
   final Stopwatch _sinceFailure = Stopwatch()..start();
 
+  bool get expired => _sinceFailure.elapsed >= _limit;
+
   void throwIfExpired(void Function() onExpired) {
-    if (_sinceFailure.elapsed < _limit) return;
+    if (!expired) return;
     onExpired();
     Error.throwWithStackTrace(_failure, _trace);
   }
@@ -1320,6 +1322,16 @@ class UnifiedDe1Transport {
           }
         }
         dispatched = false;
+        if (retryOnTimeout && !retried && ticket.stop && _isBleTimeout(e)) {
+          return _answerTimedOutStop(
+            e as BleTimeoutException,
+            st,
+            ticket,
+            generation,
+            send: () => _bleWrite(endpoint, data, false),
+            beforeDispatch: null,
+          );
+        }
         if (retryOnTimeout && !retried) {
           retried = true;
           if (ticket.stop) {
@@ -1434,6 +1446,19 @@ class UnifiedDe1Transport {
           }
         }
         dispatched = false;
+        if (retryOnTimeout &&
+            !retried &&
+            stateTicket.stop &&
+            _isBleTimeout(e)) {
+          return _answerTimedOutStop(
+            e as BleTimeoutException,
+            st,
+            stateTicket,
+            generation,
+            send: () => _bleWrite(endpoint, data, true),
+            beforeDispatch: beforeDispatch,
+          );
+        }
         if (retryOnTimeout && !retried) {
           retried = true;
           if (stateTicket.stop) {
@@ -1469,6 +1494,107 @@ class UnifiedDe1Transport {
         rethrow;
       }
     }
+  }
+
+  Future<void> _answerTimedOutStop(
+    BleTimeoutException error,
+    StackTrace st,
+    StateWriteTicket ticket,
+    int generation, {
+    required Future<void> Function() send,
+    void Function()? beforeDispatch,
+  }) async {
+    final deadline = _StopRecoveryDeadline(stopRecoveryDeadline, error, st);
+    var callerAnswered = false;
+    final dispatched = _dispatchTimedOutStopAgain(
+      error,
+      st,
+      ticket,
+      generation,
+      callerAnswered: () => callerAnswered || deadline.expired,
+      send: send,
+      beforeDispatch: beforeDispatch,
+    );
+    try {
+      final resend = await deadline.bound(dispatched, () {
+        callerAnswered = true;
+        _logTimedOutStopAnsweredEarly(ticket, dispatched);
+      });
+      await resend.sent;
+    } catch (e, failureTrace) {
+      _log.warning(
+        '${ticket.label} failed after a BLE timeout',
+        e,
+        failureTrace,
+      );
+      rethrow;
+    }
+  }
+
+  Future<({Future<void> sent})> _dispatchTimedOutStopAgain(
+    BleTimeoutException error,
+    StackTrace st,
+    StateWriteTicket ticket,
+    int generation, {
+    required bool Function() callerAnswered,
+    required Future<void> Function() send,
+    void Function()? beforeDispatch,
+  }) async {
+    _log.warning(
+      '${ticket.label} timed out; sending it again after the link recovery',
+    );
+    if (!await _handleBleTimeout(error, st, generation)) {
+      Error.throwWithStackTrace(error, st);
+    }
+    while (callerAnswered()) {
+      final newerDispatchEnded = _stopResendBlockedBy(ticket, generation);
+      if (newerDispatchEnded == null) break;
+      await newerDispatchEnded;
+    }
+    refuseIfStopOvertook(ticket);
+    beforeDispatch?.call();
+    _stopEpoch.dispatch(ticket);
+    return (sent: _sendDispatchedStop(ticket, send));
+  }
+
+  Future<void> _sendDispatchedStop(
+    StateWriteTicket ticket,
+    Future<void> Function() send,
+  ) async {
+    try {
+      await send();
+    } on BleOperationCancelledException catch (e) {
+      _stopEpoch.returnUnsent(ticket);
+      _noteQueueRecovery(e);
+      rethrow;
+    } catch (_) {
+      _stopEpoch.markMayBeOnWire(ticket);
+      rethrow;
+    }
+    _stopEpoch.markMayBeOnWire(ticket);
+  }
+
+  void _logTimedOutStopAnsweredEarly(
+    StateWriteTicket ticket,
+    Future<({Future<void> sent})> dispatched,
+  ) {
+    _log.warning(
+      '${ticket.label}: link recovery did not end in '
+      '${stopRecoveryDeadline.inMilliseconds} ms; answering the BLE timeout '
+      'and sending it again after the recovery',
+    );
+    dispatched
+        .then((resend) => resend.sent)
+        .then(
+          (_) =>
+              _log.info('${ticket.label} sent again after the link recovery'),
+          onError: (Object e, StackTrace resendTrace) => _log.warning(
+            '${ticket.label} not sent again after the link recovery',
+            e,
+            resendTrace,
+          ),
+        )
+        .ignore();
   }
 
   Future<T> _boundStopWait<T>(

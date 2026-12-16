@@ -26,6 +26,7 @@ import '../../helpers/test_scale_controller.dart';
 int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
 
 final int _espresso = _code(MachineState.espresso);
+final int _idle = _code(MachineState.idle);
 
 const _notConnected = 'DeviceNotConnectedException: machine not connected';
 
@@ -203,6 +204,54 @@ void main() {
     stall.complete();
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_espresso]);
+  });
+
+  group('a stop whose own write times out while the link recovery is '
+      'slow', () {
+    late Completer<void> stall;
+
+    setUp(() {
+      stall = transport.disconnectHold = Completer<void>();
+      addTearDown(() {
+        if (!stall.isCompleted) stall.complete();
+      });
+      platform.failState(_idle, UniversalBleErrorCode.gattError);
+    });
+
+    Future<void> expectSentAgainAfterRecovery() async {
+      expect(platform.requestedStates, [_idle]);
+      stall.complete();
+      await _until(() => platform.requestedStates.length == 2);
+      expect(platform.requestedStates, [_idle, _idle]);
+    }
+
+    test('REST: PUT state/idle answers 504 by the deadline', () async {
+      final since = Stopwatch()..start();
+
+      final response = await put('/api/v1/machine/state/idle')
+          .timeout(_stopDeadline + _margin);
+
+      expect(since.elapsed, lessThan(_stopDeadline + _margin));
+      expect(response.statusCode, 504);
+      expect((await body(response))['error'], contains('BleTimeoutException'));
+      await expectSentAgainAfterRecovery();
+    });
+
+    test('raw WebSocket: the client gets an error frame by the '
+        'deadline', () async {
+      final (channel, frames) = await rawSocket();
+      final since = Stopwatch()..start();
+      sendRawIdle(channel);
+
+      await _until(() => frames.any((f) => f.containsKey('error')));
+
+      expect(since.elapsed, lessThan(_stopDeadline + _margin));
+      expect(
+        frames.where((f) => f.containsKey('error')).single['error'],
+        contains('BleTimeoutException'),
+      );
+      await expectSentAgainAfterRecovery();
+    });
   });
 
   group('raw WebSocket: a stop queued behind a GATT write that times '

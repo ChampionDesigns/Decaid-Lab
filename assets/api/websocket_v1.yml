@@ -154,6 +154,12 @@ channels:
       cancels before it is sent is sent again after the recovery, unless a
       newer state request stands. When the recovery does not end within 10
       seconds of the failure, the write is not sent later and fails. A raw
+      idle or sleep write whose own BLE write times out is sent again after
+      the BLE link recovery. When that recovery does not end within 10
+      seconds of the timeout, the write fails with the BleTimeoutException
+      text, and it is still sent again after the recovery, unless a newer
+      state request stands. Only the log records the result of that late
+      resend. A raw
       idle or sleep write that fails gets
       one MachineRawError frame with the failure text and no write receipt,
       and the socket stays open: for example when the link is gone after the

@@ -544,21 +544,47 @@ paths:
             sent again after the recovery. It returns 409 instead when a
             newer state request reached the machine, or may have, before the
             resend: the newer request stands. A newer request that fails
-            before it is sent does not stop the resend. It returns 500 with
-            `DeviceNotConnectedException: machine not connected` when the
-            link is gone after the recovery. It returns 500 with the text of
-            its own failure, and is not sent later, when the recovery does
-            not end within 10 seconds of that failure.
+            before it is sent does not stop the resend.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/PistonPurgeUnsupportedError"
                   - $ref: "#/components/schemas/MachineStateRequestSupersededError"
+        "500":
+          description: >-
+            The write failed; `error` holds the failure text. An `idle` or
+            `sleep` request that a BLE queue recovery cancels returns 500
+            with `DeviceNotConnectedException: machine not connected` when
+            the link is gone after the recovery. It returns 500 with the text
+            of its own failure, and is not sent later, when the recovery does
+            not end within 10 seconds of that failure.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStateWriteError"
         "503":
           description: >-
             Machine write queue is full for state changes other than `idle`
             and `sleep`
+        "504":
+          description: >-
+            The machine did not confirm the write in time
+            (`BleTimeoutException`), or no frame arrived from the machine in
+            time (`EndpointUnavailableException`). The request may have
+            reached the machine. An `idle` or `sleep` request whose own BLE
+            write times out is sent again after the BLE link recovery. When
+            the recovery ends within 10 seconds of the timeout, the response
+            is the result of that resend, and 504 when the recovery fails.
+            Otherwise the response is 504 at 10
+            seconds, and the request is still sent again after the recovery,
+            unless a newer state request reached the machine, or may have,
+            before the resend. Only the log records the result of that late
+            resend.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStateWriteError"
   /api/v1/machine/profile:
     post:
       summary: Set Machine Profile
@@ -8212,6 +8238,18 @@ components:
         lastResult: none
         lastResultCode: 0
         raw: 257
+    MachineStateWriteError:
+      type: object
+      description: Failure of a state request write, with the failure text.
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: 'DeviceNotConnectedException: machine not connected'
+        st:
+          type: string
+          description: >-
+            Stack trace. Sent for a failure that has no dedicated response.
     MachineStateRequestSupersededError:
       type: object
       required: [error, message]
