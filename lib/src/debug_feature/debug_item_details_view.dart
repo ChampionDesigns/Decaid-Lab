@@ -510,7 +510,7 @@ class _De1DebugViewState extends State<De1DebugView> {
         ShadButton(
           size: ShadButtonSize.sm,
           child: const Text('Send'),
-          onPressed: () {
+          onPressed: () async {
             final message = De1RawMessage(
               type: De1RawMessageType.request,
               operation: De1RawOperationType.write,
@@ -524,7 +524,14 @@ class _De1DebugViewState extends State<De1DebugView> {
               );
               return;
             }
-            controller.sendRawMessage(message);
+            try {
+              await controller.sendRawMessage(message);
+            } catch (error) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Raw send failed: $error')),
+              );
+            }
           },
         ),
       ],
