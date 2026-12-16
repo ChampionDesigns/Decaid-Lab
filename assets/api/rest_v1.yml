@@ -546,7 +546,9 @@ paths:
             resend: the newer request stands. A newer request that fails
             before it is sent does not stop the resend. It returns 500 with
             `DeviceNotConnectedException: machine not connected` when the
-            link is gone after the recovery.
+            link is gone after the recovery. It returns 500 with the text of
+            its own failure, and is not sent later, when the recovery does
+            not end within 10 seconds of that failure.
           content:
             application/json:
               schema:

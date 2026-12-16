@@ -116,6 +116,7 @@ class UnifiedDe1
     this.firmwareVerificationTimeout = const Duration(seconds: 120),
     this.calibrationTimeout = const Duration(seconds: 4),
     this.nativeShapingReadTimings = const NativeShapingReadTimings(),
+    Duration stopRecoveryDeadline = defaultStopRecoveryDeadline,
   }) : _transportIdentity = transport is CanonicalDeviceIdentity
            ? transport as CanonicalDeviceIdentity
            : null {
@@ -124,6 +125,7 @@ class UnifiedDe1
       onNotification: notifyFrom,
       onSessionRecoveryStarted: _onTransportRecoveryStarted,
       onSessionRecovered: _onTransportRecovered,
+      stopRecoveryDeadline: stopRecoveryDeadline,
     );
   }
 

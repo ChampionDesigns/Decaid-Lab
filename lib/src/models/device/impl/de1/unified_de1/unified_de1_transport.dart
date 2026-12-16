@@ -39,10 +39,30 @@ const _firmwareMapPollReadTimeout = Duration(seconds: 2);
 const _serialKeepaliveInterval = Duration(seconds: 5);
 const _serialFrameSilenceLimit = Duration(seconds: 7);
 const _serialTornLineGap = Duration(seconds: 1);
-const _stopResendQueueRecoveryDeadline = Duration(seconds: 10);
+const defaultStopRecoveryDeadline = Duration(seconds: 10);
 
 class _RecoveryCancelled implements Exception {
   const _RecoveryCancelled();
+}
+
+final class _StopRecoveryDeadline {
+  _StopRecoveryDeadline(this._limit, this._failure, this._trace);
+
+  final Duration _limit;
+  final Object _failure;
+  final StackTrace _trace;
+  final Stopwatch _sinceFailure = Stopwatch()..start();
+
+  Future<T> bound<T>(Future<T> wait, void Function() onExpired) {
+    final remaining = _limit - _sinceFailure.elapsed;
+    return wait.timeout(
+      remaining.isNegative ? Duration.zero : remaining,
+      onTimeout: () {
+        onExpired();
+        Error.throwWithStackTrace(_failure, _trace);
+      },
+    );
+  }
 }
 
 class _LinkStateStream extends Stream<device.ConnectionState> {
@@ -100,6 +120,7 @@ class UnifiedDe1Transport {
   final DataTransport _transport;
   final TransportType transportType;
   final Logger _log;
+  final Duration stopRecoveryDeadline;
   final void Function(Endpoint, Uint8List)? onNotification;
   final void Function(int token)? onSessionRecoveryStarted;
   final void Function(int token)? onSessionRecovered;
@@ -215,6 +236,7 @@ class UnifiedDe1Transport {
     this.onNotification,
     this.onSessionRecoveryStarted,
     this.onSessionRecovered,
+    this.stopRecoveryDeadline = defaultStopRecoveryDeadline,
   }) : _transport = transport,
        transportType = transport.transportType,
        _log = Logger("UnifiedDe1Transport-${transport.id}");
@@ -1236,6 +1258,7 @@ class UnifiedDe1Transport {
     var dispatched = false;
     var mayBeOnWire = false;
     var resendingStop = false;
+    _StopRecoveryDeadline? stopDeadline;
     while (true) {
       try {
         _log.fine('about to write to ${endpoint.name}');
@@ -1256,7 +1279,7 @@ class UnifiedDe1Transport {
                 generation,
               );
               if (newerDispatchEnded == null) break;
-              await newerDispatchEnded;
+              await _boundStopWait(stopDeadline, ticket, newerDispatchEnded);
             }
             refuseIfStopOvertook(ticket);
             dispatched = true;
@@ -1292,9 +1315,16 @@ class UnifiedDe1Transport {
         dispatched = false;
         if (retryOnTimeout && !retried) {
           retried = true;
+          if (ticket.stop) {
+            stopDeadline = _StopRecoveryDeadline(stopRecoveryDeadline, e, st);
+          }
           final bool retry;
           try {
-            retry = await _retryAfterFailure(e, st, ticket, generation);
+            retry = await _boundStopWait(
+              stopDeadline,
+              ticket,
+              _retryAfterFailure(e, st, ticket, generation),
+            );
           } catch (_) {
             if (!mayBeOnWire) withdrawStateWrite(ticket);
             rethrow;
@@ -1334,6 +1364,7 @@ class UnifiedDe1Transport {
     var dispatched = false;
     var mayBeOnWire = false;
     var resendingStop = false;
+    _StopRecoveryDeadline? stopDeadline;
     while (true) {
       try {
         _log.fine('about to write to ${endpoint.name}');
@@ -1355,7 +1386,11 @@ class UnifiedDe1Transport {
                 generation,
               );
               if (newerDispatchEnded == null) break;
-              await newerDispatchEnded;
+              await _boundStopWait(
+                stopDeadline,
+                stateTicket,
+                newerDispatchEnded,
+              );
             }
             refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
@@ -1393,9 +1428,16 @@ class UnifiedDe1Transport {
         dispatched = false;
         if (retryOnTimeout && !retried) {
           retried = true;
+          if (stateTicket.stop) {
+            stopDeadline = _StopRecoveryDeadline(stopRecoveryDeadline, e, st);
+          }
           final bool retry;
           try {
-            retry = await _retryAfterFailure(e, st, stateTicket, generation);
+            retry = await _boundStopWait(
+              stopDeadline,
+              stateTicket,
+              _retryAfterFailure(e, st, stateTicket, generation),
+            );
           } catch (_) {
             if (!mayBeOnWire) withdrawStateWrite(stateTicket);
             rethrow;
@@ -1419,6 +1461,21 @@ class UnifiedDe1Transport {
         rethrow;
       }
     }
+  }
+
+  Future<T> _boundStopWait<T>(
+    _StopRecoveryDeadline? deadline,
+    StateWriteTicket ticket,
+    Future<T> wait,
+  ) {
+    if (deadline == null) return wait;
+    return deadline.bound(
+      wait,
+      () => _log.warning(
+        '${ticket.label}: recovery did not end in '
+        '${stopRecoveryDeadline.inMilliseconds} ms; not sending it again',
+      ),
+    );
   }
 
   bool _isBleTimeout(Object error) {
@@ -1455,7 +1512,7 @@ class UnifiedDe1Transport {
         throw const DeviceNotConnectedException.machine();
       }
     } else {
-      await _waitForQueueRecovery(error, st, ticket);
+      await error.recovery;
       final running = _recovery;
       if (running != null) await running;
     }
@@ -1465,22 +1522,6 @@ class UnifiedDe1Transport {
       throw const DeviceNotConnectedException.machine();
     }
     return true;
-  }
-
-  Future<void> _waitForQueueRecovery(
-    BleOperationCancelledException error,
-    StackTrace st,
-    StateWriteTicket ticket,
-  ) async {
-    try {
-      await error.recovery.timeout(_stopResendQueueRecoveryDeadline);
-    } on TimeoutException {
-      _log.warning(
-        '${ticket.label}: BLE queue recovery did not end in '
-        '${_stopResendQueueRecoveryDeadline.inSeconds} s; not sending it again',
-      );
-      Error.throwWithStackTrace(error, st);
-    }
   }
 
   Future<void>? _stopResendBlockedBy(StateWriteTicket ticket, int generation) {
@@ -1499,7 +1540,7 @@ class UnifiedDe1Transport {
     if (error.linkRecoveryRequired) return;
     late final Future<void> recovery;
     recovery = error.recovery
-        .timeout(_stopResendQueueRecoveryDeadline, onTimeout: () {})
+        .timeout(stopRecoveryDeadline, onTimeout: () {})
         .whenComplete(() {
           if (identical(_queueRecoveryAfterCancellation, recovery)) {
             _queueRecoveryAfterCancellation = null;

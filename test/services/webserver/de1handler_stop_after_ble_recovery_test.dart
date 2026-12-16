@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:reaprime/src/services/webserver_service.dart';
 import 'package:reaprime/src/settings/settings_controller.dart';
 import 'package:shelf/shelf_io.dart' as io;
 import 'package:shelf_plus/shelf_plus.dart';
+import 'package:universal_ble/universal_ble.dart';
 import 'package:web_socket_channel/io.dart';
 
 import '../../helpers/mock_device_discovery_service.dart';
@@ -26,6 +28,9 @@ int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
 final int _espresso = _code(MachineState.espresso);
 
 const _notConnected = 'DeviceNotConnectedException: machine not connected';
+
+const _stopDeadline = Duration(seconds: 1);
+const _margin = Duration(milliseconds: 900);
 
 Future<void> _until(bool Function() done) async {
   final deadline = DateTime.now().add(const Duration(seconds: 3));
@@ -41,6 +46,7 @@ void main() {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
   late HttpServer server;
+  late UnifiedDe1 de1;
 
   setUp(() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
@@ -49,7 +55,7 @@ void main() {
     final deviceController = DeviceController([MockDeviceDiscoveryService()]);
     await deviceController.initialize();
     final controller = De1Controller(controller: deviceController);
-    final de1 = UnifiedDe1(transport: transport);
+    de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _stopDeadline);
     await controller.connectToDe1(de1);
     addTearDown(de1.onDisconnect);
     final settingsController = SettingsController(MockSettingsService());
@@ -109,6 +115,22 @@ void main() {
     );
   }
 
+  Future<void> gattErrorWithIdleBehindFiller(void Function() sendIdle) async {
+    final held = platform.holdState(_espresso);
+    platform.failState(_espresso, UniversalBleErrorCode.gattError);
+    final (espresso,) = await heldEspresso();
+    unawaited(de1.setFanThreshhold(50).catchError((_) {}));
+    sendIdle();
+    await _until(
+      () =>
+          UniversalBle.getQueueDiagnostics(transport.ble.id)
+              .pendingOperations ==
+          2,
+    );
+    held.complete();
+    unawaited(espresso.then((r) => r.drain<void>(), onError: (_) {}));
+  }
+
   group('REST: a stop queued behind a GATT write that times out', () {
     for (final stop in [MachineState.idle, MachineState.sleeping]) {
       test('PUT state/${stop.name} answers 200 and reaches the wire after '
@@ -137,6 +159,50 @@ void main() {
       expect((await body(response))['error'], _notConnected);
       expect(platform.requestedStates, [_espresso]);
     });
+  });
+
+  test('REST: PUT state/idle cancelled on the GATT error path answers an '
+      'error by the deadline when the link recovery stalls', () async {
+    final stall = transport.disconnectHold = Completer<void>();
+    addTearDown(() {
+      if (!stall.isCompleted) stall.complete();
+    });
+    late Future<HttpClientResponse> stopped;
+    await gattErrorWithIdleBehindFiller(
+      () => stopped = put('/api/v1/machine/state/idle'),
+    );
+    final since = Stopwatch()..start();
+
+    final response = await stopped.timeout(_stopDeadline + _margin);
+
+    expect(since.elapsed, lessThan(_stopDeadline + _margin));
+    expect(response.statusCode, 500);
+    expect((await body(response))['error'], contains('operationCancelled'));
+    stall.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(platform.requestedStates, [_espresso]);
+  });
+
+  test('raw WebSocket: an idle cancelled on the GATT error path gets an '
+      'error frame by the deadline when the link recovery stalls', () async {
+    final stall = transport.disconnectHold = Completer<void>();
+    addTearDown(() {
+      if (!stall.isCompleted) stall.complete();
+    });
+    final (channel, frames) = await rawSocket();
+    await gattErrorWithIdleBehindFiller(() => sendRawIdle(channel));
+    final since = Stopwatch()..start();
+
+    await _until(() => frames.any((f) => f.containsKey('error')));
+
+    expect(since.elapsed, lessThan(_stopDeadline + _margin));
+    expect(
+      frames.where((f) => f.containsKey('error')).single['error'],
+      contains('operationCancelled'),
+    );
+    stall.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(platform.requestedStates, [_espresso]);
   });
 
   group('raw WebSocket: a stop queued behind a GATT write that times '
