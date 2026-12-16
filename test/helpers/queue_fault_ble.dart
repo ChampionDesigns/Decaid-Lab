@@ -100,7 +100,6 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
   final List<QueueFaultWire> wire = [];
   final Map<int, Completer<void>> holds = {};
   final Map<int, UniversalBleException> failures = {};
-  final Map<int, Completer<void>> _stateWritten = {};
   BleConnectionState connectionStateResult = BleConnectionState.connected;
   Completer<void>? mmrHold;
   Completer<void>? connectionStateStall;
@@ -116,13 +115,6 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
 
   void failState(int state, UniversalBleErrorCode code) => failures[state] =
       UniversalBleException(code: code, message: 'simulated $code');
-
-  Future<void> written(int state) => requestedStates.contains(state)
-      ? Future<void>.value()
-      : (_stateWritten[state] ??= Completer<void>()).future.timeout(
-          _realTimeLimit,
-          onTimeout: () => fail('state $state not written'),
-        );
 
   List<int> get requestedStates => [
     for (final w in wire)
@@ -147,7 +139,6 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
       return;
     }
     if (characteristic != requestedState || value.isEmpty) return;
-    _stateWritten.remove(value.first)?.complete();
     final hold = holds.remove(value.first);
     final failure = failures.remove(value.first);
     if (hold != null) await hold.future;

@@ -43,7 +43,6 @@ void main() {
   late HttpServer server;
   late UnifiedDe1 de1;
   late FakeTime time;
-  late bool realTime;
 
   Future<void> serve() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
@@ -67,20 +66,11 @@ void main() {
   }
 
   Future<void> start() async {
-    realTime = false;
     time = FakeTime();
     await time.drive(serve);
     addTearDown(() => time.drive(transport.stop));
     addTearDown(() => time.drive(de1.onDisconnect));
     addTearDown(() => time.drive(() => server.close(force: true)));
-  }
-
-  Future<void> startInRealTime() async {
-    realTime = true;
-    await serve();
-    addTearDown(transport.stop);
-    addTearDown(de1.onDisconnect);
-    addTearDown(() => server.close(force: true));
   }
 
   Future<HttpClientResponse> put(String path) async {
@@ -97,11 +87,7 @@ void main() {
 
   Future<(Future<HttpClientResponse>,)> heldEspresso() async {
     final espresso = put('/api/v1/machine/state/espresso');
-    if (realTime) {
-      await platform.written(_espresso);
-    } else {
-      await time.pumpUntil(() => platform.requestedStates.contains(_espresso));
-    }
+    await time.pumpUntil(() => platform.requestedStates.contains(_espresso));
     return (espresso,);
   }
 
@@ -111,11 +97,7 @@ void main() {
       Uri.parse('ws://localhost:${server.port}/ws/v1/machine/raw'),
     );
     addTearDown(channel.sink.close);
-    if (realTime) {
-      await channel.ready;
-    } else {
-      await settle(channel.ready);
-    }
+    await settle(channel.ready);
     final frames = <Map<String, dynamic>>[];
     final errorFrame = Completer<void>();
     channel.stream.listen((frame) {
@@ -172,13 +154,14 @@ void main() {
 
     test('PUT state/idle answers an error when the link is gone after the '
         'recovery', () async {
-      await startInRealTime();
+      await start();
       platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       final stopped = put('/api/v1/machine/state/idle');
-      await espresso;
+      await time.pumpUntil(() => _pendingInQueue(transport) == 1);
+      await settle(espresso);
 
-      final response = await stopped;
+      final response = await settle(stopped);
       expect(response.statusCode, 500);
       expect((await body(response))['error'], _notConnected);
       expect(platform.requestedStates, [_espresso]);
@@ -316,14 +299,15 @@ void main() {
 
     test('the client gets an error frame when the link is gone after the '
         'recovery', () async {
-      await startInRealTime();
+      await start();
       final (channel, frames, errorFrame) = await rawSocket();
       platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       sendRawIdle(channel);
-      await espresso;
+      await time.pumpUntil(() => _pendingInQueue(transport) == 1);
+      await settle(espresso);
 
-      await errorFrame.timeout(const Duration(seconds: 3));
+      await settle(errorFrame);
       expect(frames.where((f) => f.containsKey('error')).single, {
         'error': _notConnected,
       });

@@ -275,28 +275,29 @@ void main() {
 
   test('a sleep cancelled by a queue fault fails by the deadline when the '
       'queue recovery disconnect stalls, and is not sent later', () async {
-    await connect(const Duration(seconds: 5));
-    addTearDown(transport.stop);
+    time = FakeTime();
+    await time.drive(() => connect(const Duration(seconds: 5)));
+    addTearDown(() => time.drive(transport.stop));
     platform.holdState(_espresso);
-    final espresso = _outcome(de1.requestState(MachineState.espresso));
-    await platform.written(_espresso);
-    expect(await espresso, isA<TimeoutException>());
+    final espresso = requestState(MachineState.espresso);
+    await time.until(() => platform.requestedStates.contains(_espresso));
+    expect(await time.drive(() => espresso), isA<TimeoutException>());
     final stall = platform.connectionStateStall = Completer<void>();
     addTearDown(() {
       if (!stall.isCompleted) stall.complete();
     });
 
-    final since = Stopwatch()..start();
-    final outcome = await _outcome(de1.requestState(MachineState.sleeping))
-        .timeout(_deadline + _margin, onTimeout: () => 'still pending');
+    final (outcome, elapsed) = await settled(
+      requestState(MachineState.sleeping),
+    );
 
     expect(outcome, isA<BleOperationCancelledException>());
-    expect(since.elapsed, lessThan(_deadline + _margin));
+    expect(elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_espresso]);
 
     stall.complete();
-    // real-time-test: the queue recovery disconnects only after a grace read from DateTime.now (lib/src/services/ble/universal_ble_transport.dart:656), which fake time cannot move.
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await time.elapse(const Duration(milliseconds: 500));
+    expect(platform.connectionStateResult, BleConnectionState.disconnected);
     expect(platform.requestedStates, [_espresso]);
   });
 }

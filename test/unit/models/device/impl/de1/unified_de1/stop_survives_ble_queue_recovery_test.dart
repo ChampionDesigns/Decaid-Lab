@@ -25,7 +25,6 @@ void main() {
   late QueueRoutedBleTransport transport;
   late UnifiedDe1 de1;
   late FakeTime time;
-  late bool realTime;
 
   Future<void> connect() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
@@ -36,47 +35,22 @@ void main() {
   }
 
   Future<void> start() async {
-    realTime = false;
     time = FakeTime();
     await time.drive(connect);
     addTearDown(() => time.drive(transport.stop));
   }
 
-  Future<void> startInRealTime() async {
-    realTime = true;
-    await connect();
-    addTearDown(transport.stop);
-  }
+  Future<Object?> requestState(MachineState state) =>
+      time.run(() => _outcome(de1.requestState(state)));
 
-  Future<Object?> requestState(MachineState state) => realTime
-      ? _outcome(de1.requestState(state))
-      : time.run(() => _outcome(de1.requestState(state)));
+  Future<Object?> setFan(int threshold) =>
+      time.run(() => _outcome(de1.setFanThreshhold(threshold)));
 
-  Future<Object?> setFan(int threshold) => realTime
-      ? _outcome(de1.setFanThreshhold(threshold))
-      : time.run(() => _outcome(de1.setFanThreshhold(threshold)));
-
-  Future<T> settle<T>(Future<T> future) =>
-      realTime ? future : time.drive(() => future);
-
-  Future<void> waitFor(bool Function() done) async {
-    if (!realTime) return time.until(done);
-    final since = Stopwatch()..start();
-    while (!done()) {
-      if (since.elapsed >= const Duration(seconds: 3)) {
-        fail('condition not reached in 3000 ms');
-      }
-      await Future<void>.delayed(Duration.zero);
-    }
-  }
+  Future<T> settle<T>(Future<T> future) => time.drive(() => future);
 
   Future<(Future<Object?>,)> heldEspresso() async {
     final espresso = requestState(MachineState.espresso);
-    if (realTime) {
-      await platform.written(_espresso);
-    } else {
-      await time.until(() => platform.requestedStates.contains(_espresso));
-    }
+    await time.until(() => platform.requestedStates.contains(_espresso));
     return (espresso,);
   }
 
@@ -99,14 +73,14 @@ void main() {
 
     test('a stop whose link is gone after the recovery fails with a '
         'not-connected error', () async {
-      await startInRealTime();
+      await start();
       platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       final stopped = requestState(MachineState.idle);
 
-      expect(await espresso, isA<TimeoutException>());
+      expect(await settle(espresso), isA<TimeoutException>());
 
-      expect(await stopped, isA<DeviceNotConnectedException>());
+      expect(await settle(stopped), isA<DeviceNotConnectedException>());
       expect(platform.requestedStates, [_espresso]);
     });
 
@@ -169,17 +143,19 @@ void main() {
 
   test('a stop cancelled by the fault fails in bounded time when the '
       'recovery disconnect stalls', () async {
-    await startInRealTime();
+    await start();
     platform.holdState(_espresso);
     final (espresso,) = await heldEspresso();
-    expect(await espresso, isA<TimeoutException>());
+    expect(await settle(espresso), isA<TimeoutException>());
     final stall = platform.connectionStateStall = Completer<void>();
     addTearDown(() {
       if (!stall.isCompleted) stall.complete();
     });
 
-    final sleep = await requestState(MachineState.sleeping)
-        .timeout(const Duration(seconds: 5), onTimeout: () => 'still pending');
+    final (sleep, _) = await time.settled(
+      requestState(MachineState.sleeping),
+      within: const Duration(seconds: 5),
+    );
 
     expect(sleep, isA<UniversalBleException>());
     expect(platform.requestedStates, [_espresso]);
@@ -192,7 +168,7 @@ void main() {
       final (espresso,) = await heldEspresso();
       final mmr = setFan(50);
       final idle = requestState(MachineState.idle);
-      await waitFor(() => _pendingInQueue(transport) == 2);
+      await time.until(() => _pendingInQueue(transport) == 2);
       held.complete();
       final outcomes = (await settle(espresso), await settle(idle));
       await settle(mmr);
@@ -234,22 +210,22 @@ void main() {
 
     test('an espresso requested after the idle that a second fault cancels '
         'before the wire does not stop the idle', () async {
-      await startInRealTime();
+      await start();
       final recovery = transport.disconnectHold = Completer<void>();
       final held = platform.holdState(_espresso);
       platform.failState(_espresso, UniversalBleErrorCode.gattError);
       final (first,) = await heldEspresso();
       final mmr = setFan(50);
       final idle = requestState(MachineState.idle);
-      await waitFor(() => _pendingInQueue(transport) == 2);
+      await time.until(() => _pendingInQueue(transport) == 2);
       held.complete();
-      await waitFor(() => transport.linkRecoveryStarted.isCompleted);
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
 
       platform.mmrHold = Completer<void>();
       final heldMmr = setFan(51);
-      await waitFor(() => platform.mmrWrites >= 1);
+      await time.until(() => platform.mmrWrites >= 1);
       final second = requestState(MachineState.espresso);
-      await waitFor(() => _pendingInQueue(transport) == 1);
+      await time.until(() => _pendingInQueue(transport) == 1);
       recovery.complete();
 
       expect(await settle(first), isA<De1WriteSupersededException>());
