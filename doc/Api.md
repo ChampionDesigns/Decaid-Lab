@@ -476,7 +476,7 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 |--------|------|-------------|---------|
 | GET | `/api/v1/machine/info` | Machine model, firmware, features | `de1handler.dart` |
 | GET | `/api/v1/machine/state` | Current machine state + substate. The steam substates `pausedSteam` and `puffing` report as themselves; a stopped refill kit reports `needsWater`/`refillStopped` rather than `needsWater`/`idle` | |
-| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge | |
+| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` and `sleep` are sent at once and drop every state request that still waits in the machine write queue; a firmware update drops every state request that waits behind it; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery | |
 | GET | `/api/v1/machine/settings` | DE1 machine settings (temps, flows) | |
 | POST | `/api/v1/machine/settings` | Update machine settings (one grouped, serialized device write per request). API fan writes are retained locally per machine across app restarts and reapplied after reconnect; the default is 55 (DE1 clamps it to 50) until a fan value is written. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. | |
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
@@ -498,7 +498,7 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 | POST | `/api/v1/machine/waterLevels` | Update water level threshold; retained per machine and reapplied after reconnect | |
 | GET | `/api/v1/machine/capabilities` | List capability identifiers supported by the connected machine. Bengle returns the full set: `cupWarmer`, `integratedScale`, `stopAtWeight`, `ledStrip`, `scaleCalibration`, `preheat`, `wakeSchedule`, plus `pistonPurge` when the firmware sets FeatureCaps bit 1; plain DE1 returns an empty list | |
 | GET | `/api/v1/machine/pistonPurge` | Piston Purge `supported` and the last decoded PumpPurgeStatus (`purgeRequired`, `cause`, `stage`, `lastResult`, their codes, `raw`); from the app cache, no machine read. `{"supported":false,"status":null}` on a DE1 or on a Bengle without FeatureCaps bit 1 | |
-| POST | `/api/v1/machine/pistonPurge` | Send state request 0x17 (PistonPurge). 202 `{"requestSent":true}` says only that the request went out; follow the state, the substate and `/ws/v1/machine/pistonPurge`. Stop with `PUT /api/v1/machine/state/idle`. 409 `piston_purge_unsupported`, nothing sent, when not supported | |
+| POST | `/api/v1/machine/pistonPurge` | Send state request 0x17 (PistonPurge). 202 `{"requestSent":true}` says only that the request went out; follow the state, the substate and `/ws/v1/machine/pistonPurge`. Stop with `PUT /api/v1/machine/state/idle`. 409 `piston_purge_unsupported`, nothing sent, when not supported. 409 `Machine write was superseded`, nothing sent, when an `idle` or `sleep` request, or the end of a firmware update, comes while this request waits in the machine write queue | |
 | GET | `/api/v1/machine/cupWarmer` | Read cup-warmer state: setpoint (whole °C), manual `enabled`, live `currentTemperature` — Bengle only, 404 elsewhere | |
 | PUT | `/api/v1/machine/cupWarmer` | Set setpoint (whole °C, 0–80) and/or `enabled`; temperature-only requests also enable manual heating (back-compat), `enabled:false` keeps the setpoint — Bengle only | |
 | GET | `/api/v1/machine/cupWarmer/preheat` | Read scheduled pre-warm `enabled`/`leadMinutes`/`active` (firmware-owned timing) — Bengle only, 404 elsewhere | |
@@ -1691,6 +1691,13 @@ For clients this means:
 - **A gap in frames is not a dead socket.** If a client needs a liveness signal, use `/ws/v1/devices`.
 - `/ws/v1/machine/raw` writes are delivered to the machine the socket is *currently* bound to, not the
   one that was present when the socket was opened.
+- A raw write of idle (`02`) or sleep (`00`) to the requested-state characteristic acts as a stop: every
+  state request that still waits in the machine write queue is dropped and never sent (REST callers get 409
+  `Machine write was superseded`). A raw write whose payload is not whole hex bytes (for example `02f`)
+  is not sent and drops nothing.
+- A raw write of a state that starts the pump is not sent, and gets no write receipt, when an idle
+  (`02`) or sleep (`00`) request, raw or REST, was made after it and before it went out or before its
+  retry after a link recovery.
 - A raw write to the profile header or frame characteristic replaces the profile on the machine.
   After it, the app sends the selected profile again when the workflow selects it, also when the
   raw write failed or did not finish yet.

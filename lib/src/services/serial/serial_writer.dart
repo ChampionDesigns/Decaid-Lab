@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 // ignore: depend_on_referenced_packages
 import 'package:libserialport/libserialport.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 
 import 'utils.dart';
 
@@ -22,9 +24,26 @@ class SerialWriter {
   bool _closing = false;
 
   SerialWriter(SerialPort port) {
+    _listen();
+    _start(port.address);
+  }
+
+  @visibleForTesting
+  SerialWriter.withSink(Future<void> Function(Uint8List bytes) writeBytes) {
+    _listen();
+    final commands = ReceivePort();
+    final replies = _messages.sendPort;
+    replies.send(commands.sendPort);
+    _serve(
+      commands,
+      writeBytes,
+      replies,
+    ).whenComplete(() => replies.send(null));
+  }
+
+  void _listen() {
     _ready.future.ignore();
     _messages.listen(_receive);
-    _start(port.address);
   }
 
   Future<void> _start(int address) async {
@@ -48,8 +67,9 @@ class SerialWriter {
     if (_closing || _exited.isCompleted) {
       throw StateError('Serial writer is closed');
     }
-    if (_pending.length >= _maxPendingWrites ||
-        _pendingBytes + bytes.length > _maxPendingBytes) {
+    if (!isSerialStopCommand(bytes) &&
+        (_pending.length >= _maxPendingWrites ||
+            _pendingBytes + bytes.length > _maxPendingBytes)) {
       throw StateError('Serial write queue is full');
     }
     final id = _nextId++;
@@ -113,15 +133,23 @@ class SerialWriter {
     final port = SerialPort.fromAddress(args.$1);
     final commands = ReceivePort();
     args.$2.send(commands.sendPort);
+    await _serve(commands, (bytes) => _write(port, bytes), args.$2);
+  }
+
+  static Future<void> _serve(
+    ReceivePort commands,
+    Future<void> Function(Uint8List bytes) writeBytes,
+    SendPort replies,
+  ) async {
     try {
       await for (final message in commands) {
         if (message == null) break;
         final (id, bytes) = message as (int, Uint8List);
         try {
-          await _write(port, bytes);
-          args.$2.send((id, null, null));
+          await writeBytes(bytes);
+          replies.send((id, null, null));
         } catch (error, stack) {
-          args.$2.send((id, error, stack));
+          replies.send((id, error, stack));
           break;
         }
       }

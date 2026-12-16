@@ -26,6 +26,7 @@ import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
@@ -77,6 +78,7 @@ final class _ManagedFirmwareDispatch {
 
 final class _FirmwareCancellationToken {
   final Completer<void> _cancelled = Completer<void>();
+  bool updateModeRequested = false;
 
   bool get isCancelled => _cancelled.isCompleted;
   Future<void> get cancelled => _cancelled.future;
@@ -791,10 +793,21 @@ class UnifiedDe1
     if (newState == MachineState.pistonPurge && !pistonPurgeSupported) {
       throw const PistonPurgeUnsupportedException();
     }
+    final data = Uint8List.fromList([
+      De1StateEnum.fromMachineState(newState).hexValue,
+    ]);
+    final ticket = _transport.admitStateWrite(
+      Endpoint.requestedState,
+      data,
+      label: '${newState.name} state request',
+    );
     await _prepareColdMaintenanceWorkaround(newState);
-    final Uint8List data = Uint8List(1);
-    data[0] = De1StateEnum.fromMachineState(newState).hexValue;
-    await _transport.writeWithResponse(Endpoint.requestedState, data);
+    _transport.refuseIfStopOvertook(ticket);
+    await _transport.writeWithResponse(
+      Endpoint.requestedState,
+      data,
+      ticket: ticket,
+    );
   }
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
@@ -828,13 +841,13 @@ class UnifiedDe1
     await Future.delayed(const Duration(seconds: 1));
   }
 
-  final StreamController<De1RawMessage> _rawInputController =
-      StreamController();
+  final StreamController<(De1RawMessage, StateWriteTicket?)>
+  _rawInputController = StreamController();
 
   bool _rawStreamInitialized = false;
   @override
   void sendRawMessage(De1RawMessage message) {
-    _rawInputController.add(message);
+    _rawInputController.add((message, _admitRawStateWrite(message)));
   }
 
   @override
@@ -1238,12 +1251,24 @@ class UnifiedDe1
   @protected
   Future<void> requestFirmwareState(MachineState state) {
     final dispatch = _managedFirmwareDispatch;
-    if (dispatch == null) return requestState(state);
+    if (dispatch == null) {
+      final token = _fwCancelToken;
+      if (state == MachineState.fwUpgrade && token != null) {
+        _throwIfFirmwareCancelled(token);
+        token.updateModeRequested = true;
+      }
+      return requestState(state);
+    }
     return _transport.writeWithResponse(
       Endpoint.requestedState,
       Uint8List.fromList([De1StateEnum.fromMachineState(state).hexValue]),
       retryOnTimeout: false,
-      beforeDispatch: () => _checkManagedFirmwareDispatch(dispatch, state),
+      beforeDispatch: () {
+        _checkManagedFirmwareDispatch(dispatch, state);
+        if (state == MachineState.fwUpgrade) {
+          dispatch.token.updateModeRequested = true;
+        }
+      },
     );
   }
 

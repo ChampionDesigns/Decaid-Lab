@@ -145,6 +145,7 @@ class De1Controller {
   bool _firmwareUpdateStarted = false;
   bool _firmwareCancellationRequested = false;
   _PendingDe1Write<dynamic>? _pendingFirmwareWrite;
+  int _stateRequestEpoch = 0;
   _ManagedFirmwareBinding? _activeManagedUpload;
 
   int _connectionGeneration = 0;
@@ -852,7 +853,8 @@ class De1Controller {
   }
 
   Future<void> requestMachineState(MachineState state) {
-    if (state == MachineState.idle) {
+    if (state == MachineState.idle || state == MachineState.sleeping) {
+      _supersedeQueuedStateRequests();
       final device = connectedDe1();
       final admission = _admission;
       if (admission == null) return device.requestState(state);
@@ -866,19 +868,30 @@ class De1Controller {
         Future.sync(() => device.requestState(state)),
       );
     }
-    return runDeviceWrite((device) => device.requestState(state));
+    return _enqueueDeviceWrite(
+      (device) => device.requestState(state),
+      replayPolicy: De1ReplayPolicy.never,
+      stateRequest: _supersedableByStop(state),
+    );
   }
 
   Future<bool> requestMachineStateIf(
     MachineState state,
     bool Function() stillApplicable,
   ) {
-    return runDeviceWrite((device) async {
-      if (!stillApplicable()) return false;
-      await device.requestState(state);
-      return true;
-    });
+    return _enqueueDeviceWrite(
+      (device) async {
+        if (!stillApplicable()) return false;
+        await device.requestState(state);
+        return true;
+      },
+      replayPolicy: De1ReplayPolicy.never,
+      stateRequest: _supersedableByStop(state),
+    );
   }
+
+  MachineState? _supersedableByStop(MachineState state) =>
+      state == MachineState.schedIdle ? null : state;
 
   Future<void> sendUserPresent() {
     return runDeviceWrite((device) => device.sendUserPresent());
@@ -886,6 +899,7 @@ class De1Controller {
 
   Future<void> sendRawMessage(De1RawMessage message) async {
     final device = connectedDe1();
+    if (message.requestsStop) _supersedeQueuedStateRequests();
     final admission = _admission;
     if (admission == null) {
       device.sendRawMessage(message);
@@ -1130,18 +1144,21 @@ class De1Controller {
           'elapsed=${firmwareStopwatch.elapsedMilliseconds}ms',
         );
         onStart?.call();
+        final Future<void> upload;
         if (managed == null) {
-          return device.updateFirmware(image, onProgress: onProgress);
+          upload = device.updateFirmware(image, onProgress: onProgress);
+        } else {
+          upload = _managedUploadOn(device).updateFirmwareManaged(
+            image,
+            onProgress: onProgress,
+            guard: _boundManagedEraseGuard(device, managed),
+            dispatchCheck: (boundary) {
+              _refuseUnboundManagedErase(device, managed, boundary);
+              managed.dispatchCheck(boundary);
+            },
+          );
         }
-        return _managedUploadOn(device).updateFirmwareManaged(
-          image,
-          onProgress: onProgress,
-          guard: _boundManagedEraseGuard(device, managed),
-          dispatchCheck: (boundary) {
-            _refuseUnboundManagedErase(device, managed, boundary);
-            managed.dispatchCheck(boundary);
-          },
-        );
+        return upload.whenComplete(_supersedeQueuedStateRequests);
       }, firmwareDiagnostic: true);
       if (queued) _pendingFirmwareWrite = _pendingDeviceWrites.last;
     } catch (_) {

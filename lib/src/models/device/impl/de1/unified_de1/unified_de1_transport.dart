@@ -9,6 +9,7 @@ import 'package:reaprime/src/models/device/ble_service_identifier.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
@@ -113,6 +114,7 @@ class UnifiedDe1Transport {
       PublishSubject();
   int _linkGeneration = 0;
   int _appConnects = 0;
+  final StopEpoch _stopEpoch = StopEpoch();
   Future<bool>? _recovery;
   Completer<bool>? _recoveryCancel;
   bool _firmwareMapReadUnavailable = false;
@@ -463,6 +465,7 @@ class UnifiedDe1Transport {
     await _writeSerialSubscriptions(_transport);
     _startSerialLiveness(generation);
 
+    _stopEpoch.raise();
     await _transport.writeCommand("<B>02");
 
     // Seed the subject from the local mirror so reads succeed without any
@@ -1199,11 +1202,24 @@ class UnifiedDe1Transport {
     return read(Endpoint.fwMapRequest);
   }
 
+  StateWriteTicket admitStateWrite(
+    LogicalEndpoint endpoint,
+    List<int> data, {
+    String? label,
+  }) => _stopEpoch.admit(endpoint, data, label: label);
+
+  void refuseIfStopOvertook(StateWriteTicket ticket) {
+    if (_stopEpoch.overtook(ticket)) {
+      throw De1WriteSupersededException(ticket.label);
+    }
+  }
+
   Future<void> write(
     LogicalEndpoint endpoint,
     Uint8List data, {
     bool retryOnTimeout = true,
   }) async {
+    final ticket = admitStateWrite(endpoint, data);
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1224,6 +1240,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.write: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            refuseIfStopOvertook(ticket);
             await _bleWrite(endpoint, data, false);
             break;
           case TransportType.serial:
@@ -1232,6 +1249,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.write: endpoint ${endpoint.name} has no serial wire support',
               );
             }
+            refuseIfStopOvertook(ticket);
             await _serialWrite(endpoint, data);
             break;
           default:
@@ -1261,7 +1279,9 @@ class UnifiedDe1Transport {
     Uint8List data, {
     void Function()? beforeDispatch,
     bool retryOnTimeout = true,
+    StateWriteTicket? ticket,
   }) async {
+    final stateTicket = ticket ?? admitStateWrite(endpoint, data);
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1283,6 +1303,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.writeWithResponse: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             await _bleWrite(endpoint, data, true);
             break;
@@ -1292,6 +1313,7 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.writeWithResponse: endpoint ${endpoint.name} has no serial wire support',
               );
             }
+            refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             await _serialWrite(endpoint, data);
             break;
