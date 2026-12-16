@@ -35,6 +35,11 @@ const int _connectionGeneration = 7;
 const Duration _lifetime = Duration(minutes: 2);
 final DateTime _startedAt = DateTime.utc(2026, 4, 5, 6, 7, 8);
 
+DateTime Function() _forwardStoreClock() {
+  var reads = 0;
+  return () => _startedAt.add(Duration(seconds: reads++));
+}
+
 /// Markers that no preview response may echo.
 const String _sessionMarker = _sessionId;
 const String _durableMarker = _durableMachineId;
@@ -441,9 +446,13 @@ Future<_Harness> _harness({
   );
   final uploader = _RecordingUploader();
   final clock = _Clock(_startedAt);
+  final storeClock = _forwardStoreClock();
   var minted = 0;
   final applyService = FirmwareManagedApplyService(
-    activationStore: FirmwareActivationStore(supportRoot: supportRoot.path),
+    activationStore: FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: storeClock,
+    ),
     sessionReader: reader,
     packageAcquirer: acquirer,
     compatibilityEvaluator: evaluator,
@@ -481,7 +490,10 @@ Future<_Harness> _harness({
     evaluator: evaluator,
     uploader: uploader,
     supportRoot: supportRoot,
-    store: FirmwareActivationStore(supportRoot: supportRoot.path),
+    store: FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: storeClock,
+    ),
     clock: clock,
     delegate: delegate,
     previews: previews,
