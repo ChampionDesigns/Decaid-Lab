@@ -10,6 +10,7 @@ import 'package:reaprime/src/models/device/transport/ble_operation_cancelled_exc
 import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import '../../../../../../helpers/fake_time.dart';
 import '../../../../../../helpers/queue_fault_ble.dart';
 
 int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
@@ -23,55 +24,49 @@ const _margin = Duration(milliseconds: 700);
 Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
 
-Future<void> _until(bool Function() done) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 3));
-  while (!done()) {
-    if (DateTime.now().isAfter(deadline)) {
-      fail('condition not reached in 3 s');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
-
 int _pendingInQueue(QueueRoutedBleTransport transport) =>
     UniversalBle.getQueueDiagnostics(transport.ble.id).pendingOperations;
-
-Future<(Object?, Duration)> _settled(Future<Object?> request) async {
-  final since = Stopwatch()..start();
-  final outcome = await request.timeout(
-    _deadline + _margin,
-    onTimeout: () => 'still pending',
-  );
-  return (outcome, since.elapsed);
-}
 
 void main() {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
   late UnifiedDe1 de1;
+  late FakeTime time;
 
-  Future<void> start({
-    Duration faultRecoveryDisconnectTimeout = const Duration(milliseconds: 20),
-  }) async {
+  Future<void> connect(Duration faultRecoveryDisconnectTimeout) async {
     (platform, transport) = await QueueRoutedBleTransport.start(
       faultRecoveryDisconnectTimeout: faultRecoveryDisconnectTimeout,
     );
-    addTearDown(transport.stop);
     transport.queueOnConnectResponses();
     de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _deadline);
     await de1.onConnect();
     transport.routeWrites = true;
   }
 
+  Future<void> start() async {
+    time = FakeTime();
+    await time.drive(() => connect(const Duration(milliseconds: 20)));
+    addTearDown(() => time.drive(transport.stop));
+  }
+
+  Future<Object?> requestState(MachineState state) =>
+      time.run(() => _outcome(de1.requestState(state)));
+
+  Future<Object?> setFan(int threshold) =>
+      time.run(() => _outcome(de1.setFanThreshhold(threshold)));
+
+  Future<(Object?, Duration)> settled(Future<Object?> request) =>
+      time.settled(request, within: _deadline + _margin);
+
   Future<(Future<Object?>, Future<Object?>, Future<Object?>)>
   espressoThenFillerThenIdle() async {
     final held = platform.holdState(_espresso);
     platform.failState(_espresso, UniversalBleErrorCode.gattError);
-    final espresso = _outcome(de1.requestState(MachineState.espresso));
-    await _until(() => platform.requestedStates.contains(_espresso));
-    final mmr = _outcome(de1.setFanThreshhold(50));
-    final idle = _outcome(de1.requestState(MachineState.idle));
-    await _until(() => _pendingInQueue(transport) == 2);
+    final espresso = requestState(MachineState.espresso);
+    await time.until(() => platform.requestedStates.contains(_espresso));
+    final mmr = setFan(50);
+    final idle = requestState(MachineState.idle);
+    await time.until(() => _pendingInQueue(transport) == 2);
     held.complete();
     return (espresso, mmr, idle);
   }
@@ -82,24 +77,22 @@ void main() {
     final stall = transport.disconnectHold = Completer<void>();
     final (espresso, mmr, idle) = await espressoThenFillerThenIdle();
 
-    final (outcome, elapsed) = await _settled(idle);
+    final (outcome, elapsed) = await settled(idle);
 
     expect(outcome, isA<BleOperationCancelledException>());
     expect(elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_espresso]);
 
     stall.complete();
-    await espresso;
-    await mmr;
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await time.drive(() => espresso);
+    await time.drive(() => mmr);
+    await time.elapse(const Duration(milliseconds: 500));
     expect(platform.requestedStates, [_espresso]);
   });
 
   Future<Object?> idleTimedOutWhileLinkRecoveryStalls() async {
     platform.failState(_idle, UniversalBleErrorCode.gattError);
-    final (outcome, elapsed) = await _settled(
-      _outcome(de1.requestState(MachineState.idle)),
-    );
+    final (outcome, elapsed) = await settled(requestState(MachineState.idle));
     expect(elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_idle]);
     return outcome;
@@ -115,9 +108,9 @@ void main() {
 
     expect(outcome, isA<BleTimeoutException>());
     stall.complete();
-    await _until(() => platform.requestedStates.length == 2);
+    await time.until(() => platform.requestedStates.length == 2);
     expect(platform.requestedStates, [_idle, _idle]);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_idle, _idle]);
   });
 
@@ -126,18 +119,18 @@ void main() {
     await start();
     final stall = transport.disconnectHold = Completer<void>();
     platform.failState(_idle, UniversalBleErrorCode.gattError);
-    final since = Stopwatch()..start();
-    final idle = _outcome(de1.requestState(MachineState.idle));
-    await transport.linkRecoveryStarted.future;
+    final since = time.stopwatch();
+    final idle = requestState(MachineState.idle);
+    await time.until(() => transport.linkRecoveryStarted.isCompleted);
     UniversalBle.timeout = const Duration(seconds: 3);
     final heldResend = platform.holdState(_idle);
 
     stall.complete();
-    await _until(() => platform.requestedStates.length == 2);
-    await Future<void>.delayed(_deadline + const Duration(milliseconds: 200));
+    await time.until(() => platform.requestedStates.length == 2);
+    await time.elapse(_deadline + const Duration(milliseconds: 200));
     heldResend.complete();
 
-    expect(await idle, isNull);
+    expect(await time.drive(() => idle), isNull);
     expect(since.elapsed, greaterThan(_deadline));
     expect(platform.requestedStates, [_idle, _idle]);
   });
@@ -153,8 +146,8 @@ void main() {
     platform.failState(_idle, UniversalBleErrorCode.gattError);
 
     stall.complete();
-    await _until(() => platform.requestedStates.length == 2);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await time.until(() => platform.requestedStates.length == 2);
+    await time.elapse(const Duration(milliseconds: 500));
 
     expect(platform.requestedStates, [_idle, _idle]);
   });
@@ -168,31 +161,37 @@ void main() {
       isA<BleTimeoutException>(),
     );
 
-    final disconnected = de1.disconnect();
+    final disconnected = time.run(de1.disconnect);
     stall.complete();
-    await disconnected;
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await time.drive(() => disconnected);
+    await time.elapse(const Duration(milliseconds: 500));
 
     expect(platform.requestedStates, [_idle]);
   });
 
   test('a write without response of an idle that timed out answers by '
       'the deadline and is sent again after a slow link recovery', () async {
-    (platform, transport) = await QueueRoutedBleTransport.start();
-    addTearDown(transport.stop);
-    transport.queueOnConnectResponses();
-    final unified = UnifiedDe1Transport(
-      transport: transport,
-      stopRecoveryDeadline: _deadline,
-    );
-    await unified.connect();
-    transport.routeWrites = true;
+    time = FakeTime();
+    late UnifiedDe1Transport unified;
+    await time.drive(() async {
+      (platform, transport) = await QueueRoutedBleTransport.start();
+      transport.queueOnConnectResponses();
+      unified = UnifiedDe1Transport(
+        transport: transport,
+        stopRecoveryDeadline: _deadline,
+      );
+      await unified.connect();
+      transport.routeWrites = true;
+    });
+    addTearDown(() => time.drive(transport.stop));
     final stall = transport.disconnectHold = Completer<void>();
     platform.failState(_idle, UniversalBleErrorCode.gattError);
 
-    final (outcome, elapsed) = await _settled(
-      _outcome(
-        unified.write(Endpoint.requestedState, Uint8List.fromList([_idle])),
+    final (outcome, elapsed) = await settled(
+      time.run(
+        () => _outcome(
+          unified.write(Endpoint.requestedState, Uint8List.fromList([_idle])),
+        ),
       ),
     );
 
@@ -200,7 +199,7 @@ void main() {
     expect(elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_idle]);
     stall.complete();
-    await _until(() => platform.requestedStates.length == 2);
+    await time.until(() => platform.requestedStates.length == 2);
     expect(platform.requestedStates, [_idle, _idle]);
   });
 
@@ -213,9 +212,9 @@ void main() {
       isA<BleTimeoutException>(),
     );
 
-    expect(await _outcome(de1.requestState(MachineState.espresso)), isNull);
+    expect(await time.drive(() => requestState(MachineState.espresso)), isNull);
     stall.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await time.elapse(const Duration(milliseconds: 300));
 
     expect(platform.requestedStates, [_idle, _espresso]);
   });
@@ -230,16 +229,16 @@ void main() {
     );
     UniversalBle.timeout = const Duration(seconds: 3);
     final held = platform.holdState(_espresso);
-    final espresso = _outcome(de1.requestState(MachineState.espresso));
-    await _until(() => platform.requestedStates.contains(_espresso));
+    final espresso = requestState(MachineState.espresso);
+    await time.until(() => platform.requestedStates.contains(_espresso));
 
     stall.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_idle, _espresso]);
     held.complete();
 
-    expect(await espresso, isNull);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(await time.drive(() => espresso), isNull);
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_idle, _espresso]);
   });
 
@@ -248,56 +247,55 @@ void main() {
     await start();
     final recovery = transport.disconnectHold = Completer<void>();
     final (first, mmr, idle) = await espressoThenFillerThenIdle();
-    await transport.linkRecoveryStarted.future;
-    final failedAt = Stopwatch()..start();
+    await time.until(() => transport.linkRecoveryStarted.isCompleted);
+    final failedAt = time.stopwatch();
 
     UniversalBle.timeout = const Duration(seconds: 3);
     final heldMmrRelease = platform.mmrHold = Completer<void>();
-    final heldMmr = _outcome(de1.setFanThreshhold(51));
-    await _until(() => platform.mmrWrites >= 1);
-    final second = _outcome(de1.requestState(MachineState.espresso));
-    await _until(() => _pendingInQueue(transport) == 1);
+    final heldMmr = setFan(51);
+    await time.until(() => platform.mmrWrites >= 1);
+    final second = requestState(MachineState.espresso);
+    await time.until(() => _pendingInQueue(transport) == 1);
     recovery.complete();
 
-    final outcome = await idle.timeout(
-      _deadline + _margin,
-      onTimeout: () => 'still pending',
-    );
+    final (outcome, _) = await settled(idle);
 
     expect(outcome, isA<BleOperationCancelledException>());
     expect(failedAt.elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_espresso]);
 
     heldMmrRelease.complete();
-    await first;
-    await second;
-    await heldMmr;
-    await mmr;
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await time.drive(() => first);
+    await time.drive(() => second);
+    await time.drive(() => heldMmr);
+    await time.drive(() => mmr);
+    await time.elapse(const Duration(milliseconds: 500));
     expect(platform.requestedStates, isNot(contains(_idle)));
   });
 
   test('a sleep cancelled by a queue fault fails by the deadline when the '
       'queue recovery disconnect stalls, and is not sent later', () async {
-    await start(faultRecoveryDisconnectTimeout: const Duration(seconds: 5));
+    await connect(const Duration(seconds: 5));
+    addTearDown(transport.stop);
     platform.holdState(_espresso);
     final espresso = _outcome(de1.requestState(MachineState.espresso));
-    await _until(() => platform.requestedStates.contains(_espresso));
+    await platform.written(_espresso);
     expect(await espresso, isA<TimeoutException>());
     final stall = platform.connectionStateStall = Completer<void>();
     addTearDown(() {
       if (!stall.isCompleted) stall.complete();
     });
 
-    final (outcome, elapsed) = await _settled(
-      _outcome(de1.requestState(MachineState.sleeping)),
-    );
+    final since = Stopwatch()..start();
+    final outcome = await _outcome(de1.requestState(MachineState.sleeping))
+        .timeout(_deadline + _margin, onTimeout: () => 'still pending');
 
     expect(outcome, isA<BleOperationCancelledException>());
-    expect(elapsed, lessThan(_deadline + _margin));
+    expect(since.elapsed, lessThan(_deadline + _margin));
     expect(platform.requestedStates, [_espresso]);
 
     stall.complete();
+    // real-time-test: the queue recovery disconnects only after a grace read from DateTime.now (lib/src/services/ble/universal_ble_transport.dart:656), which fake time cannot move.
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(platform.requestedStates, [_espresso]);
   });

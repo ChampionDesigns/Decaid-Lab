@@ -1,15 +1,93 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/device.dart' show ConnectionState;
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/services/ble/universal_ble_transport.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import 'fake_ble_transport.dart';
+import 'fake_time.dart';
 
 const queueFaultWriteTimeout = Duration(milliseconds: 100);
 const queueFaultRecoveryGrace = Duration(milliseconds: 300);
+const _fakeTimeStep = Duration(milliseconds: 1);
+const _fakeTimeLimit = Duration(seconds: 3);
+const _realTimeLimit = Duration(seconds: 3);
+
+extension QueueFaultFakeTime on FakeTime {
+  Stopwatch stopwatch() => run(() => clock.stopwatch()..start());
+
+  Future<bool> _advanceUntil(bool Function() done, Duration within) async {
+    final since = stopwatch();
+    while (!done()) {
+      if (since.elapsed >= within) return false;
+      await elapse(_fakeTimeStep);
+    }
+    return true;
+  }
+
+  Future<void> until(
+    bool Function() done, {
+    Duration within = _fakeTimeLimit,
+  }) async {
+    if (!await _advanceUntil(done, within)) {
+      fail('condition not reached in ${within.inMilliseconds} ms of fake time');
+    }
+  }
+
+  Future<void> pumpUntil(bool Function() done) async {
+    final since = Stopwatch()..start();
+    while (!done()) {
+      if (since.elapsed >= _realTimeLimit) {
+        fail('condition not reached in ${_realTimeLimit.inMilliseconds} ms');
+      }
+      await elapse(Duration.zero);
+    }
+  }
+
+  Future<T> drive<T>(
+    FutureOr<T> Function() body, {
+    Duration within = _fakeTimeLimit,
+  }) async {
+    final result = run(() => Future<T>.sync(body))
+        .then<(T?, Object?, StackTrace?)>(
+          (value) => (value, null, null),
+          onError: (Object error, StackTrace trace) => (null, error, trace),
+        );
+    (T?, Object?, StackTrace?)? settled;
+    unawaited(result.then((value) => settled = value));
+    await until(() => settled != null, within: within);
+    final (value, error, trace) = settled!;
+    if (error != null) Error.throwWithStackTrace(error, trace!);
+    return value as T;
+  }
+
+  Future<(Object?, Duration)> settled(
+    Future<Object?> request, {
+    required Duration within,
+  }) async {
+    final since = stopwatch();
+    Object? outcome = 'still pending';
+    var done = false;
+    unawaited(
+      request.then(
+        (value) {
+          outcome = value;
+          done = true;
+        },
+        onError: (Object error) {
+          outcome = error;
+          done = true;
+        },
+      ),
+    );
+    await _advanceUntil(() => done, within);
+    return (outcome, since.elapsed);
+  }
+}
 
 final class QueueFaultWire {
   final String characteristic;
@@ -22,6 +100,7 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
   final List<QueueFaultWire> wire = [];
   final Map<int, Completer<void>> holds = {};
   final Map<int, UniversalBleException> failures = {};
+  final Map<int, Completer<void>> _stateWritten = {};
   BleConnectionState connectionStateResult = BleConnectionState.connected;
   Completer<void>? mmrHold;
   Completer<void>? connectionStateStall;
@@ -37,6 +116,13 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
 
   void failState(int state, UniversalBleErrorCode code) => failures[state] =
       UniversalBleException(code: code, message: 'simulated $code');
+
+  Future<void> written(int state) => requestedStates.contains(state)
+      ? Future<void>.value()
+      : (_stateWritten[state] ??= Completer<void>()).future.timeout(
+          _realTimeLimit,
+          onTimeout: () => fail('state $state not written'),
+        );
 
   List<int> get requestedStates => [
     for (final w in wire)
@@ -61,6 +147,7 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
       return;
     }
     if (characteristic != requestedState || value.isEmpty) return;
+    _stateWritten.remove(value.first)?.complete();
     final hold = holds.remove(value.first);
     final failure = failures.remove(value.first);
     if (hold != null) await hold.future;
