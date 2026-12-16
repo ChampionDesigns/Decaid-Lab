@@ -78,6 +78,11 @@ void main() {
     final bengle = Bengle(transport: transport);
     transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x3);
     transport.queuePaletteHydrationResponses();
+    transport.queueMmrResponseIntSequence(MMRItem.pumpPurgeStatus, const [
+      0x101,
+      0x101,
+      0x101,
+    ]);
     final deviceController = DeviceController([MockDeviceDiscoveryService()]);
     await deviceController.initialize();
     controller = De1Controller(controller: deviceController);
