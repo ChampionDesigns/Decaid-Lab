@@ -2499,11 +2499,8 @@ paths:
         mean stop-at-weight is off: send `0` to turn it off. Every other `context` field still
         accepts an explicit `null` to clear it, so clearing is per field — there is no
         whole-object clear.
-        A `profile` object that contains `steps` is a complete profile: its `de1_emulation`
-        replaces the current value, and the flag is on only when the request sends `true`.
-        A complete profile that omits `de1_emulation` turns DE1 emulation off. A partial
-        `profile` object without `steps` is deep-merged and keeps the current `de1_emulation`
-        unless it sends the key.
+        The old profile key `de1_emulation` is accepted for old clients and ignored: the
+        request does not fail, and the stored workflow does not keep the key.
         `native_shaping` is one value and is never deep-merged. A complete profile replaces
         it: the block it sends, or no block when it omits the key. A partial profile that
         sends the key replaces the whole block, and `"native_shaping": null` removes it; a
@@ -5171,7 +5168,9 @@ paths:
         visibility, and move its child profiles (`parentId`) to the new ID. If the
         target ID already exists, the response is that existing record with `200`,
         as POST /api/v1/profiles does for an equal profile, and both records
-        remain unchanged.
+        remain unchanged. An update that keeps the execution content keeps the
+        record ID and updates the record in place, also when an older hash gave
+        that ID (a profile saved with the old `de1_emulation` key).
       tags: [Profiles]
       parameters:
         - name: id
@@ -8716,16 +8715,12 @@ components:
           description: Required.
         de1_emulation:
           type: boolean
-          default: false
+          deprecated: true
           description: >
-            Optional. Asks a Bengle to run this profile as a DE1 would. Only
-            the JSON value `true` turns it on; a missing key or any other value
-            reads as false. Written only when true, and part of the profile
-            hash only when true, so existing profiles keep their JSON and
-            their ID. Sent to the machine only when the machine is a Bengle
-            and every step is a pressure or flow step with a fast or smooth
-            transition; otherwise the profile uploads with the flag off. The
-            stored value does not change.
+            Ignored. Accepted from old clients and old profile files,
+            and never stored, returned or sent to the machine. It is
+            not part of the profile hash. The DE1 emulation switch is removed:
+            the profile upload always writes 0 to the reserved shot tail byte.
         native_shaping:
           allOf:
             - $ref: '#/components/schemas/NativeShaping'
@@ -8758,8 +8753,8 @@ components:
         profile hash only when present, so a profile without it keeps its ID
         and a change to the block makes a new profile ID. Every machine stores
         the block. The profile upload sends the block (version 2, 28 bytes) to
-        frame slots 21-24 of a Bengle only: it is skipped on a DE1 and with
-        DE1 emulation on (tail byte 1). The upload never refuses a profile
+        frame slots 21-24 of a Bengle only: it is skipped on a DE1. The
+        upload never refuses a profile
         because of the block.
       properties:
         version:
@@ -8865,7 +8860,8 @@ components:
             Where the settings came from: the machine's own settings (`cli`),
             the profile block (`profile`), the machine's own settings because
             it refused the block (`cliBlockRefused`), or no native shaping
-            because the shot ran in DE1 emulation (`inactive`).
+            because the shot ran in DE1 emulation (`inactive`; old firmware
+            and old shots only).
         sourceCode:
           type: integer
           description: Byte 0 of the report.
@@ -9815,12 +9811,12 @@ components:
         de1Emulation:
           type: boolean
           description: >
-            True when the shot ran in DE1 emulation: the last profile upload
-            before the shot started wrote byte 3 = 1 in the shot tail frame
-            (a Bengle, profile de1_emulation on, and only pressure or flow
-            steps with a fast or smooth transition). Absent
-            otherwise. Captured by the app and read-only: PUT /shots/{id}
-            ignores it. ShotRecord.de1Emulation mirrors it.
+            Old shots only. True when an old shot ran in DE1 emulation (the
+            last profile upload before the shot wrote byte 3 = 1 in the shot
+            tail frame). The app no longer sends the DE1 emulation switch,
+            so a new shot never has the key. Absent otherwise. Read-only:
+            PUT /shots/{id} ignores it and keeps the recorded value.
+            ShotRecord.de1Emulation mirrors it.
         nativeShaping:
           $ref: '#/components/schemas/NativeShapingReport'
           description: >
@@ -10038,9 +10034,10 @@ components:
           type: boolean
           enum: [true]
           description: |
-            Present and true only for a shot that ran in DE1 emulation (the
-            shot tail frame asked a Bengle to run the profile as a DE1).
-            Absent for every other shot, legacy shots included; a reader
+            Old shots only. Present and true only for an old shot that ran in
+            DE1 emulation (the shot tail frame asked a Bengle to run the
+            profile as a DE1). The app no longer sends the switch, so a new
+            shot never has the key. Absent for every other shot; a reader
             treats absent or any value other than true as false. Clients
             show the shot name as "B-DE1 · <profile title>" (space, U+00B7,
             space) when it is true, and do not add the prefix twice. The
@@ -10131,8 +10128,8 @@ components:
           type: boolean
           enum: [true]
           description: |
-            Present and true only for a shot that ran in DE1 emulation.
-            See ShotRecord.de1Emulation.
+            Old shots only. Present and true only for an old shot that ran
+            in DE1 emulation. See ShotRecord.de1Emulation.
         shotNotes:
           type: string
           nullable: true

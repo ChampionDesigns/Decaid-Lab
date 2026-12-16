@@ -727,15 +727,13 @@ when the machine did not report one. Historical records may omit these
 fields. Consumers must not infer missing capture-time identity from the machine
 that happens to be connected when a record is read.
 
-**DE1 emulation.** A shot that ran in DE1 emulation carries a top-level
-`"de1Emulation": true` in every shot response (`GET /api/v1/shots`,
-`/shots/latest`, `/shots/:id`), in the data export, and in the plugin
-`shotUpdated` event; the key is absent for every other shot. The app captures
-it when the shot starts from the machine: it is true when the last profile
-upload wrote byte 3 = 1 in the shot tail frame (the machine is a Bengle, the
-profile has `de1_emulation` on, and every step is a pressure or flow step with
-a `fast` or `smooth` transition). It is stored as
-`workflow.machine.de1Emulation`, so no schema change is involved. The value is
+**DE1 emulation (old shots only).** Decaid no longer sends the DE1 emulation
+switch, so a new shot never carries `de1Emulation`. An old shot that ran in DE1
+emulation carries a top-level `"de1Emulation": true` in every shot response
+(`GET /api/v1/shots`, `/shots/latest`, `/shots/:id`), in the data export, and in
+the plugin `shotUpdated` event; the key is absent for every other shot. The value
+was true when the last profile upload before the shot wrote byte 3 = 1 in the
+shot tail frame. It is stored as `workflow.machine.de1Emulation`. The value is
 read-only: `PUT /api/v1/shots/:id` ignores `de1Emulation` at the top level and
 in `workflow.machine`, and keeps the recorded value. Clients show
 the shot name as `B-DE1 · <profile title>` (space, U+00B7 middle dot, space)
@@ -867,7 +865,7 @@ block with every key. A value that breaks a rule, for example `"flow_tau": 6`,
 returns `400`, and so does the retired key `ramp_factor`. The block is part of
 the profile ID only when present; `0` and an absent key give the same profile ID.
 The profile upload sends the block (version 2) to frame slots 21-24 of a Bengle
-only: it is skipped on a DE1 and with DE1 emulation on.
+only: it is skipped on a DE1.
 
 #### Extended step types (capability-gated)
 
@@ -909,10 +907,8 @@ number returns `400` rather than clearing the target. The `context` object itsel
 non-nullable too — `{"context": null}` returns `400`, because dropping the whole context
 would clear `targetYield` with it, so clearing is per field. A stored or returned workflow
 keeps a nullable `targetYield`. `context.grinderRpm` is an optional non-negative integer recorded by the workflow; it is never inferred from a connected grinder observation or catalog UI increment. When a shot is stored, its workflow context (including RPM and namespaced `extras`) is detached as historical data, while `grinderId` remains only a catalog reference and linked burrs are resolved for that new shot.
-A `profile` object that contains `steps` is a complete profile, so its `de1_emulation`
-replaces the current value: DE1 emulation is on only when the request sends `true`, and a
-saved profile that omits the key turns it off. A partial `profile` object without `steps`
-keeps the current `de1_emulation` unless it sends the key.
+The old profile key `de1_emulation` is accepted for old clients and ignored: the request
+does not fail, and the stored workflow does not keep the key.
 `native_shaping` is one value and is never deep-merged. A complete profile replaces it:
 the block it sends, or no block when it omits the key. A partial profile that sends the
 key replaces the whole block (`"native_shaping": null` removes it); a partial profile

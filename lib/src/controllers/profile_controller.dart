@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/models/data/profile.dart';
+import 'package:reaprime/src/models/data/profile_hash.dart';
 import 'package:reaprime/src/models/data/profile_record.dart';
 import 'package:reaprime/src/services/storage/profile_storage_service.dart';
 import 'package:rxdart/rxdart.dart';
@@ -258,7 +259,13 @@ class ProfileController {
       throw ArgumentError('Cannot modify default profile content');
     }
 
+    final keepsContent =
+        profile != null &&
+        ProfileHash.calculateProfileHash(profile) ==
+            ProfileHash.calculateProfileHash(existing.profile);
+
     final updated = existing.copyWith(
+      id: keepsContent ? existing.id : null,
       profile: profile,
       metadata: metadata,
       clearMetadata: metadataPresent && metadata == null,

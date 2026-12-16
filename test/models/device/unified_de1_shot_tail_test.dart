@@ -1,9 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/data/profile.dart';
-import 'package:reaprime/src/models/device/de1_emulation_reporter.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
@@ -11,7 +11,6 @@ import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 
 import '../../helpers/fake_ble_transport.dart';
-import '../../helpers/non_de1_profile_step.dart';
 
 const _bengleModel = 128;
 
@@ -45,6 +44,40 @@ const _profile = Profile(
   tankTemperature: 0,
 );
 
+Profile _fromJsonWith({
+  bool? oldDe1EmulationKey,
+  Map<String, dynamic>? nativeShaping,
+}) {
+  final json =
+      jsonDecode(jsonEncode(_profile.toJson())) as Map<String, dynamic>;
+  if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
+  if (nativeShaping != null) json['native_shaping'] = nativeShaping;
+  return Profile.fromJson(json);
+}
+
+Map<String, dynamic> _nativeShaping() => {
+  'version': 2,
+  'pump_curve': [
+    {'pressure': 1.0, 'flow': 20.0},
+    {'pressure': 9.0, 'flow': 5.0},
+  ],
+  'flow_tau': 0.5,
+  'flow_mode': 'both',
+  'pressure_tau': 0.5,
+  'pressure_mode': 'both',
+  'pressure_ramp_tau': 1.0,
+};
+
+const _blockSlots = [21, 22, 23, 24];
+
+Iterable<int> _blockSlotsWritten(FakeBleTransport transport) => transport.writes
+    .where(
+      (w) =>
+          w.characteristicUUID == Endpoint.frameWrite.uuid &&
+          _blockSlots.contains(w.data[0]),
+    )
+    .map((w) => w.data[0]);
+
 const _featureCapsAddress = 0x00803970;
 
 bool _isMmrReadOf(FakeBleWrite w, int address) =>
@@ -64,11 +97,11 @@ List<Uint8List> _tails(FakeBleTransport transport, Profile profile) => transport
     .map((w) => w.data)
     .toList();
 
-List<int> _tailWith(Profile profile, int de1Emulation) => [
+List<int> _tailOf(Profile profile) => [
   profile.steps.length,
   0,
   0,
-  de1Emulation,
+  0,
   0,
   0,
   0,
@@ -148,92 +181,68 @@ Future<(UnifiedDe1, FakeBleTransport)> _connectDe1({required int model}) async {
 }
 
 void main() {
-  group('tail frame DE1 emulation byte', () {
-    for (final (flag, expected) in [(true, 1), (false, 0)]) {
-      test('a Bengle with flag $flag writes data[3] = $expected', () async {
+  group('shot tail frame byte 2', () {
+    for (final key in [null, true, false]) {
+      test('a Bengle writes tail byte 2 = 0 and the native shaping block for '
+          'the old de1_emulation key $key', () async {
         final (bengle, transport) = await _connectBengle();
         transport.writes.clear();
-        final profile = _profile.copyWith(de1Emulation: flag);
+        final profile = _fromJsonWith(
+          oldDe1EmulationKey: key,
+          nativeShaping: _nativeShaping(),
+        );
 
         await bengle.setProfile(profile);
 
-        final tails = _tails(transport, profile);
-        expect(tails, hasLength(1));
-        expect(tails.single, _tailWith(profile, expected));
-        expect(de1EmulationSentBy(bengle), expected == 1);
+        expect(_tails(transport, profile), [_tailOf(profile)]);
+        expect(_blockSlotsWritten(transport), _blockSlots);
+      });
+
+      test('a Bengle writes tail byte 2 = 0 and zero MaxTotalVolume without '
+          'native shaping for the old de1_emulation key $key', () async {
+        final (bengle, transport) = await _connectBengle();
+        transport.writes.clear();
+        final profile = _fromJsonWith(oldDe1EmulationKey: key);
+
+        await bengle.setProfile(profile);
+
+        expect(_tails(transport, profile), [_tailOf(profile)]);
+        expect(_blockSlotsWritten(transport), isEmpty);
       });
     }
-
-    test('a Bengle writes 0 for a profile with a step that is not pressure '
-        'or flow', () async {
-      final (bengle, transport) = await _connectBengle();
-      transport.writes.clear();
-      final profile = _profile.copyWith(
-        steps: [..._profile.steps, const NonDe1ProfileStep()],
-        de1Emulation: true,
-      );
-
-      await bengle.setProfile(profile);
-
-      expect(_tails(transport, profile).single, _tailWith(profile, 0));
-      expect(de1EmulationSentBy(bengle), isFalse);
-      expect(profile.de1Emulation, isTrue);
-    });
 
     for (final (label, model) in [
       ('a stock DE1', 1),
       ('a DE1 device on Bengle hardware', _bengleModel),
     ]) {
-      test('$label never sets the byte', () async {
+      test('$label writes tail byte 2 = 0 for the old key true', () async {
         final (de1, transport) = await _connectDe1(model: model);
         transport.writes.clear();
-        final profile = _profile.copyWith(de1Emulation: true);
+        final profile = _fromJsonWith(oldDe1EmulationKey: true);
 
         await de1.setProfile(profile);
 
-        expect(_tails(transport, profile).single, _tailWith(profile, 0));
-        expect(de1EmulationSentBy(de1), isFalse);
+        expect(_tails(transport, profile), [_tailOf(profile)]);
       });
     }
 
-    test('the device reports the byte of the last tail it wrote', () async {
-      final (bengle, _) = await _connectBengle();
-      expect(de1EmulationSentBy(bengle), isFalse);
-
-      await bengle.setProfile(_profile.copyWith(de1Emulation: true));
-      expect(de1EmulationSentBy(bengle), isTrue);
-
-      await bengle.setProfile(_profile);
-      expect(de1EmulationSentBy(bengle), isFalse);
-    });
-
-    test('a device without the report is never emulated', () {
-      expect(de1EmulationSentBy(MockBengle()), isFalse);
-      expect(de1EmulationSentBy(null), isFalse);
-    });
-
-    test('a flag change uploads the profile again', () async {
+    test('the old key does not upload the profile again', () async {
       final (bengle, transport) = await _connectBengle();
       transport.writes.clear();
 
       await bengle.setProfile(_profile);
-      await bengle.setProfile(_profile);
-      await bengle.setProfile(_profile.copyWith(de1Emulation: true));
+      await bengle.setProfile(_fromJsonWith(oldDe1EmulationKey: true));
 
-      final tails = _tails(transport, _profile);
-      expect(tails, hasLength(2));
-      expect(tails[0][3], 0);
-      expect(tails[1][3], 1);
+      expect(_tails(transport, _profile), hasLength(1));
     });
   });
 
-  group('DE1 emulation label after an unusual profile write', () {
-    test('a failed tail write after a good header write reports no '
-        'emulation', () async {
+  group('profile upload after an unusual profile write', () {
+    test('a failed tail write after a good header write leaves no uploaded '
+        'profile', () async {
       final transport = _TailFailingTransport();
       final (bengle, _) = await _connectBengle(transport);
-      await bengle.setProfile(_profile.copyWith(de1Emulation: true));
-      expect(de1EmulationSentBy(bengle), isTrue);
+      await bengle.setProfile(_profile);
 
       const other = Profile(
         version: '2',
@@ -258,10 +267,7 @@ void main() {
       transport.failTailWithSteps = other.steps.length;
       transport.writes.clear();
 
-      await expectLater(
-        bengle.setProfile(other.copyWith(de1Emulation: true)),
-        throwsA(isA<StateError>()),
-      );
+      await expectLater(bengle.setProfile(other), throwsA(isA<StateError>()));
 
       expect(
         transport.writes.where(
@@ -269,67 +275,62 @@ void main() {
         ),
         hasLength(1),
       );
-      expect(de1EmulationSentBy(bengle), isFalse);
+      transport.failTailWithSteps = null;
+      transport.writes.clear();
+      await bengle.setProfile(other);
+      expect(_tails(transport, other), [_tailOf(other)]);
     });
 
     for (final endpoint in [Endpoint.frameWrite, Endpoint.headerWrite]) {
-      test('a raw ${endpoint.name} write reports no emulation and a reselect '
-          'uploads the profile again', () async {
+      test('a raw ${endpoint.name} write makes a reselect upload the profile '
+          'again', () async {
         final (bengle, transport) = await _connectBengle();
-        final emulated = _profile.copyWith(de1Emulation: true);
-        await bengle.setProfile(emulated);
-        expect(de1EmulationSentBy(bengle), isTrue);
+        await bengle.setProfile(_profile);
+        transport.writes.clear();
 
-        await _sendRawWrite(bengle, endpoint, _tailWith(_profile, 0));
+        await _sendRawWrite(bengle, endpoint, _tailOf(_profile));
         expect(
           transport.writes.where(
             (w) =>
                 w.characteristicUUID == endpoint.uuid &&
-                _hex(w.data) == _hex(_tailWith(_profile, 0)),
+                _hex(w.data) == _hex(_tailOf(_profile)),
           ),
           hasLength(1),
         );
-        expect(de1EmulationSentBy(bengle), isFalse);
 
         transport.writes.clear();
-        await bengle.setProfile(emulated);
+        await bengle.setProfile(_profile);
 
-        expect(_tails(transport, _profile).single, _tailWith(_profile, 1));
-        expect(de1EmulationSentBy(bengle), isTrue);
+        expect(_tails(transport, _profile), [_tailOf(_profile)]);
       });
     }
 
-    test('a raw tail write during an upload reports no emulation and a '
-        'reselect uploads the profile again', () async {
+    test('a raw tail write during an upload makes a reselect upload the '
+        'profile again', () async {
       final transport = _TailFailingTransport();
       final (bengle, _) = await _connectBengle(transport);
-      final emulated = _profile.copyWith(de1Emulation: true);
       final gate = transport.headerGate = Completer<void>();
 
-      final upload = bengle.setProfile(emulated);
+      final upload = bengle.setProfile(_profile);
       await pumpEventQueue();
-      await _sendRawWrite(bengle, Endpoint.frameWrite, _tailWith(_profile, 0));
+      await _sendRawWrite(bengle, Endpoint.frameWrite, _tailOf(_profile));
       gate.complete();
       await upload;
 
-      expect(de1EmulationSentBy(bengle), isFalse);
       transport.writes.clear();
-      await bengle.setProfile(emulated);
-      expect(_tails(transport, _profile).single, _tailWith(_profile, 1));
-      expect(de1EmulationSentBy(bengle), isTrue);
+      await bengle.setProfile(_profile);
+      expect(_tails(transport, _profile), [_tailOf(_profile)]);
     });
 
-    test('a raw write to another characteristic keeps the label and skips '
-        'the reselect upload', () async {
+    test('a raw write to another characteristic skips the reselect '
+        'upload', () async {
       final (bengle, transport) = await _connectBengle();
-      final emulated = _profile.copyWith(de1Emulation: true);
-      await bengle.setProfile(emulated);
+      await bengle.setProfile(_profile);
 
       await _sendRawWrite(bengle, Endpoint.requestedState, [0x02]);
       transport.writes.clear();
-      await bengle.setProfile(emulated);
+      await bengle.setProfile(_profile);
 
-      expect(de1EmulationSentBy(bengle), isTrue);
       expect(_tails(transport, _profile), isEmpty);
     });
   });

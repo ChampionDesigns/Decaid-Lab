@@ -9,7 +9,6 @@ import 'package:reaprime/src/controllers/connection/connection_timings.dart';
 import 'package:reaprime/src/models/data/native_shaping.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_firmwaremodel.dart';
-import 'package:reaprime/src/models/device/de1_emulation_reporter.dart';
 import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
 import 'package:reaprime/src/models/device/raw_profile_write_counter.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
@@ -92,7 +91,6 @@ class UnifiedDe1
     implements
         De1Interface,
         CanonicalDeviceIdentity,
-        De1EmulationReporter,
         NativeShapingReporter,
         RawProfileWriteCounter,
         ManagedFirmwareUploadCapability {
@@ -574,14 +572,10 @@ class UnifiedDe1
   String get name => "DE1";
   int _voltage = -1;
   int _refillKitDetected = -1;
-  bool _lastTailDe1Emulation = false;
   int _rawProfileWrites = 0;
 
   @override
   int get rawProfileWrites => _rawProfileWrites;
-
-  @override
-  bool get lastUploadedProfileDe1Emulation => _lastTailDe1Emulation;
 
   NativeShapingReport? _nativeShapingReport;
   int? _lastSeenLatchCount;
@@ -644,7 +638,6 @@ class UnifiedDe1
       _watchShotStateForNativeShaping();
 
       _currentProfile = null;
-      _lastTailDe1Emulation = false;
       clearEffectiveIdentity();
 
       if (_info != null) {

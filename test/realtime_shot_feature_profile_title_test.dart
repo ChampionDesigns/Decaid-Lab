@@ -38,16 +38,13 @@ class _De1Controller extends De1Controller {
   Stream<De1Interface?> get de1 => BehaviorSubject.seeded(testDe1).stream;
 }
 
-Profile _profile({required bool de1Emulation}) => Profile.fromJson(
-  jsonDecode(File('assets/defaultProfiles/7g_basket.json').readAsStringSync())
-      as Map<String, dynamic>,
-).copyWith(de1Emulation: de1Emulation);
+Profile _profileWithOldDe1EmulationKey() => Profile.fromJson(
+  (jsonDecode(File('assets/defaultProfiles/7g_basket.json').readAsStringSync())
+        as Map<String, dynamic>)
+    ..['de1_emulation'] = true,
+);
 
-Future<void> _pumpLiveShot(
-  WidgetTester tester, {
-  required bool uploadedFlag,
-  required bool workflowFlag,
-}) async {
+Future<void> _pumpLiveShot(WidgetTester tester) async {
   SharedPreferencesAsyncPlatform.instance =
       InMemorySharedPreferencesAsync.empty();
   addTearDown(() => SharedPreferencesAsyncPlatform.instance = null);
@@ -55,8 +52,8 @@ Future<void> _pumpLiveShot(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final testDe1 = TestDe1()..de1EmulationSupported = true;
-  await testDe1.setProfile(_profile(de1Emulation: uploadedFlag));
+  final testDe1 = TestDe1();
+  await testDe1.setProfile(_profileWithOldDe1EmulationKey());
   final scale = TestScale();
   final scaleController = TestScaleController(scale);
   final persistence = PersistenceController(storageService: ShotEventStorage());
@@ -64,7 +61,7 @@ Future<void> _pumpLiveShot(
     scaleController: scaleController,
     de1controller: _De1Controller(testDe1),
     persistenceController: persistence,
-    targetProfile: _profile(de1Emulation: workflowFlag),
+    targetProfile: _profileWithOldDe1EmulationKey(),
     targetYield: 36,
     bypassSAW: false,
     blockOnNoScale: false,
@@ -91,18 +88,9 @@ Future<void> _pumpLiveShot(
 }
 
 void main() {
-  testWidgets('the live shot shows the B-DE1 name for an emulated profile', (
-    tester,
-  ) async {
-    await _pumpLiveShot(tester, uploadedFlag: true, workflowFlag: true);
-    expect(find.text('Profile: B-DE1 · 7g basket'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('the live shot shows the plain name for a native profile', (
-    tester,
-  ) async {
-    await _pumpLiveShot(tester, uploadedFlag: false, workflowFlag: true);
+  testWidgets('the live shot shows the plain name for a profile with the old '
+      'de1_emulation key', (tester) async {
+    await _pumpLiveShot(tester);
     expect(find.text('Profile: 7g basket'), findsOneWidget);
     expect(find.textContaining('B-DE1'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
