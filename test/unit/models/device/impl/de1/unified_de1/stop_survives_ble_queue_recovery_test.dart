@@ -131,6 +131,23 @@ void main() {
     }
   });
 
+  test('a stop cancelled by the fault fails in bounded time when the '
+      'recovery disconnect stalls', () async {
+    platform.holdState(_espresso);
+    final (espresso,) = await heldEspresso();
+    expect(await espresso, isA<TimeoutException>());
+    final stall = platform.connectionStateStall = Completer<void>();
+    addTearDown(() {
+      if (!stall.isCompleted) stall.complete();
+    });
+
+    final sleep = await _outcome(de1.requestState(MachineState.sleeping))
+        .timeout(const Duration(seconds: 5), onTimeout: () => 'still pending');
+
+    expect(sleep, isA<UniversalBleException>());
+    expect(platform.requestedStates, [_espresso]);
+  });
+
   group('a GATT error that clears the queue', () {
     Future<(Object?, Object?)> espressoThenFillerThenIdle() async {
       final held = platform.holdState(_espresso);
@@ -174,6 +191,63 @@ void main() {
       expect(await idle, isA<De1WriteSupersededException>());
       await mmr;
       expect(platform.requestedStates, [_espresso, _espresso]);
+    });
+
+    test('an espresso requested after the idle that a second fault cancels '
+        'before the wire does not stop the idle', () async {
+      final recovery = transport.disconnectHold = Completer<void>();
+      final held = platform.holdState(_espresso);
+      platform.failState(_espresso, UniversalBleErrorCode.gattError);
+      final (first,) = await heldEspresso();
+      final mmr = _outcome(de1.setFanThreshhold(50));
+      final idle = _outcome(de1.requestState(MachineState.idle));
+      await _until(() => _pendingInQueue(transport) == 2);
+      held.complete();
+      await transport.linkRecoveryStarted.future;
+
+      platform.mmrHold = Completer<void>();
+      final heldMmr = _outcome(de1.setFanThreshhold(51));
+      await _until(() => platform.mmrWrites >= 1);
+      final second = _outcome(de1.requestState(MachineState.espresso));
+      await _until(() => _pendingInQueue(transport) == 1);
+      recovery.complete();
+
+      expect(await first, isA<De1WriteSupersededException>());
+      expect(await second, isA<UniversalBleException>());
+      expect(await idle, isNull);
+      await heldMmr;
+      await mmr;
+      expect(platform.requestedStates, [_espresso, _code(MachineState.idle)]);
+    });
+
+    test('an idle that waits for a newer espresso is not sent after an '
+        'explicit disconnect', () async {
+      final recovery = transport.disconnectHold = Completer<void>();
+      final held = platform.holdState(_espresso);
+      platform.failState(_espresso, UniversalBleErrorCode.gattError);
+      final (first,) = await heldEspresso();
+      final mmr = _outcome(de1.setFanThreshhold(50));
+      final idle = _outcome(de1.requestState(MachineState.idle));
+      await _until(() => _pendingInQueue(transport) == 2);
+      held.complete();
+      await transport.linkRecoveryStarted.future;
+
+      UniversalBle.timeout = const Duration(seconds: 1);
+      platform.mmrHold = Completer<void>();
+      final heldMmr = _outcome(de1.setFanThreshhold(51));
+      await _until(() => platform.mmrWrites >= 1);
+      final second = _outcome(de1.requestState(MachineState.espresso));
+      await _until(() => _pendingInQueue(transport) == 1);
+      recovery.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await de1.disconnect();
+
+      expect(await idle, isA<DeviceNotConnectedException>());
+      await first;
+      await second;
+      await heldMmr;
+      await mmr;
+      expect(platform.requestedStates, [_espresso]);
     });
   });
 }

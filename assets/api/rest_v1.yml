@@ -542,8 +542,9 @@ paths:
             recovery; then nothing more is sent. An `idle` or `sleep`
             request that a BLE queue recovery cancels before it is sent is
             sent again after the recovery. It returns 409 instead when a
-            newer state request was made after it and was not refused: the
-            newer request stands. It returns 500 with
+            newer state request reached the machine, or may have, before the
+            resend: the newer request stands. A newer request that fails
+            before it is sent does not stop the resend. It returns 500 with
             `DeviceNotConnectedException: machine not connected` when the
             link is gone after the recovery.
           content:

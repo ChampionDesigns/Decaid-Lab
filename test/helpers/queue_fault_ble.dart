@@ -23,6 +23,8 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
   final Map<int, Completer<void>> holds = {};
   final Map<int, UniversalBleException> failures = {};
   BleConnectionState connectionStateResult = BleConnectionState.connected;
+  Completer<void>? mmrHold;
+  Completer<void>? connectionStateStall;
 
   static final String requestedState = BleUuidParser.string(
     Endpoint.requestedState.uuid,
@@ -33,11 +35,8 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
 
   Completer<void> holdState(int state) => holds[state] = Completer<void>();
 
-  void failState(int state, UniversalBleErrorCode code) =>
-      failures[state] = UniversalBleException(
-        code: code,
-        message: 'simulated $code',
-      );
+  void failState(int state, UniversalBleErrorCode code) => failures[state] =
+      UniversalBleException(code: code, message: 'simulated $code');
 
   List<int> get requestedStates => [
     for (final w in wire)
@@ -55,6 +54,12 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
     BleOutputProperty bleOutputProperty,
   ) async {
     wire.add(QueueFaultWire(characteristic, List<int>.of(value)));
+    if (characteristic == writeToMmr) {
+      final hold = mmrHold;
+      mmrHold = null;
+      if (hold != null) await hold.future;
+      return;
+    }
     if (characteristic != requestedState || value.isEmpty) return;
     final hold = holds.remove(value.first);
     final failure = failures.remove(value.first);
@@ -80,8 +85,11 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
   }
 
   @override
-  Future<BleConnectionState> getConnectionState(String deviceId) async =>
-      connectionStateResult;
+  Future<BleConnectionState> getConnectionState(String deviceId) async {
+    final stall = connectionStateStall;
+    if (stall != null) await stall.future;
+    return connectionStateResult;
+  }
 
   @override
   Future<AvailabilityState> getBluetoothAvailabilityState() async =>

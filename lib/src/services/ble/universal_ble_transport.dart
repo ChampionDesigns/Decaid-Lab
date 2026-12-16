@@ -671,7 +671,7 @@ class UniversalBleTransport extends BLETransport {
             '${_faultRecoveryGrace.inMilliseconds}ms — disconnecting',
           );
           try {
-            await _disconnectNative();
+            await _disconnectNative().timeout(_faultRecoveryDisconnectTimeout);
           } catch (error, stackTrace) {
             _log.warning(
               'Failed to disconnect unresolved BLE link',

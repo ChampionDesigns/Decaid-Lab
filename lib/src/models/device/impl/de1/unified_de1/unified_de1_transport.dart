@@ -39,6 +39,7 @@ const _firmwareMapPollReadTimeout = Duration(seconds: 2);
 const _serialKeepaliveInterval = Duration(seconds: 5);
 const _serialFrameSilenceLimit = Duration(seconds: 7);
 const _serialTornLineGap = Duration(seconds: 1);
+const _stopResendQueueRecoveryDeadline = Duration(seconds: 10);
 
 class _RecoveryCancelled implements Exception {
   const _RecoveryCancelled();
@@ -117,6 +118,7 @@ class UnifiedDe1Transport {
   int _appConnects = 0;
   final StopEpoch _stopEpoch = StopEpoch();
   Future<bool>? _recovery;
+  Future<void>? _queueRecoveryAfterCancellation;
   Completer<bool>? _recoveryCancel;
   bool _firmwareMapReadUnavailable = false;
 
@@ -1233,6 +1235,7 @@ class UnifiedDe1Transport {
     var retried = false;
     var dispatched = false;
     var mayBeOnWire = false;
+    var resendingStop = false;
     while (true) {
       try {
         _log.fine('about to write to ${endpoint.name}');
@@ -1247,8 +1250,17 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.write: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            while (resendingStop) {
+              final newerDispatchEnded = _stopResendBlockedBy(
+                ticket,
+                generation,
+              );
+              if (newerDispatchEnded == null) break;
+              await newerDispatchEnded;
+            }
             refuseIfStopOvertook(ticket);
             dispatched = true;
+            _stopEpoch.dispatch(ticket);
             await _bleWrite(endpoint, data, false);
             break;
           case TransportType.serial:
@@ -1259,15 +1271,23 @@ class UnifiedDe1Transport {
             }
             refuseIfStopOvertook(ticket);
             dispatched = true;
+            _stopEpoch.dispatch(ticket);
             await _serialWrite(endpoint, data);
             break;
           default:
             throw ("Unknown transport type: $transportType");
         }
+        _stopEpoch.markMayBeOnWire(ticket);
         return;
       } catch (e, st) {
-        if (dispatched && e is! BleOperationCancelledException) {
-          mayBeOnWire = true;
+        if (dispatched) {
+          if (e is BleOperationCancelledException) {
+            _stopEpoch.returnUnsent(ticket);
+            _noteQueueRecovery(e);
+          } else {
+            mayBeOnWire = true;
+            _stopEpoch.markMayBeOnWire(ticket);
+          }
         }
         dispatched = false;
         if (retryOnTimeout && !retried) {
@@ -1280,6 +1300,7 @@ class UnifiedDe1Transport {
             rethrow;
           }
           if (retry) {
+            resendingStop = e is BleOperationCancelledException;
             _log.info('Retrying write to ${endpoint.name} after recovery');
             continue;
           }
@@ -1312,6 +1333,7 @@ class UnifiedDe1Transport {
     var retried = false;
     var dispatched = false;
     var mayBeOnWire = false;
+    var resendingStop = false;
     while (true) {
       try {
         _log.fine('about to write to ${endpoint.name}');
@@ -1327,9 +1349,18 @@ class UnifiedDe1Transport {
                 'UnifiedDe1Transport.writeWithResponse: endpoint ${endpoint.name} has no BLE wire support',
               );
             }
+            while (resendingStop) {
+              final newerDispatchEnded = _stopResendBlockedBy(
+                stateTicket,
+                generation,
+              );
+              if (newerDispatchEnded == null) break;
+              await newerDispatchEnded;
+            }
             refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             dispatched = true;
+            _stopEpoch.dispatch(stateTicket);
             await _bleWrite(endpoint, data, true);
             break;
           case TransportType.serial:
@@ -1341,15 +1372,23 @@ class UnifiedDe1Transport {
             refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             dispatched = true;
+            _stopEpoch.dispatch(stateTicket);
             await _serialWrite(endpoint, data);
             break;
           default:
             throw ("Unknown transport type: $transportType");
         }
+        _stopEpoch.markMayBeOnWire(stateTicket);
         return;
       } catch (e, st) {
-        if (dispatched && e is! BleOperationCancelledException) {
-          mayBeOnWire = true;
+        if (dispatched) {
+          if (e is BleOperationCancelledException) {
+            _stopEpoch.returnUnsent(stateTicket);
+            _noteQueueRecovery(e);
+          } else {
+            mayBeOnWire = true;
+            _stopEpoch.markMayBeOnWire(stateTicket);
+          }
         }
         dispatched = false;
         if (retryOnTimeout && !retried) {
@@ -1362,6 +1401,7 @@ class UnifiedDe1Transport {
             rethrow;
           }
           if (retry) {
+            resendingStop = e is BleOperationCancelledException;
             _log.info('Retrying write to ${endpoint.name} after recovery');
             continue;
           }
@@ -1415,7 +1455,7 @@ class UnifiedDe1Transport {
         throw const DeviceNotConnectedException.machine();
       }
     } else {
-      await error.recovery;
+      await _waitForQueueRecovery(error, st, ticket);
       final running = _recovery;
       if (running != null) await running;
     }
@@ -1424,10 +1464,48 @@ class UnifiedDe1Transport {
             device.ConnectionState.connected) {
       throw const DeviceNotConnectedException.machine();
     }
+    return true;
+  }
+
+  Future<void> _waitForQueueRecovery(
+    BleOperationCancelledException error,
+    StackTrace st,
+    StateWriteTicket ticket,
+  ) async {
+    try {
+      await error.recovery.timeout(_stopResendQueueRecoveryDeadline);
+    } on TimeoutException {
+      _log.warning(
+        '${ticket.label}: BLE queue recovery did not end in '
+        '${_stopResendQueueRecoveryDeadline.inSeconds} s; not sending it again',
+      );
+      Error.throwWithStackTrace(error, st);
+    }
+  }
+
+  Future<void>? _stopResendBlockedBy(StateWriteTicket ticket, int generation) {
+    if (generation != _linkGeneration) {
+      throw const DeviceNotConnectedException.machine();
+    }
     if (_stopEpoch.newerStateWriteStands(ticket)) {
       throw De1WriteSupersededException(ticket.label);
     }
-    return true;
+    return _stopEpoch.newerDispatchEnded(ticket) ??
+        _recovery ??
+        _queueRecoveryAfterCancellation;
+  }
+
+  void _noteQueueRecovery(BleOperationCancelledException error) {
+    if (error.linkRecoveryRequired) return;
+    late final Future<void> recovery;
+    recovery = error.recovery
+        .timeout(_stopResendQueueRecoveryDeadline, onTimeout: () {})
+        .whenComplete(() {
+          if (identical(_queueRecoveryAfterCancellation, recovery)) {
+            _queueRecoveryAfterCancellation = null;
+          }
+        });
+    _queueRecoveryAfterCancellation = recovery;
   }
 
   Future<bool> _handleBleTimeout(
