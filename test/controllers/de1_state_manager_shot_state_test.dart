@@ -32,7 +32,6 @@ import 'package:rxdart/rxdart.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/mock_settings_service.dart';
 import '../helpers/native_shape_machine_transport.dart';
-import '../helpers/non_de1_profile_step.dart';
 import '../helpers/recovering_firmware_transport.dart';
 import '../helpers/test_de1.dart';
 import '../helpers/test_scale.dart';
@@ -465,106 +464,21 @@ void main() {
     },
   );
 
-  group('DE1 emulation provenance', () {
-    Future<ShotRecord> shotWith({
-      required bool profileFlag,
-      required bool support,
-    }) async {
-      final workflow = workflowController.currentWorkflow;
-      workflowController.setWorkflow(
-        workflow.copyWith(
-          id: workflow.id,
-          profile: workflow.profile.copyWith(de1Emulation: profileFlag),
-        ),
-      );
-      testDe1.de1EmulationSupported = support;
-      await testDe1.setProfile(workflowController.currentWorkflow.profile);
-      await driveShot();
-      return storage.storedShots.single;
-    }
-
-    test('the profile on the machine decides, not the workflow', () async {
-      final workflow = workflowController.currentWorkflow;
-      testDe1.de1EmulationSupported = true;
-      await testDe1.setProfile(workflow.profile.copyWith(de1Emulation: true));
-      workflowController.setWorkflow(
-        workflow.copyWith(
-          id: workflow.id,
-          profile: workflow.profile.copyWith(de1Emulation: false),
-        ),
-      );
-      await driveShot();
-      expect(storage.storedShots.single.de1Emulation, isTrue);
-    });
-
-    test('an emulated workflow profile that the machine did not get records '
-        'a native shot', () async {
-      final workflow = workflowController.currentWorkflow;
-      testDe1.de1EmulationSupported = true;
-      await testDe1.setProfile(workflow.profile.copyWith(de1Emulation: false));
-      workflowController.setWorkflow(
-        workflow.copyWith(
-          id: workflow.id,
-          profile: workflow.profile.copyWith(de1Emulation: true),
-        ),
-      );
-      await driveShot();
-      expect(storage.storedShots.single.de1Emulation, isFalse);
-    });
-
-    test('flag ON and machine support record an emulated shot', () async {
-      final record = await shotWith(profileFlag: true, support: true);
-      expect(record.de1Emulation, isTrue);
-      expect(record.workflow.machine?.de1Emulation, isTrue);
-      expect(record.toJson()['de1Emulation'], isTrue);
-      expect(record.displayProfileTitle, startsWith('B-DE1 · '));
-    });
-
-    for (final (flag, support) in [
-      (true, false),
-      (false, true),
-      (false, false),
-    ]) {
-      test('flag $flag and support $support record a native shot', () async {
-        final record = await shotWith(profileFlag: flag, support: support);
-        expect(record.de1Emulation, isFalse);
-        expect(record.toJson().containsKey('de1Emulation'), isFalse);
-        expect(record.displayProfileTitle, record.workflow.profile.title);
-      });
-    }
-
-    test('a machine profile with a step that is not pressure or flow '
-        'records a native shot', () async {
-      final workflow = workflowController.currentWorkflow;
-      final flagged = workflow.profile.copyWith(de1Emulation: true);
-      testDe1.de1EmulationSupported = true;
-      await testDe1.setProfile(
-        flagged.copyWith(steps: [...flagged.steps, const NonDe1ProfileStep()]),
-      );
-      workflowController.setWorkflow(
-        workflow.copyWith(id: workflow.id, profile: flagged),
-      );
+  group('the removed DE1 emulation switch', () {
+    test('a new shot record carries no de1Emulation', () async {
       await driveShot();
       final record = storage.storedShots.single;
       expect(record.de1Emulation, isFalse);
       expect(record.toJson().containsKey('de1Emulation'), isFalse);
-      expect(record.displayProfileTitle, flagged.title);
-      expect(record.workflow.profile.de1Emulation, isTrue);
-    });
-
-    test('the recorded profile keeps its title and flag', () async {
-      final title = workflowController.currentWorkflow.profile.title;
-      final record = await shotWith(profileFlag: true, support: true);
-      expect(record.workflow.profile.title, title);
-      expect(record.workflow.profile.de1Emulation, isTrue);
-      expect(workflowController.currentWorkflow.profile.title, title);
       expect(
-        workflowController.currentWorkflow.machine?.de1Emulation,
+        record.workflow.machine?.toJson().containsKey('de1Emulation'),
         isNot(isTrue),
       );
+      expect(record.displayProfileTitle, record.workflow.profile.title);
     });
 
-    test('a repeated emulated shot does not carry its flag over', () async {
+    test('an old de1Emulation in the workflow machine does not reach a new '
+        'shot', () async {
       final workflow = workflowController.currentWorkflow;
       workflowController.setWorkflow(
         workflow.copyWith(
@@ -572,59 +486,19 @@ void main() {
           machine: const WorkflowMachine(de1Emulation: true),
         ),
       );
-      final record = await shotWith(profileFlag: false, support: true);
+      await driveShot();
+      final record = storage.storedShots.single;
       expect(record.de1Emulation, isFalse);
+      expect(record.toJson().containsKey('de1Emulation'), isFalse);
     });
 
-    test(
-      'a profile change after the shot starts does not change the flag',
-      () async {
-        final workflow = workflowController.currentWorkflow;
-        workflowController.setWorkflow(
-          workflow.copyWith(
-            id: workflow.id,
-            profile: workflow.profile.copyWith(de1Emulation: true),
-          ),
-        );
-        testDe1.de1EmulationSupported = true;
-        await testDe1.setProfile(workflowController.currentWorkflow.profile);
-        testDe1.emitStateAndSubstate(
-          MachineState.espresso,
-          MachineSubstate.preparingForShot,
-        );
-        await pump();
-        final started = workflowController.currentWorkflow;
-        final changed = started.profile.copyWith(de1Emulation: false);
-        workflowController.setWorkflow(
-          started.copyWith(id: started.id, profile: changed),
-        );
-        await testDe1.setProfile(changed);
-        testDe1.emitStateAndSubstate(
-          MachineState.espresso,
-          MachineSubstate.pouring,
-        );
-        await pump();
-        testDe1.emitStateAndSubstate(
-          MachineState.espresso,
-          MachineSubstate.pouringDone,
-        );
-        await pump();
-
-        expect(storage.storedShots.single.de1Emulation, isTrue);
-      },
-    );
-
-    test('a workflow change during the shot keeps the recipe and the mode '
-        'that the shot started with', () async {
+    test('a workflow change during the shot keeps the recipe that the shot '
+        'started with', () async {
       final workflow = workflowController.currentWorkflow;
-      final profileA = workflow.profile.copyWith(
-        title: 'Recipe A',
-        de1Emulation: true,
-      );
+      final profileA = workflow.profile.copyWith(title: 'Recipe A');
       workflowController.setWorkflow(
         workflow.copyWith(id: workflow.id, profile: profileA),
       );
-      testDe1.de1EmulationSupported = true;
       await testDe1.setProfile(profileA);
       testDe1.emitStateAndSubstate(
         MachineState.espresso,
@@ -633,10 +507,7 @@ void main() {
       await pump();
 
       final started = workflowController.currentWorkflow;
-      final profileB = started.profile.copyWith(
-        title: 'Recipe B',
-        de1Emulation: false,
-      );
+      final profileB = started.profile.copyWith(title: 'Recipe B');
       workflowController.setWorkflow(
         started.copyWith(id: started.id, profile: profileB),
       );
@@ -654,9 +525,7 @@ void main() {
 
       final record = storage.storedShots.single;
       expect(record.workflow.profile, profileA);
-      expect(record.workflow.profile.title, 'Recipe A');
-      expect(record.de1Emulation, isTrue);
-      expect(record.displayProfileTitle, 'B-DE1 · Recipe A');
+      expect(record.displayProfileTitle, 'Recipe A');
       expect(workflowController.currentWorkflow.profile, profileB);
     });
   });

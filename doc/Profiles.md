@@ -137,22 +137,15 @@ can brew from.
 
 #### DE1 Emulation
 
-`de1_emulation` is an optional profile-level boolean, default `false`. It asks a
-Bengle to run the profile as a DE1 would. Only the JSON value `true` turns it on;
-a missing key or any other value reads as `false`. `toJson` writes the key only
-when it is `true`, so the JSON of existing profiles does not change. Profiles
-imported from de1app TCL files and v2 JSON without the key load with it off.
+The per-profile DE1 emulation switch is removed. A profile, a REST request or an
+imported file can still carry the old key `de1_emulation` with any value. Decaid
+accepts it, ignores it and does not store it, so `toJson` never writes it.
+Decaid always writes `0` in byte 3 of the shot tail frame, and it writes the
+native shaping block of every profile that has one.
 
-The flag travels with the profile to every machine. Decaid writes `1` in byte 3
-of the shot tail frame only when all of these are true:
-
-- The connected machine is a Bengle. A DE1 always gets `0`.
-- The profile has `de1_emulation` on.
-- Every step is a pressure or flow step with a `fast` or `smooth` transition. A
-  Power step, a Lever step or a `hold` transition gives `0`.
-
-The stored flag does not change when the steps block it. Only the byte that
-Decaid sends changes.
+The old key is not part of the profile hash. A stored profile that had
+`de1_emulation: true` gets a new profile ID when it is next saved; a profile
+without the key, or with `false`, keeps its ID.
 
 #### Native Shaping
 
@@ -226,9 +219,8 @@ after the extension frames and before the tail. Byte 0 is the version, byte 1
 the modes and the point count, byte 2 `flow_tau`, byte 3 `pressure_tau`, byte 4
 `pressure_ramp_tau`, bytes 5-20 the points, byte 21 `pressure_filter_tau`, byte
 22 `flow_ramp_tau`, and bytes 23-27 are 0. Each time constant is a U8 at
-0.02 s. Each write is the slot index and 7 block bytes. The upload skips the block on a DE1, with DE1
-emulation on (the tail byte that `de1_emulation` sets is 1), and for a profile
-without the block. The upload never refuses a profile because of the block. A
+0.02 s. Each write is the slot index and 7 block bytes. The upload skips the block on a DE1 and for a
+profile without the block. The upload never refuses a profile because of the block. A
 header write clears all slots, so a profile without the block runs the
 machine's own settings.
 
@@ -264,7 +256,6 @@ Profiles use three SHA-256 hashes:
 **1. Profile Hash (Primary ID)**
 - Calculated from execution-relevant fields:
   - `beverage_type`, `steps`, `tank_temperature`, `target_weight`, `target_volume`, `target_volume_count_start`, `version`
-  - `de1_emulation`, only when it is `true`, so a profile without the flag keeps the hash it had before the field existed
   - `native_shaping`, only when present, so a profile without the block keeps its hash and a change to the block makes a new ID
 - Format: `profile:<first_20_chars_of_hash>`
 - Example: `profile:a3f2c8b4d1e6f9a21c7d`
@@ -556,8 +547,7 @@ curl -X POST http://localhost:8080/api/v1/profiles \
       "author": "Jane Doe",
       "beverage_type": "espresso",
       "steps": [...],
-      "tank_temperature": 93,
-      "de1_emulation": true
+      "tank_temperature": 93
     }
   }'
 ```

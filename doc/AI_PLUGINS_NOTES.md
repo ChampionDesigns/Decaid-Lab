@@ -54,7 +54,9 @@ via `combineModelAndBurrs`. Invariants to preserve when changing this:
 
 ## Visualizer: DE1 emulation shot name
 
-A shot with `de1Emulation: true` uploads with the profile title
+Only old shots carry `de1Emulation: true`: Decaid no longer sends the DE1
+emulation switch, so a new shot never has the key. An old shot with
+`de1Emulation: true` uploads with the profile title
 `B-DE1 · <title>` (`shotProfileTitle`), and a forced metadata sync sends the same
 `profile_title`. Only the uploaded copy of the profile changes; the local shot and its
 profile keep the plain title. A title that already starts with the prefix gets no second

@@ -17,7 +17,6 @@ class Profile extends Equatable {
   final double? targetWeight;
   final int targetVolumeCountStart;
   final double tankTemperature;
-  final bool de1Emulation;
   final NativeShaping? nativeShaping;
   final Map<String, dynamic>? retiredNativeShapingJson;
 
@@ -32,7 +31,6 @@ class Profile extends Equatable {
     this.targetWeight,
     required this.targetVolumeCountStart,
     required this.tankTemperature,
-    this.de1Emulation = false,
     this.nativeShaping,
     this.retiredNativeShapingJson,
   });
@@ -49,7 +47,6 @@ class Profile extends Equatable {
     targetWeight,
     targetVolumeCountStart,
     tankTemperature,
-    de1Emulation,
     nativeShaping,
     retiredNativeShapingJson,
   ];
@@ -109,7 +106,6 @@ class Profile extends Equatable {
         'target_volume_count_start',
       ),
       tankTemperature: _requireFiniteProfileNumber(json, 'tank_temperature'),
-      de1Emulation: json['de1_emulation'] == true,
       nativeShaping: retired ? null : _parseNativeShaping(rawBlock),
       retiredNativeShapingJson: retired && mode == _BlockMode.keep
           ? Map<String, dynamic>.from(rawBlock as Map)
@@ -129,7 +125,6 @@ class Profile extends Equatable {
       'target_weight': targetWeight,
       'target_volume_count_start': targetVolumeCountStart,
       'tank_temperature': tankTemperature,
-      if (de1Emulation) 'de1_emulation': true,
       if (nativeShaping != null)
         'native_shaping': nativeShaping!.toJson()
       else if (retiredNativeShapingJson != null)
@@ -148,7 +143,6 @@ class Profile extends Equatable {
     double? targetWeight,
     int? targetVolumeCountStart,
     double? tankTemperature,
-    bool? de1Emulation,
     NativeShaping? nativeShaping,
     bool clearNativeShaping = false,
   }) {
@@ -164,7 +158,6 @@ class Profile extends Equatable {
       targetVolumeCountStart:
           targetVolumeCountStart ?? this.targetVolumeCountStart,
       tankTemperature: tankTemperature ?? this.tankTemperature,
-      de1Emulation: de1Emulation ?? this.de1Emulation,
       nativeShaping: clearNativeShaping
           ? null
           : nativeShaping ?? this.nativeShaping,
@@ -173,17 +166,6 @@ class Profile extends Equatable {
           : retiredNativeShapingJson,
     );
   }
-
-  bool usesDe1Emulation({required bool machineSupported}) =>
-      de1Emulation && machineSupported && de1EmulationAllowedBySteps;
-
-  bool get de1EmulationAllowedBySteps => steps.every(_runsAsDe1Step);
-
-  static const _de1Transitions = {TransitionType.fast, TransitionType.smooth};
-
-  static bool _runsAsDe1Step(ProfileStep step) =>
-      (step is ProfileStepPressure || step is ProfileStepFlow) &&
-      _de1Transitions.contains(step.transition);
 
   Profile adjustTemperature(double offset) {
     return copyWith(

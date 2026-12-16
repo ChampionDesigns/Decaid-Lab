@@ -8,7 +8,6 @@ import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/controllers/workflow_device_sync.dart';
 import 'package:reaprime/src/models/data/profile.dart';
-import 'package:reaprime/src/models/device/de1_emulation_reporter.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
@@ -91,71 +90,54 @@ void main() {
       .map((w) => w.data)
       .toList();
 
-  Future<int> lastTailByte3(int stepCount, {required int want}) async {
+  Future<List<Uint8List>> waitForTails(int stepCount, int count) async {
     final deadline = DateTime.now().add(const Duration(seconds: 3));
-    while (DateTime.now().isBefore(deadline)) {
-      final tails = tailsFor(stepCount);
-      if (tails.isNotEmpty &&
-          tails.last[3] == want &&
-          de1EmulationSentBy(bengle) == (want == 1)) {
-        return want;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    final tails = tailsFor(stepCount);
-    return tails.isEmpty ? -1 : tails.last[3];
-  }
-
-  Future<void> putEmulatedBestPractice(Map<String, dynamic> native) async {
-    final body = await send('PUT', {
-      'profile': {...native, 'de1_emulation': true},
-    });
-    expect(body['profile']['de1_emulation'], isTrue);
-    final steps = (native['steps'] as List).length;
-    expect(await lastTailByte3(steps, want: 1), 1);
-    expect(de1EmulationSentBy(bengle), isTrue);
-  }
-
-  test('the bundled native profile without the key clears DE1 emulation '
-      'in the workflow and in the tail frame', () async {
-    final native = _bundledBestPractice();
-    expect(native.containsKey('de1_emulation'), isFalse);
-    final steps = (native['steps'] as List).length;
-    await putEmulatedBestPractice(native);
-
-    await send('PUT', {'profile': native});
-    final served = await send('GET');
-
-    expect(served['profile'].containsKey('de1_emulation'), isFalse);
-    expect(await lastTailByte3(steps, want: 0), 0);
-    expect(de1EmulationSentBy(bengle), isFalse);
-  });
-
-  test('a partial profile patch without the key keeps DE1 emulation', () async {
-    final native = _bundledBestPractice();
-    final steps = (native['steps'] as List).length;
-    await putEmulatedBestPractice(native);
-    final tailsBefore = tailsFor(steps).length;
-
-    await send('PUT', {
-      'profile': {'target_weight': 40.0},
-    });
-    final served = await send('GET');
-
-    expect(served['profile']['de1_emulation'], isTrue);
-    expect(served['profile']['target_weight'], 40.0);
-    final deadline = DateTime.now().add(const Duration(seconds: 3));
-    while ((tailsFor(steps).length == tailsBefore ||
-            !de1EmulationSentBy(bengle)) &&
+    while (tailsFor(stepCount).length < count &&
         DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
+    return tailsFor(stepCount);
+  }
+
+  void expectNoKeyStored() {
+    final stored = workflowController.currentWorkflow.toJson();
     expect(
-      tailsFor(steps).length,
-      greaterThan(tailsBefore),
-      reason: 'the patch did not write a new profile tail frame',
+      (stored['profile'] as Map<String, dynamic>).containsKey('de1_emulation'),
+      isFalse,
     );
-    expect(tailsFor(steps).last[3], 1);
-    expect(de1EmulationSentBy(bengle), isTrue);
+  }
+
+  test('a complete profile with de1_emulation true gives 200, is stored '
+      'without the key and uploads tail byte 2 = 0', () async {
+    final native = _bundledBestPractice();
+    final steps = (native['steps'] as List).length;
+    final tailsBefore = tailsFor(steps).length;
+
+    final body = await send('PUT', {
+      'profile': {...native, 'de1_emulation': true},
+    });
+    final served = await send('GET');
+
+    expect(body['profile'].containsKey('de1_emulation'), isFalse);
+    expect(served['profile'].containsKey('de1_emulation'), isFalse);
+    expectNoKeyStored();
+    final tails = await waitForTails(steps, tailsBefore + 1);
+    expect(tails.length, greaterThan(tailsBefore));
+    expect(tails.last[3], 0);
   });
+
+  for (final value in [true, false]) {
+    test('a partial profile patch with de1_emulation $value gives 200 and '
+        'stores no key', () async {
+      final body = await send('PUT', {
+        'profile': {'target_weight': 40.0, 'de1_emulation': value},
+      });
+      final served = await send('GET');
+
+      expect(body['profile'].containsKey('de1_emulation'), isFalse);
+      expect(served['profile'].containsKey('de1_emulation'), isFalse);
+      expect(served['profile']['target_weight'], 40.0);
+      expectNoKeyStored();
+    });
+  }
 }

@@ -45,18 +45,10 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     _ProfileUploadPolicy policy,
   ) async {
     _assertProfileEncodable(profile);
-    _lastTailDe1Emulation = false;
-    final rawProfileWrites = _rawProfileWrites;
     await _writeHeader(profile);
     await _writeSteps(profile, policy);
-    final tailDe1Emulation = profile.usesDe1Emulation(
-      machineSupported: implementation == .bengle,
-    );
-    await _writeNativeShapingBlock(profile, tailDe1Emulation);
-    await _writeTail(profile, tailDe1Emulation);
-    if (rawProfileWrites == _rawProfileWrites) {
-      _lastTailDe1Emulation = tailDe1Emulation;
-    }
+    await _writeNativeShapingBlock(profile);
+    await _writeTail(profile);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
   }
 
@@ -371,12 +363,9 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return range;
   }
 
-  Future<void> _writeNativeShapingBlock(
-    Profile profile,
-    bool tailDe1Emulation,
-  ) async {
+  Future<void> _writeNativeShapingBlock(Profile profile) async {
     final shaping = profile.nativeShaping;
-    if (!isBengle || shaping == null || tailDe1Emulation) return;
+    if (!isBengle || shaping == null) return;
     final block = shaping.toBlockBytes();
     for (final (i, slot) in _nativeShapingSlots.indexed) {
       final data = Uint8List(8);
@@ -386,12 +375,12 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     }
   }
 
-  Future<void> _writeTail(Profile profile, bool de1Emulation) async {
+  Future<void> _writeTail(Profile profile) async {
     Uint8List data = Uint8List(8);
 
     data[0] = profile.steps.length;
 
-    data[3] = de1Emulation ? 1 : 0;
+    data[3] = 0;
     data[4] = 0;
     data[5] = 0;
     data[6] = 0;

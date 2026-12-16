@@ -67,7 +67,6 @@ extension UnifiedDe1Raw on UnifiedDe1 {
   void _forgetUploadedProfile() {
     _rawProfileWrites++;
     _currentProfile = null;
-    _lastTailDe1Emulation = false;
   }
 
   void notifyFrom(Endpoint e, Uint8List data) {

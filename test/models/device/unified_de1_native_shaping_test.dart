@@ -37,9 +37,10 @@ Profile _profile({
   String file = '7g_basket.json',
   Map<String, dynamic>? shaping,
   bool withShaping = true,
-  bool de1Emulation = false,
+  bool? oldDe1EmulationKey,
 }) {
-  final json = _json(file)..['de1_emulation'] = de1Emulation;
+  final json = _json(file);
+  if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
   if (withShaping) json['native_shaping'] = shaping ?? _example();
   return Profile.fromJson(json);
 }
@@ -248,20 +249,20 @@ void main() {
       expect(_blockWrites(transport).keys, _blockSlots);
     });
 
-    test(
-      'a Bengle with DE1 emulation on for pump steps writes no block',
-      () async {
+    for (final key in [true, false]) {
+      test('a Bengle writes the block and tail byte 2 = 0 for pump steps '
+          'with the old de1_emulation key $key', () async {
         final (bengle, transport) = await _connectBengle();
-        final profile = _profile(de1Emulation: true);
+        final profile = _profile(oldDe1EmulationKey: key);
 
         await bengle.setProfile(profile);
 
-        expect(_blockWrites(transport), isEmpty);
+        expect(_blockWrites(transport).keys, _blockSlots);
         final tail = _frames(transport)
             .singleWhere((w) => w.data[0] == profile.steps.length);
-        expect(tail.data[3], 1);
-      },
-    );
+        expect(tail.data[3], 0);
+      });
+    }
 
     test(
       'a Bengle writes no block for a profile without native_shaping',
@@ -274,23 +275,21 @@ void main() {
       },
     );
 
-    test(
-      'a Bengle writes the block for DE1 emulation on with a lever step',
-      () async {
-        final (bengle, transport) = await _connectBengle();
-        final profile = _profile(
-          file: 'lever_classic_demo.json',
-          de1Emulation: true,
-        );
+    test('a Bengle writes the block for the old de1_emulation key with a lever '
+        'step', () async {
+      final (bengle, transport) = await _connectBengle();
+      final profile = _profile(
+        file: 'lever_classic_demo.json',
+        oldDe1EmulationKey: true,
+      );
 
-        await bengle.setProfile(profile);
+      await bengle.setProfile(profile);
 
-        expect(_blockWrites(transport).keys, _blockSlots);
-        final tail = _frames(transport)
-            .singleWhere((w) => w.data[0] == profile.steps.length);
-        expect(tail.data[3], 0);
-      },
-    );
+      expect(_blockWrites(transport).keys, _blockSlots);
+      final tail = _frames(transport)
+          .singleWhere((w) => w.data[0] == profile.steps.length);
+      expect(tail.data[3], 0);
+    });
 
     test('a one-point curve fills slots 22, 23 and 24 with zeros', () async {
       final (bengle, transport) = await _connectBengle();

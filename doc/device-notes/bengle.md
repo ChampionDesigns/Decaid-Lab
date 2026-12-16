@@ -73,18 +73,19 @@ endpoints 404 only on non-Bengle machines.
 | 63 | FeatureCaps | 0x00803970 | int32 bits | read-only; bit 0 = DE1 emulation, bit 1 = Piston Purge; Decaid reads it at connect for bit 1 only; not on the firmware master branch |
 | 67 | PumpPurgeStatus | 0x00803994 | int32 word | read-only, RAM only; flag, cause, stage + 1, last result; not on the firmware master branch |
 
-## DE1 emulation
+## DE1 emulation (removed)
 
-- Every Bengle firmware supports DE1 emulation. Decaid ignores
-  FeatureCaps bit 0; the `Bengle` device class is the support check. A DE1
-  is never supported.
-- The firmware reads `T_ShotTail.Unused[0]` (tail frame byte 3; byte 0 is
-  the frame number) as the DE1 emulation switch.
-- Decaid writes 1 there only when the profile's `de1_emulation` is true and
-  every step is a pressure or flow step with a fast or smooth transition.
-  A Power step, a Lever step or a hold transition gives 0. The firmware
-  would run those steps native with the switch on, which is a partial
-  emulation.
+- Decaid does not send the DE1 emulation switch. It always writes 0 to
+  `T_ShotTail.Unused[0]` (tail frame byte 3; byte 0 is the frame number).
+  The tail frame keeps its size and offsets, because it also carries
+  MaxTotalVolume.
+- On a firmware image with DE1 emulation, 0 means off (native). On an image
+  without it, the firmware does not read the byte. So 0 is safe on every
+  image.
+- Decaid writes the native shaping block of a profile on every Bengle
+  upload. Decaid ignores FeatureCaps bit 0.
+- The native shaping report can still give source 3 (`inactive`) from old
+  firmware. Old shots keep `de1Emulation` as recorded.
 
 ## Piston Purge (rows 29, 63, 67; state 0x17)
 

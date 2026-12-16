@@ -38,11 +38,10 @@ Map<String, dynamic> _shaping({
 Profile _profile({
   String file = '7g_basket.json',
   Map<String, dynamic>? shaping,
-  bool de1Emulation = false,
+  bool? oldDe1EmulationKey,
 }) {
-  final json = _json(file)
-    ..['de1_emulation'] = de1Emulation
-    ..['native_shaping'] = shaping ?? _shaping();
+  final json = _json(file)..['native_shaping'] = shaping ?? _shaping();
+  if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
   return Profile.fromJson(json);
 }
 
@@ -196,17 +195,17 @@ void main() {
       expect(_frames(transport), isNotEmpty);
     });
 
-    test('a Bengle with DE1 emulation byte 1 in the tail writes nothing to '
-        'slots 21-24', () async {
+    test('a Bengle with the old de1_emulation key true writes slots 21-24 '
+        'and tail byte 2 = 0', () async {
       final (bengle, transport) = await _connectBengle();
-      final profile = _profile(de1Emulation: true);
+      final profile = _profile(oldDe1EmulationKey: true);
 
       await bengle.setProfile(profile);
 
-      expect(_blockWrites(transport), isEmpty);
+      expect(_blockWrites(transport).keys, _blockSlots);
       final tail = _frames(transport)
           .singleWhere((w) => w.data[0] == profile.steps.length);
-      expect(tail.data[3], 1);
+      expect(tail.data[3], 0);
     });
   });
 }

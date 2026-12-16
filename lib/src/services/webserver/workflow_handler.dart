@@ -154,26 +154,6 @@ class WorkflowHandler {
     }
   }
 
-  Map<String, dynamic> _takeDe1EmulationFromCompleteProfile(
-    Map<String, dynamic> resultJson,
-    Map<String, dynamic> merge,
-  ) {
-    final updateProfile = merge['profile'];
-    final mergedProfile = resultJson['profile'];
-    if (updateProfile is! Map<String, dynamic> ||
-        !updateProfile.containsKey('steps') ||
-        mergedProfile is! Map<String, dynamic>) {
-      return resultJson;
-    }
-    return {
-      ...resultJson,
-      'profile': {
-        ...mergedProfile,
-        'de1_emulation': updateProfile['de1_emulation'] == true,
-      },
-    };
-  }
-
   Map<String, dynamic> _takeNativeShapingAsOneValue(
     Map<String, dynamic> resultJson,
     Map<String, dynamic> merge,
@@ -221,10 +201,7 @@ class WorkflowHandler {
         final revision = _controller.revision;
         final currentJson = oldWorkflow.toJson();
         final resultJson = _takeNativeShapingAsOneValue(
-          _takeDe1EmulationFromCompleteProfile(
-            deepMergeJson(currentJson, merge),
-            merge,
-          ),
+          deepMergeJson(currentJson, merge),
           merge,
         );
         final updatedWorkflow = Workflow.fromJson(resultJson);
