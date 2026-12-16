@@ -4,7 +4,8 @@ extension UnifiedDe1Raw on UnifiedDe1 {
   void initRawStream() {
     if (_rawStreamInitialized) return;
     _rawStreamInitialized = true;
-    _rawInputController.stream.listen((data) async {
+    _rawInputController.stream.listen((input) async {
+      final (data, ticket) = input;
       if (data.operation == De1RawOperationType.notify) {
         _log.fine("Ignoring ${data.operation.name}");
         return;
@@ -30,7 +31,11 @@ extension UnifiedDe1Raw on UnifiedDe1 {
             final profileWrite = _isProfileEndpoint(endpoint);
             if (profileWrite) _forgetUploadedProfile();
             try {
-              await _transport.writeWithResponse(endpoint, payload);
+              await _transport.writeWithResponse(
+                endpoint,
+                payload,
+                ticket: ticket,
+              );
             } finally {
               if (profileWrite) _forgetUploadedProfile();
             }
@@ -43,6 +48,21 @@ extension UnifiedDe1Raw on UnifiedDe1 {
         _log.severe("Failed to process raw: $e", e, st);
       }
     });
+  }
+
+  StateWriteTicket? _admitRawStateWrite(De1RawMessage message) {
+    if (message.operation != De1RawOperationType.write) return null;
+    final endpoint = Endpoint.fromUuid(message.characteristicUUID);
+    if (endpoint != Endpoint.requestedState) return null;
+    final Uint8List payload;
+    try {
+      payload = _hexToBytes(message.payload);
+    } on FormatException {
+      return null;
+    } on RangeError {
+      return null;
+    }
+    return _transport.admitStateWrite(Endpoint.requestedState, payload);
   }
 
   bool _isProfileEndpoint(Endpoint endpoint) =>

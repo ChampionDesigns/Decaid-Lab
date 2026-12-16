@@ -26,6 +26,7 @@ import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
@@ -792,42 +793,22 @@ class UnifiedDe1
     if (newState == MachineState.pistonPurge && !pistonPurgeSupported) {
       throw const PistonPurgeUnsupportedException();
     }
-    if (newState == MachineState.idle) _idleRequestEpoch++;
-    final idleEpoch = _idleRequestEpoch;
-    void refuseIfIdleOvertook() {
-      if (_pumpStartStates.contains(newState) &&
-          idleEpoch != _idleRequestEpoch) {
-        throw De1WriteSupersededException('${newState.name} state request');
-      }
-    }
-
+    final data = Uint8List.fromList([
+      De1StateEnum.fromMachineState(newState).hexValue,
+    ]);
+    final ticket = _transport.admitStateWrite(
+      Endpoint.requestedState,
+      data,
+      label: '${newState.name} state request',
+    );
     await _prepareColdMaintenanceWorkaround(newState);
-    refuseIfIdleOvertook();
-    final Uint8List data = Uint8List(1);
-    data[0] = De1StateEnum.fromMachineState(newState).hexValue;
+    _transport.refuseIfStopOvertook(ticket);
     await _transport.writeWithResponse(
       Endpoint.requestedState,
       data,
-      beforeDispatch: refuseIfIdleOvertook,
+      ticket: ticket,
     );
   }
-
-  int _idleRequestEpoch = 0;
-
-  static const _pumpStartStates = {
-    MachineState.espresso,
-    MachineState.steam,
-    MachineState.hotWater,
-    MachineState.flush,
-    MachineState.steamRinse,
-    MachineState.pistonPurge,
-    MachineState.cleaning,
-    MachineState.descaling,
-    MachineState.airPurge,
-    MachineState.skipStep,
-    MachineState.calibration,
-    MachineState.selfTest,
-  };
 
   Future<void> _prepareColdMaintenanceWorkaround(MachineState state) async {
     final isMaintenance =
@@ -860,14 +841,13 @@ class UnifiedDe1
     await Future.delayed(const Duration(seconds: 1));
   }
 
-  final StreamController<De1RawMessage> _rawInputController =
-      StreamController();
+  final StreamController<(De1RawMessage, StateWriteTicket?)>
+  _rawInputController = StreamController();
 
   bool _rawStreamInitialized = false;
   @override
   void sendRawMessage(De1RawMessage message) {
-    if (message.requestsIdle) _idleRequestEpoch++;
-    _rawInputController.add(message);
+    _rawInputController.add((message, _admitRawStateWrite(message)));
   }
 
   @override

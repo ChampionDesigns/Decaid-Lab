@@ -476,7 +476,7 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 |--------|------|-------------|---------|
 | GET | `/api/v1/machine/info` | Machine model, firmware, features | `de1handler.dart` |
 | GET | `/api/v1/machine/state` | Current machine state + substate. The steam substates `pausedSteam` and `puffing` report as themselves; a stopped refill kit reports `needsWater`/`refillStopped` rather than `needsWater`/`idle` | |
-| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` is sent at once and drops every state request that still waits in the machine write queue; each dropped request returns 409 `Machine write was superseded` and sends nothing | |
+| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` is sent at once and drops every state request that still waits in the machine write queue; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery | |
 | GET | `/api/v1/machine/settings` | DE1 machine settings (temps, flows) | |
 | POST | `/api/v1/machine/settings` | Update machine settings (one grouped, serialized device write per request). API fan writes are retained locally per machine across app restarts and reapplied after reconnect; the default is 55 (DE1 clamps it to 50) until a fan value is written. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. | |
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
@@ -1694,6 +1694,9 @@ For clients this means:
 - A raw write of idle (`02`) to the requested-state characteristic acts as a stop: every state request
   that still waits in the machine write queue is dropped and never sent (REST callers get 409
   `Machine write was superseded`).
+- A raw write of a state that starts the pump is not sent, and gets no write receipt, when an idle
+  (`02`) or sleep (`00`) request, raw or REST, was made after it and before it went out or before its
+  retry after a link recovery.
 - A raw write to the profile header or frame characteristic replaces the profile on the machine.
   After it, the app sends the selected profile again when the workflow selects it, also when the
   raw write failed or did not finish yet.

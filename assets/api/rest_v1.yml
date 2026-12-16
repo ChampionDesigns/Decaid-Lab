@@ -534,7 +534,10 @@ paths:
             and the connected machine does not support Piston Purge, or an
             `idle` request arrived while this request still waited in the
             machine write queue. An `idle` request is sent at once and drops
-            every state request that waits in the queue.
+            every state request that waits in the queue. A request that starts
+            the pump also returns 409 when an `idle` or `sleep` request is
+            made before it is sent, or before its retry after a link
+            recovery; then nothing more is sent.
           content:
             application/json:
               schema:
@@ -666,7 +669,9 @@ paths:
           description: >-
             Nothing is sent to the machine. Either the connected machine does
             not support Piston Purge, or an `idle` request arrived while this
-            request still waited in the machine write queue.
+            request still waited in the machine write queue, or an `idle` or
+            `sleep` request was made before this request was sent or retried
+            (then nothing more is sent).
           content:
             application/json:
               schema:
