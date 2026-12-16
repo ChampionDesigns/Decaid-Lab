@@ -728,6 +728,25 @@ void main() {
     });
   }
 
+  for (final stop in [MachineState.idle, MachineState.sleeping]) {
+    test('${stop.name} during an active firmware upload is sent at '
+        'once', () async {
+      machine.firmwareStarted = Completer<void>();
+      machine.firmwareRelease = Completer<void>();
+      final firmware = controller.updateFirmware(
+        Uint8List(1),
+        onProgress: (_) {},
+      );
+      await machine.firmwareStarted!.future;
+
+      await controller.requestMachineState(stop);
+      expect(machine.events, [stop.name]);
+
+      machine.firmwareRelease!.complete();
+      await firmware;
+    });
+  }
+
   test('a firmware upload cancelled before it starts drops no state '
       'request', () async {
     final ordinaryRelease = Completer<void>();
