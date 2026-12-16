@@ -339,7 +339,10 @@ class _De1DebugViewState extends State<De1DebugView> {
               key: managedFirmwareEntryKey,
               size: ShadButtonSize.sm,
               child: const Text('Check stable firmware'),
-              onPressed: () => _openManagedInstall(managedInstall),
+              onPressed: () => _openManagedInstall(
+                managedInstall,
+                uploadElapsed: widget.managedInstall?.uploadElapsed,
+              ),
             ),
           ],
           if (betaInstall != null) ...[
@@ -347,7 +350,11 @@ class _De1DebugViewState extends State<De1DebugView> {
             ShadButton.outline(
               size: ShadButtonSize.sm,
               child: const Text('Check beta firmware'),
-              onPressed: () => _openManagedInstall(betaInstall, isBeta: true),
+              onPressed: () => _openManagedInstall(
+                betaInstall,
+                isBeta: true,
+                uploadElapsed: widget.managedBetaInstall?.uploadElapsed,
+              ),
             ),
           ],
           const SizedBox(height: 16),
@@ -360,12 +367,16 @@ class _De1DebugViewState extends State<De1DebugView> {
   Future<void> _openManagedInstall(
     FirmwareManagedInstallClient client, {
     bool isBeta = false,
+    Duration Function()? uploadElapsed,
   }) {
     return showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) =>
-          FirmwareManagedInstallDialog(client: client, isBeta: isBeta),
+      builder: (dialogContext) => FirmwareManagedInstallDialog(
+        client: client,
+        isBeta: isBeta,
+        uploadElapsed: uploadElapsed,
+      ),
     );
   }
 

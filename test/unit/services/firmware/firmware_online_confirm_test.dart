@@ -354,6 +354,11 @@ final class _CountingDelegate implements FirmwareManagedProposalDelegate {
   }
 }
 
+DateTime Function() _forwardStoreClock() {
+  var reads = 0;
+  return () => _startedAt.add(Duration(seconds: reads++));
+}
+
 final class _Clock {
   _Clock(this.current);
 
@@ -479,10 +484,12 @@ Future<_Harness> _harness({int? stagedWriteFailOn}) async {
   );
   final uploader = _CountingUploader(boundary: _boundary());
   final clock = _Clock(_startedAt);
+  final storeClock = _forwardStoreClock();
   var minted = 0;
   final applyService = FirmwareManagedApplyService(
     activationStore: FirmwareActivationStore(
       supportRoot: supportRoot.path,
+      now: storeClock,
       operations: stagedWriteFailOn == null
           ? const IoFirmwareActivationFileOperations()
           : _FaultyActivationOperations(failOnWrite: stagedWriteFailOn),
@@ -496,7 +503,10 @@ Future<_Harness> _harness({int? stagedWriteFailOn}) async {
   final delegate = _CountingDelegate(applyService);
   return _Harness(
     supportRoot: supportRoot,
-    store: FirmwareActivationStore(supportRoot: supportRoot.path),
+    store: FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: storeClock,
+    ),
     discovery: discovery,
     reader: reader,
     acquirer: acquirer,

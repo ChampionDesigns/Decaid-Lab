@@ -364,9 +364,17 @@ final class _FaultyActivationOperations
   void deleteSync(String path) => _inner.deleteSync(path);
 }
 
+final DateTime _storeEpoch = DateTime.utc(2026, 4, 5, 6, 7, 8);
+
+DateTime Function() _forwardStoreClock() {
+  var reads = 0;
+  return () => _storeEpoch.add(Duration(seconds: reads++));
+}
+
 void main() {
   late Directory supportRoot;
   late FirmwareActivationStore store;
+  late DateTime Function() storeClock;
   late _FakeSessionReader reader;
   late _FakeEvaluator evaluator;
   late SyntheticPackage synthetic;
@@ -416,7 +424,11 @@ void main() {
   setUp(() async {
     operationCounter = 0;
     supportRoot = await Directory.systemTemp.createTemp('firmware-managed-');
-    store = FirmwareActivationStore(supportRoot: supportRoot.path);
+    storeClock = _forwardStoreClock();
+    store = FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: storeClock,
+    );
     reader = _FakeSessionReader(de1Evidence());
     evaluator = _FakeEvaluator();
     synthetic = SyntheticPackage();
@@ -1034,6 +1046,7 @@ void main() {
     test('reports a refused intent write without dispatching', () async {
       final faulty = FirmwareActivationStore(
         supportRoot: supportRoot.path,
+        now: storeClock,
         operations: _FaultyActivationOperations(failOnWrite: 1),
       );
       service = buildService(activationStore: faulty);
@@ -1057,6 +1070,7 @@ void main() {
     test('never claims staged when the staged write is refused', () async {
       final faulty = FirmwareActivationStore(
         supportRoot: supportRoot.path,
+        now: storeClock,
         operations: _FaultyActivationOperations(failOnWrite: 2),
       );
       service = buildService(activationStore: faulty);
@@ -1618,6 +1632,7 @@ void main() {
         service = buildService(
           activationStore: FirmwareActivationStore(
             supportRoot: supportRoot.path,
+            now: storeClock,
             operations: _FaultyActivationOperations(failOnWrite: 2),
           ),
         );

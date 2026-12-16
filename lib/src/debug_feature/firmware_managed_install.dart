@@ -43,10 +43,12 @@ final class FirmwareManagedInstallBinding {
   const FirmwareManagedInstallBinding({
     required this.machine,
     required this.client,
+    this.uploadElapsed,
   });
 
   final De1Interface machine;
   final FirmwareManagedInstallClient client;
+  final Duration Function()? uploadElapsed;
 }
 
 typedef FirmwareManagedInstallBindingBuilder =
@@ -200,10 +202,12 @@ class FirmwareManagedInstallDialog extends StatefulWidget {
     super.key,
     required this.client,
     this.isBeta = false,
+    this.uploadElapsed,
   });
 
   final FirmwareManagedInstallClient client;
   final bool isBeta;
+  final Duration Function()? uploadElapsed;
 
   @override
   State<FirmwareManagedInstallDialog> createState() =>
@@ -230,7 +234,9 @@ class _FirmwareManagedInstallDialogState
   bool _targetUnknown = false;
   bool _closed = false;
   FirmwareManagedInstallReadbackSource? _readbackSource;
-  final FirmwareUploadProgress _uploadProgress = FirmwareUploadProgress();
+  late final FirmwareUploadProgress _uploadProgress = FirmwareUploadProgress(
+    elapsed: widget.uploadElapsed,
+  );
 
   bool get _busy => _checking || _preparing || _confirming;
 
