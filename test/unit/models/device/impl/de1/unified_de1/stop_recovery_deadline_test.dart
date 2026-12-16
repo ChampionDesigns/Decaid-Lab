@@ -48,14 +48,18 @@ void main() {
   late QueueRoutedBleTransport transport;
   late UnifiedDe1 de1;
 
-  setUp(() async {
-    (platform, transport) = await QueueRoutedBleTransport.start();
+  Future<void> start({
+    Duration faultRecoveryDisconnectTimeout = const Duration(milliseconds: 20),
+  }) async {
+    (platform, transport) = await QueueRoutedBleTransport.start(
+      faultRecoveryDisconnectTimeout: faultRecoveryDisconnectTimeout,
+    );
     addTearDown(transport.stop);
     transport.queueOnConnectResponses();
     de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _deadline);
     await de1.onConnect();
     transport.routeWrites = true;
-  });
+  }
 
   Future<(Future<Object?>, Future<Object?>, Future<Object?>)>
   espressoThenFillerThenIdle() async {
@@ -72,6 +76,7 @@ void main() {
 
   test('an idle cancelled on the GATT error path fails by the deadline when '
       'the link-recovery disconnect stalls, and is not sent later', () async {
+    await start();
     final stall = transport.disconnectHold = Completer<void>();
     final (espresso, mmr, idle) = await espressoThenFillerThenIdle();
 
@@ -90,6 +95,7 @@ void main() {
 
   test('an idle whose own write times out fails by the deadline when the '
       'link-recovery disconnect stalls, and is not sent later', () async {
+    await start();
     final stall = transport.disconnectHold = Completer<void>();
     platform.failState(_idle, UniversalBleErrorCode.gattError);
 
@@ -108,6 +114,7 @@ void main() {
 
   test('an idle that waits for a newer dispatched espresso fails by the '
       'deadline and is not sent after it', () async {
+    await start();
     final recovery = transport.disconnectHold = Completer<void>();
     final (first, mmr, idle) = await espressoThenFillerThenIdle();
     await transport.linkRecoveryStarted.future;
@@ -137,5 +144,30 @@ void main() {
     await mmr;
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(platform.requestedStates, isNot(contains(_idle)));
+  });
+
+  test('a sleep cancelled by a queue fault fails by the deadline when the '
+      'queue recovery disconnect stalls, and is not sent later', () async {
+    await start(faultRecoveryDisconnectTimeout: const Duration(seconds: 5));
+    platform.holdState(_espresso);
+    final espresso = _outcome(de1.requestState(MachineState.espresso));
+    await _until(() => platform.requestedStates.contains(_espresso));
+    expect(await espresso, isA<TimeoutException>());
+    final stall = platform.connectionStateStall = Completer<void>();
+    addTearDown(() {
+      if (!stall.isCompleted) stall.complete();
+    });
+
+    final (outcome, elapsed) = await _settled(
+      _outcome(de1.requestState(MachineState.sleeping)),
+    );
+
+    expect(outcome, isA<BleOperationCancelledException>());
+    expect(elapsed, lessThan(_deadline + _margin));
+    expect(platform.requestedStates, [_espresso]);
+
+    stall.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(platform.requestedStates, [_espresso]);
   });
 }

@@ -53,6 +53,12 @@ final class _StopRecoveryDeadline {
   final StackTrace _trace;
   final Stopwatch _sinceFailure = Stopwatch()..start();
 
+  void throwIfExpired(void Function() onExpired) {
+    if (_sinceFailure.elapsed < _limit) return;
+    onExpired();
+    Error.throwWithStackTrace(_failure, _trace);
+  }
+
   Future<T> bound<T>(Future<T> wait, void Function() onExpired) {
     final remaining = _limit - _sinceFailure.elapsed;
     return wait.timeout(
@@ -1281,6 +1287,7 @@ class UnifiedDe1Transport {
               if (newerDispatchEnded == null) break;
               await _boundStopWait(stopDeadline, ticket, newerDispatchEnded);
             }
+            stopDeadline?.throwIfExpired(() => _logStopExpired(ticket));
             refuseIfStopOvertook(ticket);
             dispatched = true;
             _stopEpoch.dispatch(ticket);
@@ -1392,6 +1399,7 @@ class UnifiedDe1Transport {
                 newerDispatchEnded,
               );
             }
+            stopDeadline?.throwIfExpired(() => _logStopExpired(stateTicket));
             refuseIfStopOvertook(stateTicket);
             beforeDispatch?.call();
             dispatched = true;
@@ -1469,14 +1477,13 @@ class UnifiedDe1Transport {
     Future<T> wait,
   ) {
     if (deadline == null) return wait;
-    return deadline.bound(
-      wait,
-      () => _log.warning(
-        '${ticket.label}: recovery did not end in '
-        '${stopRecoveryDeadline.inMilliseconds} ms; not sending it again',
-      ),
-    );
+    return deadline.bound(wait, () => _logStopExpired(ticket));
   }
+
+  void _logStopExpired(StateWriteTicket ticket) => _log.warning(
+    '${ticket.label}: recovery did not end in '
+    '${stopRecoveryDeadline.inMilliseconds} ms; not sending it again',
+  );
 
   bool _isBleTimeout(Object error) {
     return transportType == TransportType.ble && error is BleTimeoutException;

@@ -176,8 +176,9 @@ final class QueueRoutedBleTransport extends FakeBleTransport {
   Completer<void>? disconnectHold;
   final Completer<void> linkRecoveryStarted = Completer<void>();
 
-  static Future<(QueueFaultBlePlatform, QueueRoutedBleTransport)>
-  start() async {
+  static Future<(QueueFaultBlePlatform, QueueRoutedBleTransport)> start({
+    Duration faultRecoveryDisconnectTimeout = const Duration(milliseconds: 20),
+  }) async {
     final platform = QueueFaultBlePlatform();
     UniversalBle.setInstance(platform);
     UniversalBle.clearQueue();
@@ -188,7 +189,7 @@ final class QueueRoutedBleTransport extends FakeBleTransport {
       isAndroidOverride: false,
       isLinuxOverride: false,
       faultRecoveryGrace: queueFaultRecoveryGrace,
-      faultRecoveryDisconnectTimeout: const Duration(milliseconds: 20),
+      faultRecoveryDisconnectTimeout: faultRecoveryDisconnectTimeout,
     );
     await ble.connect();
     return (platform, QueueRoutedBleTransport(ble));
