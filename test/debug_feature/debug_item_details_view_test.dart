@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/debug_feature/debug_item_details_view.dart';
@@ -126,6 +127,17 @@ class _DelayedCalibrationDe1 extends _CalibrationDe1 {
   }
 
   void completeConnection() => _connection.complete();
+}
+
+class _RawSendDe1 extends _CalibrationDe1 {
+  Object? rawSendError;
+
+  @override
+  Future<void> sendRawMessage(De1RawMessage message) async {
+    super.sendRawMessage(message);
+    final error = rawSendError;
+    if (error != null) throw error;
+  }
 }
 
 void main() {
@@ -445,6 +457,75 @@ void main() {
         await pumpView(tester, _CalibrationDe1());
         expect(tester.takeException(), isNull);
       }
+    });
+  });
+  group('raw command send', () {
+    Future<_RawSendDe1> pumpConnectedView(
+      WidgetTester tester, {
+      Object? rawSendError,
+    }) async {
+      late final DeviceController devices;
+      late final De1Controller controller;
+      final machine = _RawSendDe1()..rawSendError = rawSendError;
+      await tester.runAsync(() async {
+        devices = DeviceController([MockDeviceDiscoveryService()]);
+        await devices.initialize();
+        controller = De1Controller(controller: devices);
+        await controller.connectToDe1(machine);
+        await controller.initSettled.firstWhere(
+          (generation) => generation != null,
+        );
+      });
+      addTearDown(controller.dispose);
+      addTearDown(devices.dispose);
+
+      await tester.pumpWidget(
+        ScaffoldMessenger(
+          child: ShadApp(
+            home: De1DebugView(machine: machine, de1Controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return machine;
+    }
+
+    Future<void> tapSend(WidgetTester tester) async {
+      final send = find.widgetWithText(ShadButton, 'Send');
+      await tester.scrollUntilVisible(
+        send,
+        400,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('shows a failed send', (tester) async {
+      final machine = await pumpConnectedView(
+        tester,
+        rawSendError: StateError('link in recovery'),
+      );
+
+      await tapSend(tester);
+
+      expect(machine.sentRawMessages, hasLength(1));
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('Raw send failed: Bad state: link in recovery'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('shows no message after a successful send', (tester) async {
+      final machine = await pumpConnectedView(tester);
+
+      await tapSend(tester);
+
+      expect(machine.sentRawMessages, hasLength(1));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 }
