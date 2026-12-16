@@ -114,7 +114,9 @@ class CombinedUpdateUpdater extends AndroidUpdater {
     progress = onProgress;
     await download.future;
     if (completionDelay > Duration.zero) {
-      await Future<void>.delayed(completionDelay);
+      final completion = Completer<void>();
+      Timer(completionDelay, completion.complete);
+      await completion.future;
     }
     File(apkPath).writeAsBytesSync(combinedUpdateApkBytes);
     cacheWritten = true;
