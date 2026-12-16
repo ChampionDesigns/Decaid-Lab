@@ -323,7 +323,7 @@ void main() {
       sendRawIdle(channel);
       await espresso;
 
-      await errorFrame;
+      await errorFrame.timeout(const Duration(seconds: 3));
       expect(frames.where((f) => f.containsKey('error')).single, {
         'error': _notConnected,
       });

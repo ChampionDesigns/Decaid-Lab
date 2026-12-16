@@ -15,6 +15,7 @@ const queueFaultWriteTimeout = Duration(milliseconds: 100);
 const queueFaultRecoveryGrace = Duration(milliseconds: 300);
 const _fakeTimeStep = Duration(milliseconds: 1);
 const _fakeTimeLimit = Duration(seconds: 3);
+const _realTimeLimit = Duration(seconds: 3);
 
 extension QueueFaultFakeTime on FakeTime {
   Stopwatch stopwatch() => run(() => clock.stopwatch()..start());
@@ -38,7 +39,11 @@ extension QueueFaultFakeTime on FakeTime {
   }
 
   Future<void> pumpUntil(bool Function() done) async {
+    final since = Stopwatch()..start();
     while (!done()) {
+      if (since.elapsed >= _realTimeLimit) {
+        fail('condition not reached in ${_realTimeLimit.inMilliseconds} ms');
+      }
       await elapse(Duration.zero);
     }
   }
@@ -68,10 +73,16 @@ extension QueueFaultFakeTime on FakeTime {
     Object? outcome = 'still pending';
     var done = false;
     unawaited(
-      request.then((value) {
-        outcome = value;
-        done = true;
-      }),
+      request.then(
+        (value) {
+          outcome = value;
+          done = true;
+        },
+        onError: (Object error) {
+          outcome = error;
+          done = true;
+        },
+      ),
     );
     await _advanceUntil(() => done, within);
     return (outcome, since.elapsed);
@@ -108,7 +119,10 @@ final class QueueFaultBlePlatform extends UniversalBlePlatform {
 
   Future<void> written(int state) => requestedStates.contains(state)
       ? Future<void>.value()
-      : (_stateWritten[state] ??= Completer<void>()).future;
+      : (_stateWritten[state] ??= Completer<void>()).future.timeout(
+          _realTimeLimit,
+          onTimeout: () => fail('state $state not written'),
+        );
 
   List<int> get requestedStates => [
     for (final w in wire)

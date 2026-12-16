@@ -61,7 +61,11 @@ void main() {
 
   Future<void> waitFor(bool Function() done) async {
     if (!realTime) return time.until(done);
+    final since = Stopwatch()..start();
     while (!done()) {
+      if (since.elapsed >= const Duration(seconds: 3)) {
+        fail('condition not reached in 3000 ms');
+      }
       await Future<void>.delayed(Duration.zero);
     }
   }
