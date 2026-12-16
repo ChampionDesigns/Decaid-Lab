@@ -34,13 +34,13 @@ final class _PendingDe1Write<T> {
 
 final class MachineStateRequestSupersededException
     extends De1WriteSupersededException {
-  const MachineStateRequestSupersededException(this.state) : super('idle');
+  const MachineStateRequestSupersededException(this.state) : super('stop');
 
   final MachineState state;
 
   @override
   String toString() =>
-      'MachineStateRequestSupersededException: an idle request superseded '
+      'MachineStateRequestSupersededException: a stop request superseded '
       'the queued ${state.name} request; it was not sent to the machine';
 }
 
@@ -85,7 +85,7 @@ extension De1Governor on De1Controller {
     final operation = _PendingDe1Write<T>(
       call: stateRequest == null
           ? write
-          : _unlessSupersededByIdle(stateRequest, write),
+          : _unlessSupersededByStop(stateRequest, write),
       completer: completer,
       targetMachineIdentity: _connectionMachineIdentity,
       connectionGeneration: _connectionGeneration,
@@ -141,7 +141,7 @@ extension De1Governor on De1Controller {
     return completer.future;
   }
 
-  Future<T> Function(De1Interface device) _unlessSupersededByIdle<T>(
+  Future<T> Function(De1Interface device) _unlessSupersededByStop<T>(
     MachineState state,
     Future<T> Function(De1Interface device) write,
   ) {

@@ -23,6 +23,8 @@ import '../../helpers/test_scale.dart';
 import '../../helpers/test_scale_controller.dart';
 
 const _idle = 0x02;
+const _sleep = 0x00;
+const _schedIdle = 0x15;
 
 List<int> _requestedStates(FakeBleTransport t) => t.writes
     .where((w) => w.characteristicUUID == Endpoint.requestedState.uuid)
@@ -201,16 +203,16 @@ void main() {
       expect(_requestedStates(transport), [_idle]);
     });
 
-    test('a raw write that is not idle drops nothing', () async {
+    test('a raw state write that is not a stop drops nothing', () async {
       final espresso = send('PUT', '/api/v1/machine/state/espresso');
       await _settle();
 
-      await controller.sendRawMessage(_rawStateWrite('00'));
+      await controller.sendRawMessage(_rawStateWrite('15'));
       slowWrite.complete();
 
       expect((await espresso).statusCode, 200);
       await _settle();
-      expect(_requestedStates(transport), [0x00, 0x04]);
+      expect(_requestedStates(transport), [_schedIdle, 0x04]);
     });
 
     test('a scheduled wake queued before idle still goes out', () async {
@@ -252,6 +254,99 @@ void main() {
       expect(await other, isTrue);
       expect(ran, isTrue);
     });
+  });
+
+  group('a sleep request wins over queued state requests', () {
+    test('a raw sleep write drops a queued REST espresso', () async {
+      final espresso = send('PUT', '/api/v1/machine/state/espresso');
+      await _settle();
+
+      await controller.sendRawMessage(_rawStateWrite('00'));
+      await _settle();
+      expect(_requestedStates(transport), [_sleep]);
+      slowWrite.complete();
+
+      final res = await espresso;
+      expect(res.statusCode, 409);
+      expect((await body(res))['error'], 'Machine write was superseded');
+      await _settle();
+      expect(_requestedStates(transport), [_sleep]);
+    });
+
+    test('PUT state/sleeping goes out at once and drops a queued REST '
+        'pistonPurge', () async {
+      final purge = send('POST', '/api/v1/machine/pistonPurge');
+      await _settle();
+
+      final sleep = await send('PUT', '/api/v1/machine/state/sleeping');
+      expect(sleep.statusCode, 200);
+      expect(_requestedStates(transport), [_sleep]);
+      slowWrite.complete();
+
+      expect((await purge).statusCode, 409);
+      await _settle();
+      expect(_requestedStates(transport), [_sleep]);
+    });
+
+    test('in-app espresso, steam, hot water and flush requests fail with a '
+        'superseded error after a sleep request', () async {
+      final outcomes =
+          [
+                MachineState.espresso,
+                MachineState.steam,
+                MachineState.hotWater,
+                MachineState.flush,
+              ]
+              .map(controller.requestMachineState)
+              .map(
+                (r) => r.then<Object?>((_) => null, onError: (Object e) => e),
+              )
+              .toList();
+      await _settle();
+
+      await controller.requestMachineState(MachineState.sleeping);
+      slowWrite.complete();
+
+      for (final outcome in outcomes) {
+        expect(await outcome, isA<De1WriteSupersededException>());
+      }
+      await _settle();
+      expect(_requestedStates(transport), [_sleep]);
+    });
+
+    test('a scheduled wake queued before a sleep request still goes '
+        'out', () async {
+      final wake = controller.requestMachineStateIf(
+        MachineState.schedIdle,
+        () => true,
+      );
+      await _settle();
+
+      await controller.requestMachineState(MachineState.sleeping);
+      slowWrite.complete();
+
+      expect(await wake, isTrue);
+      await _settle();
+      expect(_requestedStates(transport), [_sleep, _schedIdle]);
+    });
+  });
+
+  group('a raw state payload that does not decode', () {
+    for (final payload in ['02f', '0', '+2', '0x02', ' 2']) {
+      test('"$payload" drops nothing and sends nothing', () async {
+        final espresso = send('PUT', '/api/v1/machine/state/espresso');
+        await _settle();
+
+        await controller.sendRawMessage(_rawStateWrite(payload));
+        await _settle();
+        expect(_requestedStates(transport), isEmpty);
+        slowWrite.complete();
+
+        expect((await espresso).statusCode, 200);
+        await _settle();
+        expect(_requestedStates(transport), [0x04]);
+      });
+    }
   });
 
   test('rest_v1.yml lists the superseded 409 for both state paths', () {

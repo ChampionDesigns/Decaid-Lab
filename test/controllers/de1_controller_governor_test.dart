@@ -42,6 +42,7 @@ final class _GovernorTestDe1 extends TestDe1 {
   De1ShotSettings? writtenShotSettings;
   Completer<void>? firmwareStarted;
   Completer<void>? firmwareRelease;
+  Object? firmwareError;
   var firmwareCancelCalls = 0;
   var userPresentCalls = 0;
 
@@ -73,6 +74,8 @@ final class _GovernorTestDe1 extends TestDe1 {
   }) async {
     firmwareStarted?.complete();
     await firmwareRelease?.future;
+    final error = firmwareError;
+    if (error != null) throw error;
   }
 
   @override
@@ -633,6 +636,118 @@ void main() {
 
     expect(await outcome, isA<De1WriteSupersededException>());
     expect(machine.events, ['idle']);
+  });
+
+  test('sleep bypasses a full pending queue', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final active = controller.runDeviceWrite((_) async {
+      machine.events.add('ordinary');
+      started.complete();
+      await release.future;
+    });
+    await started.future;
+    final pending = List.generate(
+      controller.maxPendingDeviceWrites,
+      (_) => controller.runDeviceWrite((_) async {}),
+    );
+    expect(controller.pendingDeviceWriteCount, 2);
+
+    await controller.requestMachineState(MachineState.sleeping);
+    expect(machine.events, ['ordinary', 'sleeping']);
+
+    release.complete();
+    await Future.wait([active, ...pending]);
+  });
+
+  test('sleep drops a state request that is active but not yet '
+      'sent', () async {
+    await controller.dispose();
+    machine = _GovernorTestDe1(deviceId: 'unsettled-de1');
+    controller = De1Controller(controller: devices, maxPendingDeviceWrites: 2);
+    await controller.connectToDe1(machine);
+    machine.events.clear();
+
+    final espresso = controller.requestMachineState(MachineState.espresso);
+    final outcome = espresso.then<Object?>((_) => null, onError: (e) => e);
+    await Future<void>.delayed(Duration.zero);
+
+    await controller.requestMachineState(MachineState.sleeping);
+    machine.emitShotSettings(_shotSettings());
+    await controller.initSettled.firstWhere((generation) => generation != null);
+
+    expect(await outcome, isA<De1WriteSupersededException>());
+    expect(machine.events, ['sleeping']);
+  });
+
+  test('a conditional sleep waits in the queue and drops nothing', () async {
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final active = controller.runDeviceWrite((_) async {
+      started.complete();
+      await release.future;
+    });
+    await started.future;
+    final espresso = controller.requestMachineState(MachineState.espresso);
+    final sleep = controller.requestMachineStateIf(
+      MachineState.sleeping,
+      () => true,
+    );
+    expect(machine.events, isEmpty);
+
+    release.complete();
+    await Future.wait([active, espresso, sleep]);
+    expect(machine.events, ['espresso', 'sleeping']);
+  });
+
+  for (final fails in [false, true]) {
+    test('a firmware upload that ${fails ? 'fails' : 'ends'} drops the state '
+        'requests queued behind it', () async {
+      machine.firmwareStarted = Completer<void>();
+      machine.firmwareRelease = Completer<void>();
+      machine.firmwareError = fails ? StateError('erase failed') : null;
+      final firmware = controller
+          .updateFirmware(Uint8List(1), onProgress: (_) {})
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await machine.firmwareStarted!.future;
+      final espresso = controller
+          .requestMachineState(MachineState.espresso)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      var ordinaryRan = false;
+      final ordinary = controller.runDeviceWrite((_) async {
+        ordinaryRan = true;
+      });
+
+      machine.firmwareRelease!.complete();
+
+      expect(await firmware, fails ? isA<StateError>() : isNull);
+      expect(await espresso, isA<De1WriteSupersededException>());
+      await ordinary;
+      expect(ordinaryRan, isTrue);
+      expect(machine.events, isEmpty);
+    });
+  }
+
+  test('a firmware upload cancelled before it starts drops no state '
+      'request', () async {
+    final ordinaryRelease = Completer<void>();
+    final ordinaryStarted = Completer<void>();
+    final ordinary = controller.runDeviceWrite((_) async {
+      ordinaryStarted.complete();
+      await ordinaryRelease.future;
+    });
+    await ordinaryStarted.future;
+    final firmware = controller
+        .updateFirmware(Uint8List(1), onProgress: (_) {})
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    final espresso = controller.requestMachineState(MachineState.espresso);
+
+    await controller.cancelFirmwareUpload();
+    ordinaryRelease.complete();
+
+    expect(await firmware, isA<FirmwareUpdateCancelledException>());
+    await Future.wait([ordinary, espresso]);
+    expect(machine.events, ['espresso']);
   });
 
   test('firmware excludes earlier and later ordinary writes', () async {

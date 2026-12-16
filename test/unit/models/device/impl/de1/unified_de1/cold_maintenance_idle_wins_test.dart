@@ -74,6 +74,47 @@ void main() {
     expect(requestedStates(), [code(MachineState.idle)]);
   });
 
+  for (final state in [
+    MachineState.cleaning,
+    MachineState.descaling,
+    MachineState.airPurge,
+  ]) {
+    test('sleep during the cold ${state.name} workaround keeps '
+        '${state.name} off the wire', () async {
+      final uploaded = awaitProfileEnd(transport.profilePayloads, 1);
+      final maintenance = de1
+          .requestState(state)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await uploaded;
+
+      await de1.requestState(MachineState.sleeping);
+
+      expect(await maintenance, isA<De1WriteSupersededException>());
+      expect(requestedStates(), [code(MachineState.sleeping)]);
+    });
+  }
+
+  test('a raw sleep write during the cold cleaning workaround keeps '
+      'cleaning off the wire', () async {
+    final uploaded = awaitProfileEnd(transport.profilePayloads, 1);
+    final maintenance = de1
+        .requestState(MachineState.cleaning)
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    await uploaded;
+
+    de1.sendRawMessage(
+      De1RawMessage(
+        type: De1RawMessageType.request,
+        operation: De1RawOperationType.write,
+        characteristicUUID: Endpoint.requestedState.uuid,
+        payload: '00',
+      ),
+    );
+
+    expect(await maintenance, isA<De1WriteSupersededException>());
+    expect(requestedStates(), [code(MachineState.sleeping)]);
+  });
+
   test('two overlapping idle requests both complete', () async {
     final first = de1.requestState(MachineState.idle);
     final second = de1.requestState(MachineState.idle);

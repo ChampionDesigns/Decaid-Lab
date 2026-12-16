@@ -533,8 +533,10 @@ paths:
             Nothing is sent to the machine. Either `pistonPurge` was requested
             and the connected machine does not support Piston Purge, or an
             `idle` request arrived while this request still waited in the
-            machine write queue. An `idle` request is sent at once and drops
-            every state request that waits in the queue. A request that starts
+            machine write queue. An `idle` or `sleep` request is sent at once
+            and drops every state request that waits in the queue. A firmware
+            update drops every state request that waits behind it. A request
+            that starts
             the pump also returns 409 when an `idle` or `sleep` request is
             made before it is sent, or before its retry after a link
             recovery; then nothing more is sent.
@@ -545,7 +547,9 @@ paths:
                   - $ref: "#/components/schemas/PistonPurgeUnsupportedError"
                   - $ref: "#/components/schemas/MachineStateRequestSupersededError"
         "503":
-          description: Machine write queue is full for non-idle state changes
+          description: >-
+            Machine write queue is full for state changes other than `idle`
+            and `sleep`
   /api/v1/machine/profile:
     post:
       summary: Set Machine Profile
@@ -668,8 +672,9 @@ paths:
         "409":
           description: >-
             Nothing is sent to the machine. Either the connected machine does
-            not support Piston Purge, or an `idle` request arrived while this
-            request still waited in the machine write queue, or an `idle` or
+            not support Piston Purge, or an `idle` or `sleep` request or the
+            end of a firmware update came while this request still waited in
+            the machine write queue, or an `idle` or
             `sleep` request was made before this request was sent or retried
             (then nothing more is sent).
           content:
@@ -8208,7 +8213,7 @@ components:
         message:
           type: string
           example: >-
-            MachineStateRequestSupersededException: an idle request
+            MachineStateRequestSupersededException: a stop request
             superseded the queued pistonPurge request; it was not sent to
             the machine
     PistonPurgeUnsupportedError:
