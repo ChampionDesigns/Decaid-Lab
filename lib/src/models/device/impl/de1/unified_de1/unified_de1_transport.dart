@@ -51,7 +51,7 @@ final class _StopRecoveryDeadline {
   final Duration _limit;
   final Object _failure;
   final StackTrace _trace;
-  final Stopwatch _sinceFailure = Stopwatch()..start();
+  final Stopwatch _sinceFailure = clock.stopwatch()..start();
 
   bool get expired => _sinceFailure.elapsed >= _limit;
 

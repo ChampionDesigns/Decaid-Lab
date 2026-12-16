@@ -33,12 +33,18 @@ void main() {
   late UnifiedDe1 de1;
   late FakeTime time;
 
-  Future<void> connect(Duration faultRecoveryDisconnectTimeout) async {
+  Future<void> connect(
+    Duration faultRecoveryDisconnectTimeout, {
+    Duration stopRecoveryDeadline = _deadline,
+  }) async {
     (platform, transport) = await QueueRoutedBleTransport.start(
       faultRecoveryDisconnectTimeout: faultRecoveryDisconnectTimeout,
     );
     transport.queueOnConnectResponses();
-    de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _deadline);
+    de1 = UnifiedDe1(
+      transport: transport,
+      stopRecoveryDeadline: stopRecoveryDeadline,
+    );
     await de1.onConnect();
     transport.routeWrites = true;
   }
@@ -87,6 +93,32 @@ void main() {
     await time.drive(() => espresso);
     await time.drive(() => mmr);
     await time.elapse(const Duration(milliseconds: 500));
+    expect(platform.requestedStates, [_espresso]);
+  });
+
+  test('a sleep cancelled by a queue fault is not sent when the queue '
+      'recovers at the deadline', () async {
+    const pollDeadline = Duration(milliseconds: 50);
+    time = FakeTime();
+    await time.drive(
+      () => connect(
+        const Duration(milliseconds: 20),
+        stopRecoveryDeadline: pollDeadline,
+      ),
+    );
+    addTearDown(() => time.drive(transport.stop));
+    final held = platform.holdState(_espresso);
+    final espresso = requestState(MachineState.espresso);
+    await time.until(() => platform.requestedStates.contains(_espresso));
+    final sleep = requestState(MachineState.sleeping);
+    await time.until(() => _pendingInQueue(transport) == 1);
+
+    expect(await time.drive(() => espresso), isA<TimeoutException>());
+    held.complete();
+    final (outcome, _) = await settled(sleep);
+
+    expect(outcome, isA<BleOperationCancelledException>());
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_espresso]);
   });
 
