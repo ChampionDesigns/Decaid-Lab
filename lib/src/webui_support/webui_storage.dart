@@ -906,6 +906,7 @@ class WebUIStorage {
   final GithubRateLimit _rateLimit;
   final GithubCredentialProvider? credentials;
   final MirrorReleaseResolver _mirrorResolver;
+  final DateTime Function() _now;
 
   WebUIStorage(
     this._settingsController, {
@@ -915,7 +916,9 @@ class WebUIStorage {
     ManagedSkinFileAccess? skinFileAccess,
     AssetBundle? bundledSkinAssets,
     MirrorReleaseResolver? mirrorResolver,
+    DateTime Function()? now,
   }) : _webUIDirOverride = webUIDir,
+       _now = now ?? DateTime.now,
        _rateLimit = rateLimit ?? GithubRateLimit(),
        _skinFileAccess = skinFileAccess ?? const SystemManagedSkinFileAccess(),
        _bundledSkinAssets = bundledSkinAssets ?? rootBundle,
@@ -2101,8 +2104,8 @@ class WebUIStorage {
               etag: etag,
               lastModified: lastModified,
               installedVersion: await _installedPackageVersion(skinId),
-              installedAt: DateTime.now(),
-              lastChecked: DateTime.now(),
+              installedAt: _now(),
+              lastChecked: _now(),
             );
             await _saveSkinMetadata();
           },
@@ -2188,8 +2191,8 @@ class WebUIStorage {
             commitHash: descriptor.tag,
             lastModified: descriptor.publishedAt.toIso8601String(),
             installedVersion: await _installedPackageVersion(skinId),
-            installedAt: DateTime.now(),
-            lastChecked: DateTime.now(),
+            installedAt: _now(),
+            lastChecked: _now(),
           );
           await _saveSkinMetadata();
         },
@@ -2724,8 +2727,8 @@ class WebUIStorage {
               etag: null,
               lastModified: publishedAt,
               installedVersion: await _installedPackageVersion(skinId),
-              installedAt: DateTime.now(),
-              lastChecked: DateTime.now(),
+              installedAt: _now(),
+              lastChecked: _now(),
             );
             await _saveSkinMetadata();
           },
@@ -3187,7 +3190,7 @@ class WebUIStorage {
     if (!await _installedPackageConfirmsSource(current)) return false;
     _skinMetadata[current.skinId] = current.copyWith(
       includePrerelease: includePrerelease,
-      lastChecked: DateTime.now(),
+      lastChecked: _now(),
       clearReleaseAssetName: clearReleaseAssetName,
     );
     await _saveSkinMetadata();
@@ -3337,8 +3340,8 @@ class WebUIStorage {
               lastModified: lastModified,
               commitHash: commitHash,
               installedVersion: await _installedPackageVersion(skinId),
-              installedAt: DateTime.now(),
-              lastChecked: DateTime.now(),
+              installedAt: _now(),
+              lastChecked: _now(),
             );
             await _saveSkinMetadata();
           },

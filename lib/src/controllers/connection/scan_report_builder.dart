@@ -33,7 +33,10 @@ class ScanReportBuilder {
 
   AdapterState _adapterStateAtStart = AdapterState.unknown;
 
-  ScanReportBuilder({required this.scanStartTime});
+  final DateTime Function() _now;
+
+  ScanReportBuilder({required this.scanStartTime, DateTime Function()? now})
+    : _now = now ?? DateTime.now;
 
   void recordAdapterStateAtStart(AdapterState state) {
     _adapterStateAtStart = state;
@@ -74,8 +77,7 @@ class ScanReportBuilder {
     return ScanReport(
       totalBleDevicesSeen: matchedDevices.length,
       matchedDevices: matchedDevices,
-      scanDuration:
-          _measuredScanDuration ?? DateTime.now().difference(scanStartTime),
+      scanDuration: _measuredScanDuration ?? _now().difference(scanStartTime),
       adapterStateAtStart: _adapterStateAtStart,
       adapterStateAtEnd: adapterStateAtEnd,
       scanTerminationReason: terminationReason,
