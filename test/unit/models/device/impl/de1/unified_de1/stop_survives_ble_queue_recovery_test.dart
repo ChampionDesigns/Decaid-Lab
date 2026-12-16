@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
@@ -18,19 +19,29 @@ final int _idle = _code(MachineState.idle);
 Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
 
+class _StateWriteDe1 extends UnifiedDe1 {
+  _StateWriteDe1({required super.transport});
+
+  Future<void> writeStateWithoutResponse(MachineState state) => writeEndpoint(
+    Endpoint.requestedState,
+    Uint8List.fromList([_code(state)]),
+    withResponse: false,
+  );
+}
+
 int _pendingInQueue(QueueRoutedBleTransport transport) =>
     UniversalBle.getQueueDiagnostics(transport.ble.id).pendingOperations;
 
 void main() {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
-  late UnifiedDe1 de1;
+  late _StateWriteDe1 de1;
   late FakeTime time;
 
   Future<void> connect() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
     transport.queueOnConnectResponses();
-    de1 = UnifiedDe1(transport: transport);
+    de1 = _StateWriteDe1(transport: transport);
     await de1.onConnect();
     transport.routeWrites = true;
   }
@@ -43,6 +54,9 @@ void main() {
 
   Future<Object?> requestState(MachineState state) =>
       time.run(() => _outcome(de1.requestState(state)));
+
+  Future<Object?> writeStateWithoutResponse(MachineState state) =>
+      time.run(() => _outcome(de1.writeStateWithoutResponse(state)));
 
   Future<Object?> setFan(int threshold) =>
       time.run(() => _outcome(de1.setFanThreshhold(threshold)));
@@ -204,7 +218,9 @@ void main() {
 
   group('an idle that starts on the wire behind a write that fails with a '
       'GATT error, and that the link teardown aborts', () {
-    Future<(Future<Object?>, Future<Object?>)> idleAbortedByTeardown() async {
+    Future<(Future<Object?>, Future<Object?>)> idleAbortedByTeardown({
+      Future<Object?> Function(MachineState)? write,
+    }) async {
       transport.linkRecoveryThroughBle = true;
       final recovery = transport.disconnectHold = Completer<void>();
       final espressoHold = platform.holdState(_espresso);
@@ -212,7 +228,7 @@ void main() {
       final (first,) = await heldEspresso();
       final heldIdle = platform.holdState(_idle);
       platform.failState(_idle, UniversalBleErrorCode.deviceDisconnected);
-      final idle = requestState(MachineState.idle);
+      final idle = (write ?? requestState)(MachineState.idle);
       await time.until(() => _pendingInQueue(transport) == 1);
 
       espressoHold.complete();
@@ -227,6 +243,18 @@ void main() {
     test('goes out after the link recovery', () async {
       await start();
       final (first, idle) = await idleAbortedByTeardown();
+
+      expect(await settle(idle), isNull);
+      expect(await settle(first), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_espresso, _idle, _idle]);
+    });
+
+    test('goes out after the link recovery when it is written without a '
+        'response', () async {
+      await start();
+      final (first, idle) = await idleAbortedByTeardown(
+        write: writeStateWithoutResponse,
+      );
 
       expect(await settle(idle), isNull);
       expect(await settle(first), isA<De1WriteSupersededException>());
