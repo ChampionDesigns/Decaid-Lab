@@ -140,4 +140,22 @@ void main() {
 
     expect(platform.connectionStateResult, BleConnectionState.disconnected);
   });
+
+  test('the BLE fault-recovery grace keeps the link for its grace of timer '
+      'time when the wall clock steps 8 s forward', () async {
+    await start();
+    platform.holdState(_espresso);
+    final espresso = requestState(MachineState.espresso);
+    await time.until(() => platform.requestedStates.contains(_espresso));
+    expect(await time.drive(() => espresso), isA<TimeoutException>());
+    wallClockStep = const Duration(seconds: 8);
+
+    await time.elapse(
+      queueFaultRecoveryGrace - const Duration(milliseconds: 100),
+    );
+    expect(platform.connectionStateResult, BleConnectionState.connected);
+
+    await time.elapse(_margin);
+    expect(platform.connectionStateResult, BleConnectionState.disconnected);
+  });
 }
