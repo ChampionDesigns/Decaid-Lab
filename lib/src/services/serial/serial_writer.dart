@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 // ignore: depend_on_referenced_packages
 import 'package:libserialport/libserialport.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
 
 import 'utils.dart';
 
@@ -66,8 +67,9 @@ class SerialWriter {
     if (_closing || _exited.isCompleted) {
       throw StateError('Serial writer is closed');
     }
-    if (_pending.length >= _maxPendingWrites ||
-        _pendingBytes + bytes.length > _maxPendingBytes) {
+    if (!isSerialStopCommand(bytes) &&
+        (_pending.length >= _maxPendingWrites ||
+            _pendingBytes + bytes.length > _maxPendingBytes)) {
       throw StateError('Serial write queue is full');
     }
     final id = _nextId++;
