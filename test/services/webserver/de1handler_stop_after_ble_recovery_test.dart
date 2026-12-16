@@ -45,12 +45,18 @@ void main() {
   late FakeTime time;
 
   Future<void> serve() async {
-    (platform, transport) = await QueueRoutedBleTransport.start();
+    (platform, transport) = await QueueRoutedBleTransport.start(
+      newStopwatch: time.newStopwatch,
+    );
     transport.queueOnConnectResponses();
     final deviceController = DeviceController([MockDeviceDiscoveryService()]);
     await deviceController.initialize();
     final controller = De1Controller(controller: deviceController);
-    de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _stopDeadline);
+    de1 = UnifiedDe1(
+      transport: transport,
+      stopRecoveryDeadline: _stopDeadline,
+      newStopwatch: time.newStopwatch,
+    );
     await controller.connectToDe1(de1);
     final settingsController = SettingsController(MockSettingsService());
     await settingsController.loadSettings();

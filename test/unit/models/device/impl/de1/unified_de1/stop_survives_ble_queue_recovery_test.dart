@@ -20,7 +20,7 @@ Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
 
 class _StateWriteDe1 extends UnifiedDe1 {
-  _StateWriteDe1({required super.transport});
+  _StateWriteDe1({required super.transport, super.newStopwatch});
 
   Future<void> writeStateWithoutResponse(MachineState state) => writeEndpoint(
     Endpoint.requestedState,
@@ -39,9 +39,11 @@ void main() {
   late FakeTime time;
 
   Future<void> connect() async {
-    (platform, transport) = await QueueRoutedBleTransport.start();
+    (platform, transport) = await QueueRoutedBleTransport.start(
+      newStopwatch: time.newStopwatch,
+    );
     transport.queueOnConnectResponses();
-    de1 = _StateWriteDe1(transport: transport);
+    de1 = _StateWriteDe1(transport: transport, newStopwatch: time.newStopwatch);
     await de1.onConnect();
     transport.routeWrites = true;
   }

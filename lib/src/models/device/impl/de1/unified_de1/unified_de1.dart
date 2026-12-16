@@ -115,6 +115,7 @@ class UnifiedDe1
     this.calibrationTimeout = const Duration(seconds: 4),
     this.nativeShapingReadTimings = const NativeShapingReadTimings(),
     Duration stopRecoveryDeadline = defaultStopRecoveryDeadline,
+    Stopwatch Function() newStopwatch = Stopwatch.new,
   }) : _transportIdentity = transport is CanonicalDeviceIdentity
            ? transport as CanonicalDeviceIdentity
            : null {
@@ -124,6 +125,7 @@ class UnifiedDe1
       onSessionRecoveryStarted: _onTransportRecoveryStarted,
       onSessionRecovered: _onTransportRecovered,
       stopRecoveryDeadline: stopRecoveryDeadline,
+      newStopwatch: newStopwatch,
     );
   }
 

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
-import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
 import 'package:reaprime/src/models/device/transport/ble_transport.dart';
@@ -59,6 +58,7 @@ class UniversalBleTransport extends BLETransport {
     this._bluezPostConnectDelay = const Duration(milliseconds: 500),
     this._bluezScanSettleDelay = const Duration(seconds: 2),
     this._bluezCacheRefreshScan = const Duration(seconds: 4),
+    this._newStopwatch = Stopwatch.new,
   }) : _device = device,
        _lifecycleGate = lifecycleGate ?? BleLifecycleGate() {
     _log = Logger("BLETransport-${device.deviceId}");
@@ -74,6 +74,7 @@ class UniversalBleTransport extends BLETransport {
   final Duration _bluezPostConnectDelay;
   final Duration _bluezScanSettleDelay;
   final Duration _bluezCacheRefreshScan;
+  final Stopwatch Function() _newStopwatch;
 
   Future<void> _stopScanViaOwner() =>
       _stopScan?.call() ?? UniversalBle.stopScan();
@@ -654,7 +655,7 @@ class UniversalBleTransport extends BLETransport {
   }
 
   Future<void> _recoverFaultedQueue(int generation, String context) async {
-    final deadline = clock.now().add(_faultRecoveryGrace);
+    final sinceFault = _newStopwatch()..start();
     var disconnectAttempted = false;
     try {
       while (true) {
@@ -665,7 +666,7 @@ class UniversalBleTransport extends BLETransport {
           _clearQueue(UniversalBleErrorCode.operationCancelled);
           return;
         }
-        if (!disconnectAttempted && !clock.now().isBefore(deadline)) {
+        if (!disconnectAttempted && sinceFault.elapsed >= _faultRecoveryGrace) {
           disconnectAttempted = true;
           _log.warning(
             '$context native operation remained unresolved for '

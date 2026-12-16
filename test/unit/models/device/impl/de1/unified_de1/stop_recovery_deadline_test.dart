@@ -38,12 +38,14 @@ void main() {
     Duration stopRecoveryDeadline = _deadline,
   }) async {
     (platform, transport) = await QueueRoutedBleTransport.start(
+      newStopwatch: time.newStopwatch,
       faultRecoveryDisconnectTimeout: faultRecoveryDisconnectTimeout,
     );
     transport.queueOnConnectResponses();
     de1 = UnifiedDe1(
       transport: transport,
       stopRecoveryDeadline: stopRecoveryDeadline,
+      newStopwatch: time.newStopwatch,
     );
     await de1.onConnect();
     transport.routeWrites = true;
@@ -206,11 +208,14 @@ void main() {
     time = FakeTime();
     late UnifiedDe1Transport unified;
     await time.drive(() async {
-      (platform, transport) = await QueueRoutedBleTransport.start();
+      (platform, transport) = await QueueRoutedBleTransport.start(
+        newStopwatch: time.newStopwatch,
+      );
       transport.queueOnConnectResponses();
       unified = UnifiedDe1Transport(
         transport: transport,
         stopRecoveryDeadline: _deadline,
+        newStopwatch: time.newStopwatch,
       );
       await unified.connect();
       transport.routeWrites = true;
