@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:reaprime/src/services/app_events_service.dart';
 import 'package:reaprime/src/services/webserver/listener_health.dart';
 import 'package:reaprime/src/webui_support/webui_service.dart';
+
+import '../helpers/monotonic_clock.dart';
 
 Future<int> _freePort() async {
   final server = await HttpServer.bind('0.0.0.0', 0);
@@ -369,7 +372,7 @@ void main() {
 
   test(
     'recovery publishes the shutdown of the previously serving listener',
-    () async {
+    () => withClock(monotonicClock(), () async {
       webUI.publicSkinIdProvider = (_) => 'streamline';
       await webUI.serveFolderAtPath(skin.path, port: entryPort);
       final previousPort = webUI.port;
@@ -392,14 +395,14 @@ void main() {
       expect(readyAt.isUtc, isTrue);
       expect(
         stoppedAt.isAfter(
-          DateTime.now().toUtc().subtract(const Duration(minutes: 1)),
+          clock.now().toUtc().subtract(const Duration(minutes: 1)),
         ),
         isTrue,
         reason: 'the observation timestamp describes when it was emitted',
       );
       expect(stoppedAt.isAfter(readyAt), isFalse);
       expect(await webUI.checkHealth(), isTrue);
-    },
+    }),
   );
 
   test(

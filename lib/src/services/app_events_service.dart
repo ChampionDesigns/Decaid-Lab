@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
@@ -74,7 +75,7 @@ final class AppEventsService {
     'version': envelopeVersion,
     'id': _uuid.v4(),
     'event': event,
-    'timestamp': DateTime.now().toUtc().toIso8601String(),
+    'timestamp': clock.now().toUtc().toIso8601String(),
     'data': ?data,
   });
 }
