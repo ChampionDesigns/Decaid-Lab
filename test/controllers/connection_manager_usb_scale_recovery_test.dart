@@ -17,6 +17,7 @@ import 'package:rxdart/rxdart.dart';
 
 import '../helpers/mock_de1_controller.dart';
 import '../helpers/mock_settings_service.dart';
+import '../helpers/monotonic_clock.dart';
 import '../helpers/test_de1.dart';
 import '../helpers/test_scale.dart';
 import '../unit/devices/hds_serial_disconnect_test.dart';
@@ -156,8 +157,15 @@ class _Harness {
   final settings = SettingsController(MockSettingsService());
   late final devices = DeviceController([discovery]);
   late final de1 = MockDe1Controller(controller: devices);
-  late final initialScale = HDSSerial(transport: initialTransport);
-  late final returnedScale = HDSSerial(transport: returnedTransport);
+  final scaleClock = monotonicClock();
+  late final initialScale = HDSSerial(
+    transport: initialTransport,
+    now: scaleClock.now,
+  );
+  late final returnedScale = HDSSerial(
+    transport: returnedTransport,
+    now: scaleClock.now,
+  );
   late final manager = _RecoveryManager(
     deviceScanner: devices,
     de1Controller: de1,
