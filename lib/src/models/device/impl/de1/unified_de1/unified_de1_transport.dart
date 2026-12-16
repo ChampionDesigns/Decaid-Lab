@@ -51,7 +51,7 @@ final class _StopRecoveryDeadline {
   final Duration _limit;
   final Object _failure;
   final StackTrace _trace;
-  final Stopwatch _sinceFailure = Stopwatch()..start();
+  final Stopwatch _sinceFailure = clock.stopwatch()..start();
 
   bool get expired => _sinceFailure.elapsed >= _limit;
 
@@ -1349,7 +1349,9 @@ class UnifiedDe1Transport {
             rethrow;
           }
           if (retry) {
-            resendingStop = e is BleOperationCancelledException;
+            resendingStop =
+                e is BleOperationCancelledException ||
+                e is DeviceNotConnectedException;
             _log.info('Retrying write to ${endpoint.name} after recovery');
             continue;
           }
@@ -1476,7 +1478,9 @@ class UnifiedDe1Transport {
             rethrow;
           }
           if (retry) {
-            resendingStop = e is BleOperationCancelledException;
+            resendingStop =
+                e is BleOperationCancelledException ||
+                e is DeviceNotConnectedException;
             _log.info('Retrying write to ${endpoint.name} after recovery');
             continue;
           }
@@ -1546,8 +1550,12 @@ class UnifiedDe1Transport {
     if (!await _handleBleTimeout(error, st, generation)) {
       Error.throwWithStackTrace(error, st);
     }
-    while (callerAnswered()) {
-      final newerDispatchEnded = _stopResendBlockedBy(ticket, generation);
+    while (true) {
+      final newerDispatchEnded = _stopResendBlockedBy(
+        ticket,
+        generation,
+        pumpStartsOnly: !callerAnswered(),
+      );
       if (newerDispatchEnded == null) break;
       await newerDispatchEnded;
     }
@@ -1622,12 +1630,43 @@ class UnifiedDe1Transport {
     int generation,
   ) {
     if (_isBleTimeout(error)) return _handleBleTimeout(error, st, generation);
-    if (transportType == TransportType.ble &&
-        error is BleOperationCancelledException &&
-        ticket.stop) {
+    if (transportType != TransportType.ble || !ticket.stop) {
+      return Future.value(false);
+    }
+    if (error is BleOperationCancelledException) {
       return _resendStopAfterQueueRecovery(error, st, ticket, generation);
     }
+    final linkRecovery = _recovery;
+    if (error is DeviceNotConnectedException &&
+        linkRecovery != null &&
+        generation == _linkGeneration) {
+      return _resendStopAfterLinkRecovery(linkRecovery, ticket, generation);
+    }
     return Future.value(false);
+  }
+
+  Future<bool> _resendStopAfterLinkRecovery(
+    Future<bool> linkRecovery,
+    StateWriteTicket ticket,
+    int generation,
+  ) async {
+    _log.warning(
+      '${ticket.label} lost with the link during the BLE link recovery; '
+      'sending it again after the recovery',
+    );
+    if (!await linkRecovery) {
+      throw const DeviceNotConnectedException.machine();
+    }
+    await _throwUnlessLinkStands(generation);
+    return true;
+  }
+
+  Future<void> _throwUnlessLinkStands(int generation) async {
+    if (generation != _linkGeneration ||
+        await _transport.connectionState.first !=
+            device.ConnectionState.connected) {
+      throw const DeviceNotConnectedException.machine();
+    }
   }
 
   Future<bool> _resendStopAfterQueueRecovery(
@@ -1649,22 +1688,28 @@ class UnifiedDe1Transport {
       final running = _recovery;
       if (running != null) await running;
     }
-    if (generation != _linkGeneration ||
-        await _transport.connectionState.first !=
-            device.ConnectionState.connected) {
-      throw const DeviceNotConnectedException.machine();
-    }
+    await _throwUnlessLinkStands(generation);
     return true;
   }
 
-  Future<void>? _stopResendBlockedBy(StateWriteTicket ticket, int generation) {
+  Future<void>? _stopResendBlockedBy(
+    StateWriteTicket ticket,
+    int generation, {
+    bool pumpStartsOnly = false,
+  }) {
     if (generation != _linkGeneration) {
       throw const DeviceNotConnectedException.machine();
     }
-    if (_stopEpoch.newerStateWriteStands(ticket)) {
+    if (_stopEpoch.newerStateWriteStands(
+      ticket,
+      pumpStartsOnly: pumpStartsOnly,
+    )) {
       throw De1WriteSupersededException(ticket.label);
     }
-    return _stopEpoch.newerDispatchEnded(ticket) ??
+    return _stopEpoch.newerDispatchEnded(
+          ticket,
+          pumpStartsOnly: pumpStartsOnly,
+        ) ??
         _recovery ??
         _queueRecoveryAfterCancellation;
   }

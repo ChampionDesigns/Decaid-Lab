@@ -111,4 +111,63 @@ void main() {
       expect(epoch.newerDispatchEnded(sleep), isNull);
     });
   });
+
+  group('StopEpoch with pumpStartsOnly', () {
+    test('ignores a newer stop on the wire', () {
+      final epoch = StopEpoch();
+      final idle = _state(epoch, De1StateEnum.idle);
+      final sleep = _state(epoch, De1StateEnum.sleep);
+      epoch.dispatch(sleep);
+      epoch.markMayBeOnWire(sleep);
+
+      expect(epoch.newerStateWriteStands(idle), isTrue);
+      expect(epoch.newerStateWriteStands(idle, pumpStartsOnly: true), isFalse);
+    });
+
+    test('ignores a newer stop in flight', () {
+      final epoch = StopEpoch();
+      final idle = _state(epoch, De1StateEnum.idle);
+      final sleep = _state(epoch, De1StateEnum.sleep);
+      epoch.dispatch(sleep);
+
+      expect(epoch.newerDispatchEnded(idle), isNotNull);
+      expect(epoch.newerDispatchEnded(idle, pumpStartsOnly: true), isNull);
+    });
+
+    test('waits for a newer pump-start in flight and is true when it may be '
+        'on the wire', () async {
+      final epoch = StopEpoch();
+      final idle = _state(epoch, De1StateEnum.idle);
+      final espresso = _state(epoch, De1StateEnum.espresso);
+      epoch.dispatch(espresso);
+
+      final ended = epoch.newerDispatchEnded(idle, pumpStartsOnly: true);
+      expect(ended, isNotNull);
+      epoch.markMayBeOnWire(espresso);
+      await ended;
+
+      expect(epoch.newerStateWriteStands(idle, pumpStartsOnly: true), isTrue);
+    });
+
+    test('is false when the newer pump-start is withdrawn', () {
+      final epoch = StopEpoch();
+      final idle = _state(epoch, De1StateEnum.idle);
+      final espresso = _state(epoch, De1StateEnum.espresso);
+      epoch.dispatch(espresso);
+      epoch.withdraw(espresso);
+
+      expect(epoch.newerStateWriteStands(idle, pumpStartsOnly: true), isFalse);
+      expect(epoch.newerDispatchEnded(idle, pumpStartsOnly: true), isNull);
+    });
+
+    test('ignores an older pump-start on the wire', () {
+      final epoch = StopEpoch();
+      final espresso = _state(epoch, De1StateEnum.espresso);
+      final idle = _state(epoch, De1StateEnum.idle);
+      epoch.dispatch(espresso);
+      epoch.markMayBeOnWire(espresso);
+
+      expect(epoch.newerStateWriteStands(idle, pumpStartsOnly: true), isFalse);
+    });
+  });
 }

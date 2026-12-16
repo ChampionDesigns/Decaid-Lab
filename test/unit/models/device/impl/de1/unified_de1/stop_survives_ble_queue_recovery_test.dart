@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
@@ -13,9 +14,20 @@ import '../../../../../../helpers/queue_fault_ble.dart';
 int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
 
 final int _espresso = _code(MachineState.espresso);
+final int _idle = _code(MachineState.idle);
 
 Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
+
+class _StateWriteDe1 extends UnifiedDe1 {
+  _StateWriteDe1({required super.transport});
+
+  Future<void> writeStateWithoutResponse(MachineState state) => writeEndpoint(
+    Endpoint.requestedState,
+    Uint8List.fromList([_code(state)]),
+    withResponse: false,
+  );
+}
 
 int _pendingInQueue(QueueRoutedBleTransport transport) =>
     UniversalBle.getQueueDiagnostics(transport.ble.id).pendingOperations;
@@ -23,13 +35,13 @@ int _pendingInQueue(QueueRoutedBleTransport transport) =>
 void main() {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
-  late UnifiedDe1 de1;
+  late _StateWriteDe1 de1;
   late FakeTime time;
 
   Future<void> connect() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
     transport.queueOnConnectResponses();
-    de1 = UnifiedDe1(transport: transport);
+    de1 = _StateWriteDe1(transport: transport);
     await de1.onConnect();
     transport.routeWrites = true;
   }
@@ -42,6 +54,9 @@ void main() {
 
   Future<Object?> requestState(MachineState state) =>
       time.run(() => _outcome(de1.requestState(state)));
+
+  Future<Object?> writeStateWithoutResponse(MachineState state) =>
+      time.run(() => _outcome(de1.writeStateWithoutResponse(state)));
 
   Future<Object?> setFan(int threshold) =>
       time.run(() => _outcome(de1.setFanThreshhold(threshold)));
@@ -159,6 +174,104 @@ void main() {
 
     expect(sleep, isA<UniversalBleException>());
     expect(platform.requestedStates, [_espresso]);
+  });
+
+  group('a stop whose own write times out', () {
+    test('is not sent again after a newer espresso that went out during '
+        'the link recovery', () async {
+      await start();
+      final recovery = transport.disconnectHold = Completer<void>();
+      platform.failState(_idle, UniversalBleErrorCode.gattError);
+      final idle = requestState(MachineState.idle);
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+
+      expect(await settle(requestState(MachineState.espresso)), isNull);
+      recovery.complete();
+
+      expect(await settle(idle), isA<De1WriteSupersededException>());
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_idle, _espresso]);
+    });
+
+    test('waits for a newer espresso in flight when the link recovery ends, '
+        'then is not sent', () async {
+      await start();
+      final recovery = transport.disconnectHold = Completer<void>();
+      platform.failState(_idle, UniversalBleErrorCode.gattError);
+      final idle = requestState(MachineState.idle);
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+      UniversalBle.timeout = const Duration(seconds: 3);
+      final held = platform.holdState(_espresso);
+      final espresso = requestState(MachineState.espresso);
+      await time.until(() => platform.requestedStates.contains(_espresso));
+
+      recovery.complete();
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_idle, _espresso]);
+      held.complete();
+
+      expect(await settle(espresso), isNull);
+      expect(await settle(idle), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_idle, _espresso]);
+    });
+  });
+
+  group('an idle that starts on the wire behind a write that fails with a '
+      'GATT error, and that the link teardown aborts', () {
+    Future<(Future<Object?>, Future<Object?>)> idleAbortedByTeardown({
+      Future<Object?> Function(MachineState)? write,
+    }) async {
+      transport.linkRecoveryThroughBle = true;
+      final recovery = transport.disconnectHold = Completer<void>();
+      final espressoHold = platform.holdState(_espresso);
+      platform.failState(_espresso, UniversalBleErrorCode.gattError);
+      final (first,) = await heldEspresso();
+      final heldIdle = platform.holdState(_idle);
+      platform.failState(_idle, UniversalBleErrorCode.deviceDisconnected);
+      final idle = (write ?? requestState)(MachineState.idle);
+      await time.until(() => _pendingInQueue(transport) == 1);
+
+      espressoHold.complete();
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+      expect(platform.requestedStates, [_espresso, _idle]);
+      heldIdle.complete();
+      await time.elapse(const Duration(milliseconds: 10));
+      recovery.complete();
+      return (first, idle);
+    }
+
+    test('goes out after the link recovery', () async {
+      await start();
+      final (first, idle) = await idleAbortedByTeardown();
+
+      expect(await settle(idle), isNull);
+      expect(await settle(first), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_espresso, _idle, _idle]);
+    });
+
+    test('goes out after the link recovery when it is written without a '
+        'response', () async {
+      await start();
+      final (first, idle) = await idleAbortedByTeardown(
+        write: writeStateWithoutResponse,
+      );
+
+      expect(await settle(idle), isNull);
+      expect(await settle(first), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_espresso, _idle, _idle]);
+    });
+
+    test('fails with a not-connected error and is not sent again when the '
+        'link recovery fails', () async {
+      await start();
+      transport.connectFailure = StateError('simulated reconnect failure');
+      final (first, idle) = await idleAbortedByTeardown();
+
+      expect(await settle(idle), isA<DeviceNotConnectedException>());
+      await settle(first);
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_espresso, _idle]);
+    });
   });
 
   group('a GATT error that clears the queue', () {
