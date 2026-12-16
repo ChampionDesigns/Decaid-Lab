@@ -13,6 +13,7 @@ import '../../../../../../helpers/queue_fault_ble.dart';
 int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
 
 final int _espresso = _code(MachineState.espresso);
+final int _idle = _code(MachineState.idle);
 
 Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
@@ -159,6 +160,46 @@ void main() {
 
     expect(sleep, isA<UniversalBleException>());
     expect(platform.requestedStates, [_espresso]);
+  });
+
+  group('a stop whose own write times out', () {
+    test('is not sent again after a newer espresso that went out during '
+        'the link recovery', () async {
+      await start();
+      final recovery = transport.disconnectHold = Completer<void>();
+      platform.failState(_idle, UniversalBleErrorCode.gattError);
+      final idle = requestState(MachineState.idle);
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+
+      expect(await settle(requestState(MachineState.espresso)), isNull);
+      recovery.complete();
+
+      expect(await settle(idle), isA<De1WriteSupersededException>());
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_idle, _espresso]);
+    });
+
+    test('waits for a newer espresso in flight when the link recovery ends, '
+        'then is not sent', () async {
+      await start();
+      final recovery = transport.disconnectHold = Completer<void>();
+      platform.failState(_idle, UniversalBleErrorCode.gattError);
+      final idle = requestState(MachineState.idle);
+      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+      UniversalBle.timeout = const Duration(seconds: 3);
+      final held = platform.holdState(_espresso);
+      final espresso = requestState(MachineState.espresso);
+      await time.until(() => platform.requestedStates.contains(_espresso));
+
+      recovery.complete();
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_idle, _espresso]);
+      held.complete();
+
+      expect(await settle(espresso), isNull);
+      expect(await settle(idle), isA<De1WriteSupersededException>());
+      expect(platform.requestedStates, [_idle, _espresso]);
+    });
   });
 
   group('a GATT error that clears the queue', () {

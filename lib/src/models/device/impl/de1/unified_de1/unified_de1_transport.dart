@@ -1546,8 +1546,12 @@ class UnifiedDe1Transport {
     if (!await _handleBleTimeout(error, st, generation)) {
       Error.throwWithStackTrace(error, st);
     }
-    while (callerAnswered()) {
-      final newerDispatchEnded = _stopResendBlockedBy(ticket, generation);
+    while (true) {
+      final newerDispatchEnded = _stopResendBlockedBy(
+        ticket,
+        generation,
+        pumpStartsOnly: !callerAnswered(),
+      );
       if (newerDispatchEnded == null) break;
       await newerDispatchEnded;
     }
@@ -1657,14 +1661,24 @@ class UnifiedDe1Transport {
     return true;
   }
 
-  Future<void>? _stopResendBlockedBy(StateWriteTicket ticket, int generation) {
+  Future<void>? _stopResendBlockedBy(
+    StateWriteTicket ticket,
+    int generation, {
+    bool pumpStartsOnly = false,
+  }) {
     if (generation != _linkGeneration) {
       throw const DeviceNotConnectedException.machine();
     }
-    if (_stopEpoch.newerStateWriteStands(ticket)) {
+    if (_stopEpoch.newerStateWriteStands(
+      ticket,
+      pumpStartsOnly: pumpStartsOnly,
+    )) {
       throw De1WriteSupersededException(ticket.label);
     }
-    return _stopEpoch.newerDispatchEnded(ticket) ??
+    return _stopEpoch.newerDispatchEnded(
+          ticket,
+          pumpStartsOnly: pumpStartsOnly,
+        ) ??
         _recovery ??
         _queueRecoveryAfterCancellation;
   }

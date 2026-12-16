@@ -79,6 +79,7 @@ final class StopEpoch {
   int _value = 0;
   int _stateSequence = 0;
   int _newestStateWriteOnWire = 0;
+  int _newestPumpStartOnWire = 0;
   final Set<StateWriteTicket> _dispatchedStateWrites = {};
   Completer<void>? _dispatchEnded;
 
@@ -121,6 +122,9 @@ final class StopEpoch {
     if (sequence == null) return;
     ticket._phase = _StateWritePhase.mayBeOnWire;
     if (sequence > _newestStateWriteOnWire) _newestStateWriteOnWire = sequence;
+    if (ticket.pumpStart && sequence > _newestPumpStartOnWire) {
+      _newestPumpStartOnWire = sequence;
+    }
     _endDispatch(ticket);
   }
 
@@ -130,17 +134,28 @@ final class StopEpoch {
     _endDispatch(ticket);
   }
 
-  bool newerStateWriteStands(StateWriteTicket ticket) {
+  bool newerStateWriteStands(
+    StateWriteTicket ticket, {
+    bool pumpStartsOnly = false,
+  }) {
     final sequence = ticket.stateSequence;
     if (sequence == null) return false;
-    return _newestStateWriteOnWire > sequence;
+    final newest = pumpStartsOnly
+        ? _newestPumpStartOnWire
+        : _newestStateWriteOnWire;
+    return newest > sequence;
   }
 
-  Future<void>? newerDispatchEnded(StateWriteTicket ticket) {
+  Future<void>? newerDispatchEnded(
+    StateWriteTicket ticket, {
+    bool pumpStartsOnly = false,
+  }) {
     final sequence = ticket.stateSequence;
     if (sequence == null) return null;
     if (!_dispatchedStateWrites.any(
-      (o) => o._isNewerStateWriteThan(sequence),
+      (o) =>
+          (!pumpStartsOnly || o.pumpStart) &&
+          o._isNewerStateWriteThan(sequence),
     )) {
       return null;
     }
