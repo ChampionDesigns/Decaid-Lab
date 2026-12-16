@@ -46,12 +46,17 @@ class _RecoveryCancelled implements Exception {
 }
 
 final class _StopRecoveryDeadline {
-  _StopRecoveryDeadline(this._limit, this._failure, this._trace);
+  _StopRecoveryDeadline(
+    this._limit,
+    this._failure,
+    this._trace,
+    Stopwatch sinceFailure,
+  ) : _sinceFailure = sinceFailure..start();
 
   final Duration _limit;
   final Object _failure;
   final StackTrace _trace;
-  final Stopwatch _sinceFailure = clock.stopwatch()..start();
+  final Stopwatch _sinceFailure;
 
   bool get expired => _sinceFailure.elapsed >= _limit;
 
@@ -129,6 +134,7 @@ class UnifiedDe1Transport {
   final TransportType transportType;
   final Logger _log;
   final Duration stopRecoveryDeadline;
+  final Stopwatch Function() _newStopwatch;
   final void Function(Endpoint, Uint8List)? onNotification;
   final void Function(int token)? onSessionRecoveryStarted;
   final void Function(int token)? onSessionRecovered;
@@ -245,6 +251,7 @@ class UnifiedDe1Transport {
     this.onSessionRecoveryStarted,
     this.onSessionRecovered,
     this.stopRecoveryDeadline = defaultStopRecoveryDeadline,
+    this._newStopwatch = Stopwatch.new,
   }) : _transport = transport,
        transportType = transport.transportType,
        _log = Logger("UnifiedDe1Transport-${transport.id}");
@@ -1335,7 +1342,7 @@ class UnifiedDe1Transport {
         if (retryOnTimeout && !retried) {
           retried = true;
           if (ticket.stop) {
-            stopDeadline = _StopRecoveryDeadline(stopRecoveryDeadline, e, st);
+            stopDeadline = _stopDeadline(e, st);
           }
           final bool retry;
           try {
@@ -1464,7 +1471,7 @@ class UnifiedDe1Transport {
         if (retryOnTimeout && !retried) {
           retried = true;
           if (stateTicket.stop) {
-            stopDeadline = _StopRecoveryDeadline(stopRecoveryDeadline, e, st);
+            stopDeadline = _stopDeadline(e, st);
           }
           final bool retry;
           try {
@@ -1508,7 +1515,7 @@ class UnifiedDe1Transport {
     required Future<void> Function() send,
     void Function()? beforeDispatch,
   }) async {
-    final deadline = _StopRecoveryDeadline(stopRecoveryDeadline, error, st);
+    final deadline = _stopDeadline(error, st);
     var callerAnswered = false;
     final dispatched = _dispatchTimedOutStopAgain(
       error,
@@ -1604,6 +1611,14 @@ class UnifiedDe1Transport {
         )
         .ignore();
   }
+
+  _StopRecoveryDeadline _stopDeadline(Object failure, StackTrace trace) =>
+      _StopRecoveryDeadline(
+        stopRecoveryDeadline,
+        failure,
+        trace,
+        _newStopwatch(),
+      );
 
   Future<T> _boundStopWait<T>(
     _StopRecoveryDeadline? deadline,
