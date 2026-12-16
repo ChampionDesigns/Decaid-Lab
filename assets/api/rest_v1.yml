@@ -5168,7 +5168,9 @@ paths:
         visibility, and move its child profiles (`parentId`) to the new ID. If the
         target ID already exists, the response is that existing record with `200`,
         as POST /api/v1/profiles does for an equal profile, and both records
-        remain unchanged.
+        remain unchanged. An update that keeps the execution content keeps the
+        record ID and updates the record in place, also when an older hash gave
+        that ID (a profile saved with the old `de1_emulation` key).
       tags: [Profiles]
       parameters:
         - name: id
@@ -8715,8 +8717,8 @@ components:
           type: boolean
           deprecated: true
           description: >
-            Ignored. Accepted from old clients and old profile files with any
-            value, and never stored, returned or sent to the machine. It is
+            Ignored. Accepted from old clients and old profile files,
+            and never stored, returned or sent to the machine. It is
             not part of the profile hash. The DE1 emulation switch is removed:
             the profile upload always writes 0 to the reserved shot tail byte.
         native_shaping:

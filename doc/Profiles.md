@@ -144,7 +144,10 @@ Decaid always writes `0` in byte 3 of the shot tail frame, and it writes the
 native shaping block of every profile that has one.
 
 The old key is not part of the profile hash. A stored profile that had
-`de1_emulation: true` gets a new profile ID when it is next saved; a profile
+`de1_emulation: true` keeps its stored ID. An update that does not change the
+execution content, such as a rename, keeps that ID and updates the record in
+place, also when a plain copy of the same content exists. An update that
+changes the content gives the new hash, as for every profile. A profile
 without the key, or with `false`, keeps its ID.
 
 #### Native Shaping
