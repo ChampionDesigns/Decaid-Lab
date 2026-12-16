@@ -539,7 +539,13 @@ paths:
             that starts
             the pump also returns 409 when an `idle` or `sleep` request is
             made before it is sent, or before its retry after a link
-            recovery; then nothing more is sent.
+            recovery; then nothing more is sent. An `idle` or `sleep`
+            request that a BLE queue recovery cancels before it is sent is
+            sent again after the recovery. It returns 409 instead when a
+            newer state request was made after it and was not refused: the
+            newer request stands. It returns 500 with
+            `DeviceNotConnectedException: machine not connected` when the
+            link is gone after the recovery.
           content:
             application/json:
               schema:

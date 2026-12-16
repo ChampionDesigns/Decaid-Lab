@@ -476,7 +476,7 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 |--------|------|-------------|---------|
 | GET | `/api/v1/machine/info` | Machine model, firmware, features | `de1handler.dart` |
 | GET | `/api/v1/machine/state` | Current machine state + substate. The steam substates `pausedSteam` and `puffing` report as themselves; a stopped refill kit reports `needsWater`/`refillStopped` rather than `needsWater`/`idle` | |
-| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` and `sleep` are sent at once and drop every state request that still waits in the machine write queue; a firmware update drops every state request that waits behind it; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery | |
+| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` and `sleep` are sent at once and drop every state request that still waits in the machine write queue; a firmware update drops every state request that waits behind it; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery. An `idle` or `sleep` request that a BLE queue recovery cancels before it is sent is sent again after the recovery; it returns that 409 instead when a newer state request was made after it and was not refused, and 500 `DeviceNotConnectedException: machine not connected` when the link is gone after the recovery | |
 | GET | `/api/v1/machine/settings` | DE1 machine settings (temps, flows) | |
 | POST | `/api/v1/machine/settings` | Update machine settings (one grouped, serialized device write per request). API fan writes are retained locally per machine across app restarts and reapplied after reconnect; the default is 55 (DE1 clamps it to 50) until a fan value is written. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. | |
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
@@ -1698,6 +1698,11 @@ For clients this means:
 - A raw write of a state that starts the pump is not sent, and gets no write receipt, when an idle
   (`02`) or sleep (`00`) request, raw or REST, was made after it and before it went out or before its
   retry after a link recovery.
+- A raw idle (`02`) or sleep (`00`) write that a BLE queue recovery cancels before it is sent is sent
+  again after the recovery, unless a newer state request stands.
+- A raw idle or sleep write that fails gets one `{"error": "<failure text>"}` frame and no write receipt,
+  for example `{"error": "DeviceNotConnectedException: machine not connected"}` when the link is gone
+  after a BLE recovery. The socket stays open. Other raw reads and writes that fail are only logged.
 - A raw write to the profile header or frame characteristic replaces the profile on the machine.
   After it, the app sends the selected profile again when the workflow selects it, also when the
   raw write failed or did not finish yet.

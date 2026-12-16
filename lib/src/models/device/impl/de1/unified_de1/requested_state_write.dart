@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
@@ -53,31 +54,71 @@ bool isSerialStopCommand(List<int> line) {
 final class StateWriteTicket {
   final int stopEpoch;
   final bool pumpStart;
+  final bool stop;
+  final int? stateSequence;
   final String label;
+  bool _withdrawn = false;
 
-  const StateWriteTicket._(this.stopEpoch, this.pumpStart, this.label);
+  StateWriteTicket._(
+    this.stopEpoch,
+    this.pumpStart,
+    this.stop,
+    this.stateSequence,
+    this.label,
+  );
 }
 
 final class StopEpoch {
+  static const int recentStateWriteWindow = 32;
+
   int _value = 0;
+  int _stateSequence = 0;
+  final ListQueue<StateWriteTicket> _recentStateWrites = ListQueue();
 
   StateWriteTicket admit(
     LogicalEndpoint endpoint,
     List<int> data, {
     String? label,
   }) {
-    if (isStopStateWrite(endpoint, data)) _value++;
-    return StateWriteTicket._(
+    final stop = isStopStateWrite(endpoint, data);
+    if (stop) _value++;
+    final stateWrite = endpoint == Endpoint.requestedState && data.isNotEmpty;
+    final ticket = StateWriteTicket._(
       _value,
       isPumpStartStateWrite(endpoint, data),
+      stop,
+      stateWrite ? ++_stateSequence : null,
       label ?? _describe(endpoint, data),
     );
+    if (stateWrite) _remember(ticket);
+    return ticket;
   }
 
   void raise() => _value++;
 
   bool overtook(StateWriteTicket ticket) =>
       ticket.pumpStart && ticket.stopEpoch != _value;
+
+  void withdraw(StateWriteTicket ticket) => ticket._withdrawn = true;
+
+  bool newerStateWriteStands(StateWriteTicket ticket) {
+    final sequence = ticket.stateSequence;
+    if (sequence == null) return false;
+    if (_recentStateWrites.isEmpty ||
+        _recentStateWrites.first.stateSequence! > sequence) {
+      return sequence != _stateSequence;
+    }
+    return _recentStateWrites.any(
+      (other) => other.stateSequence! > sequence && !other._withdrawn,
+    );
+  }
+
+  void _remember(StateWriteTicket ticket) {
+    _recentStateWrites.addLast(ticket);
+    while (_recentStateWrites.length > recentStateWriteWindow) {
+      _recentStateWrites.removeFirst();
+    }
+  }
 
   static String _describe(LogicalEndpoint endpoint, List<int> data) {
     final first = data.isEmpty

@@ -801,8 +801,13 @@ class UnifiedDe1
       data,
       label: '${newState.name} state request',
     );
-    await _prepareColdMaintenanceWorkaround(newState);
-    _transport.refuseIfStopOvertook(ticket);
+    try {
+      await _prepareColdMaintenanceWorkaround(newState);
+      _transport.refuseIfStopOvertook(ticket);
+    } catch (_) {
+      _transport.withdrawStateWrite(ticket);
+      rethrow;
+    }
     await _transport.writeWithResponse(
       Endpoint.requestedState,
       data,
@@ -841,13 +846,20 @@ class UnifiedDe1
     await Future.delayed(const Duration(seconds: 1));
   }
 
-  final StreamController<(De1RawMessage, StateWriteTicket?)>
+  final StreamController<(De1RawMessage, StateWriteTicket?, Completer<void>?)>
   _rawInputController = StreamController();
 
   bool _rawStreamInitialized = false;
   @override
-  void sendRawMessage(De1RawMessage message) {
-    _rawInputController.add((message, _admitRawStateWrite(message)));
+  FutureOr<void> sendRawMessage(De1RawMessage message) {
+    final ticket = _admitRawStateWrite(message);
+    if (ticket == null || !ticket.stop) {
+      _rawInputController.add((message, ticket, null));
+      return null;
+    }
+    final done = Completer<void>();
+    _rawInputController.add((message, ticket, done));
+    return done.future..ignore();
   }
 
   @override
