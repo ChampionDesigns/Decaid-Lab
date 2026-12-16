@@ -267,8 +267,12 @@ _Harness _harness({
   final acquirer = _Acquirer(package);
   final uploader = _Uploader();
   var minted = 0;
+  var storeReads = 0;
   final managed = FirmwareManagedApplyService(
-    activationStore: FirmwareActivationStore(supportRoot: supportRoot.path),
+    activationStore: FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: () => _startedAt.add(Duration(seconds: storeReads++)),
+    ),
     sessionReader: session,
     packageAcquirer: acquirer,
     compatibilityEvaluator: _Evaluator(warningCode),
