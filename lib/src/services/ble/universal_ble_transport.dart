@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
 import 'package:reaprime/src/models/device/transport/ble_transport.dart';
@@ -653,7 +654,7 @@ class UniversalBleTransport extends BLETransport {
   }
 
   Future<void> _recoverFaultedQueue(int generation, String context) async {
-    final deadline = DateTime.now().add(_faultRecoveryGrace);
+    final deadline = clock.now().add(_faultRecoveryGrace);
     var disconnectAttempted = false;
     try {
       while (true) {
@@ -664,7 +665,7 @@ class UniversalBleTransport extends BLETransport {
           _clearQueue(UniversalBleErrorCode.operationCancelled);
           return;
         }
-        if (!disconnectAttempted && !DateTime.now().isBefore(deadline)) {
+        if (!disconnectAttempted && !clock.now().isBefore(deadline)) {
           disconnectAttempted = true;
           _log.warning(
             '$context native operation remained unresolved for '
