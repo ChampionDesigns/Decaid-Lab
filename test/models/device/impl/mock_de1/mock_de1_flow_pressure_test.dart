@@ -3,6 +3,8 @@ import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 
+import 'mock_de1_fake_time.dart';
+
 Profile _flowProfile({StepLimiter? limiter}) {
   return Profile(
     version: '1.0',
@@ -53,70 +55,70 @@ Profile _pressureProfile({StepLimiter? limiter}) {
 
 void main() {
   group('MockDe1 flow→pressure coupling', () {
-    late MockDe1 machine;
+    MockDe1 newMachine() =>
+        MockDe1(simulationTickInterval: const Duration(milliseconds: 10));
 
-    setUp(() async {
-      machine = MockDe1(
-        simulationTickInterval: const Duration(milliseconds: 10),
-      );
-      await machine.onConnect();
-    });
+    mockDe1Test(
+      'flow-step: reported flow approaches target over time',
+      newMachine,
+      (machine) async {
+        await machine.setProfile(_flowProfile());
+        await machine.requestState(MachineState.espresso);
 
-    tearDown(() async {
-      await machine.onDisconnect();
-    });
+        await Future.delayed(const Duration(milliseconds: 60));
+        final snapshots = await machine.currentSnapshot
+            .take(10)
+            .toList()
+            .withinSimulated(const Duration(seconds: 3));
 
-    test('flow-step: reported flow approaches target over time', () async {
-      await machine.setProfile(_flowProfile());
-      await machine.requestState(MachineState.espresso);
+        final firstFlow = snapshots.first.flow;
+        final lastFlow = snapshots.last.flow;
 
-      await Future.delayed(const Duration(milliseconds: 60));
-      final snapshots = await machine.currentSnapshot
-          .take(10)
-          .toList()
-          .timeout(const Duration(seconds: 3));
+        expect(
+          lastFlow,
+          greaterThan(firstFlow),
+          reason: 'Flow should increase toward target',
+        );
+        expect(
+          lastFlow,
+          lessThanOrEqualTo(3.0),
+          reason: 'Flow should not exceed target',
+        );
+      },
+    );
 
-      final firstFlow = snapshots.first.flow;
-      final lastFlow = snapshots.last.flow;
+    mockDe1Test(
+      'flow-step: pressure builds as flow increases (coupling)',
+      newMachine,
+      (machine) async {
+        await machine.setProfile(_flowProfile());
+        await machine.requestState(MachineState.espresso);
 
-      expect(
-        lastFlow,
-        greaterThan(firstFlow),
-        reason: 'Flow should increase toward target',
-      );
-      expect(
-        lastFlow,
-        lessThanOrEqualTo(3.0),
-        reason: 'Flow should not exceed target',
-      );
-    });
+        await Future.delayed(const Duration(milliseconds: 60));
+        final snapshots = await machine.currentSnapshot
+            .take(20)
+            .toList()
+            .withinSimulated(const Duration(seconds: 4));
 
-    test('flow-step: pressure builds as flow increases (coupling)', () async {
-      await machine.setProfile(_flowProfile());
-      await machine.requestState(MachineState.espresso);
+        final pressures = snapshots.map((s) => s.pressure).toList();
+        final flows = snapshots.map((s) => s.flow).toList();
 
-      await Future.delayed(const Duration(milliseconds: 60));
-      final snapshots = await machine.currentSnapshot
-          .take(20)
-          .toList()
-          .timeout(const Duration(seconds: 4));
+        expect(
+          pressures.last,
+          greaterThan(pressures.first),
+          reason: 'Pressure should build as flow pushes against puck',
+        );
+        expect(
+          flows.last,
+          greaterThan(flows.first),
+          reason: 'Flow should rise toward target',
+        );
+      },
+    );
 
-      final pressures = snapshots.map((s) => s.pressure).toList();
-      final flows = snapshots.map((s) => s.flow).toList();
-
-      expect(
-        pressures.last,
-        greaterThan(pressures.first),
-        reason: 'Pressure should build as flow pushes against puck',
-      );
-      expect(
-        flows.last,
-        greaterThan(flows.first),
-        reason: 'Flow should rise toward target',
-      );
-    });
-
-    test('pressure-step: does not exceed pressure target', () async {
+    mockDe1Test('pressure-step: does not exceed pressure target', newMachine, (
+      machine,
+    ) async {
       await machine.setProfile(_pressureProfile());
       await machine.requestState(MachineState.espresso);
 
@@ -124,7 +126,7 @@ void main() {
       final snapshots = await machine.currentSnapshot
           .take(30)
           .toList()
-          .timeout(const Duration(seconds: 5));
+          .withinSimulated(const Duration(seconds: 5));
 
       for (final s in snapshots) {
         expect(
@@ -135,31 +137,39 @@ void main() {
       }
     });
 
-    test('pressure-step: targetPressure reflects step target', () async {
-      await machine.setProfile(_pressureProfile());
-      await machine.requestState(MachineState.espresso);
+    mockDe1Test(
+      'pressure-step: targetPressure reflects step target',
+      newMachine,
+      (machine) async {
+        await machine.setProfile(_pressureProfile());
+        await machine.requestState(MachineState.espresso);
 
-      await Future.delayed(const Duration(milliseconds: 60));
-      final snapshot = await machine.currentSnapshot.first.timeout(
-        const Duration(seconds: 2),
-      );
+        await Future.delayed(const Duration(milliseconds: 60));
+        final snapshot = await machine.currentSnapshot.first.withinSimulated(
+          const Duration(seconds: 2),
+        );
 
-      expect(snapshot.targetPressure, closeTo(6.0, 0.1));
-    });
+        expect(snapshot.targetPressure, closeTo(6.0, 0.1));
+      },
+    );
 
-    test('flow-step: targetFlow reflects step target', () async {
+    mockDe1Test('flow-step: targetFlow reflects step target', newMachine, (
+      machine,
+    ) async {
       await machine.setProfile(_flowProfile());
       await machine.requestState(MachineState.espresso);
 
       await Future.delayed(const Duration(milliseconds: 60));
-      final snapshot = await machine.currentSnapshot.first.timeout(
+      final snapshot = await machine.currentSnapshot.first.withinSimulated(
         const Duration(seconds: 2),
       );
 
       expect(snapshot.targetFlow, closeTo(3.0, 0.1));
     });
 
-    test('pressure-step: flow limiter applies its range', () async {
+    mockDe1Test('pressure-step: flow limiter applies its range', newMachine, (
+      machine,
+    ) async {
       await machine.setProfile(
         _pressureProfile(limiter: const StepLimiter(value: 1.5, range: 5)),
       );
@@ -169,7 +179,7 @@ void main() {
       final snapshots = await machine.currentSnapshot
           .take(10)
           .toList()
-          .timeout(const Duration(seconds: 3));
+          .withinSimulated(const Duration(seconds: 3));
 
       expect(
         snapshots.map((snapshot) => snapshot.flow),
@@ -178,7 +188,9 @@ void main() {
       expect(snapshots.any((snapshot) => snapshot.flow > 1.5), isTrue);
     });
 
-    test('flow-step: pressure limiter applies its range', () async {
+    mockDe1Test('flow-step: pressure limiter applies its range', newMachine, (
+      machine,
+    ) async {
       await machine.setProfile(
         _flowProfile(limiter: const StepLimiter(value: 0.15, range: 1)),
       );
@@ -188,7 +200,7 @@ void main() {
       final snapshots = await machine.currentSnapshot
           .take(10)
           .toList()
-          .timeout(const Duration(seconds: 3));
+          .withinSimulated(const Duration(seconds: 3));
 
       expect(
         snapshots.map((snapshot) => snapshot.pressure),
@@ -197,7 +209,9 @@ void main() {
       expect(snapshots.any((snapshot) => snapshot.pressure > 0.15), isTrue);
     });
 
-    test('wider limiter range produces a softer response', () async {
+    mockDe1Test('wider limiter range produces a softer response', newMachine, (
+      machine,
+    ) async {
       Future<double> lastFlow(double range) async {
         final rangedMachine = MockDe1(
           simulationTickInterval: const Duration(milliseconds: 10),
@@ -212,7 +226,7 @@ void main() {
           final snapshots = await rangedMachine.currentSnapshot
               .take(10)
               .toList()
-              .timeout(const Duration(seconds: 3));
+              .withinSimulated(const Duration(seconds: 3));
           return snapshots.last.flow;
         } finally {
           await rangedMachine.onDisconnect();
