@@ -17,6 +17,7 @@ import 'package:shelf_plus/shelf_plus.dart';
 import 'package:universal_ble/universal_ble.dart';
 import 'package:web_socket_channel/io.dart';
 
+import '../../helpers/fake_time.dart';
 import '../../helpers/mock_device_discovery_service.dart';
 import '../../helpers/mock_settings_service.dart';
 import '../../helpers/queue_fault_ble.dart';
@@ -33,32 +34,25 @@ const _notConnected = 'DeviceNotConnectedException: machine not connected';
 const _stopDeadline = Duration(seconds: 1);
 const _margin = Duration(milliseconds: 900);
 
-Future<void> _until(bool Function() done) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 3));
-  while (!done()) {
-    if (DateTime.now().isAfter(deadline)) {
-      fail('condition not reached in 3 s');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
+int _pendingInQueue(QueueRoutedBleTransport transport) =>
+    UniversalBle.getQueueDiagnostics(transport.ble.id).pendingOperations;
 
 void main() {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
   late HttpServer server;
   late UnifiedDe1 de1;
+  late FakeTime time;
+  late bool realTime;
 
-  setUp(() async {
+  Future<void> serve() async {
     (platform, transport) = await QueueRoutedBleTransport.start();
-    addTearDown(transport.stop);
     transport.queueOnConnectResponses();
     final deviceController = DeviceController([MockDeviceDiscoveryService()]);
     await deviceController.initialize();
     final controller = De1Controller(controller: deviceController);
     de1 = UnifiedDe1(transport: transport, stopRecoveryDeadline: _stopDeadline);
     await controller.connectToDe1(de1);
-    addTearDown(de1.onDisconnect);
     final settingsController = SettingsController(MockSettingsService());
     await settingsController.loadSettings();
     final app = Router().plus;
@@ -69,9 +63,25 @@ void main() {
       workflowController: WorkflowController(),
     ).addRoutes(app);
     server = await io.serve(app.call, 'localhost', 0);
-    addTearDown(() => server.close(force: true));
     transport.routeWrites = true;
-  });
+  }
+
+  Future<void> start() async {
+    realTime = false;
+    time = FakeTime();
+    await time.drive(serve);
+    addTearDown(() => time.drive(transport.stop));
+    addTearDown(() => time.drive(de1.onDisconnect));
+    addTearDown(() => time.drive(() => server.close(force: true)));
+  }
+
+  Future<void> startInRealTime() async {
+    realTime = true;
+    await serve();
+    addTearDown(transport.stop);
+    addTearDown(de1.onDisconnect);
+    addTearDown(() => server.close(force: true));
+  }
 
   Future<HttpClientResponse> put(String path) async {
     final client = HttpClient();
@@ -83,24 +93,39 @@ void main() {
   Future<Map<String, dynamic>> body(HttpClientResponse response) async =>
       jsonDecode(await utf8.decodeStream(response)) as Map<String, dynamic>;
 
+  Future<T> settle<T>(Future<T> future) => time.drive(() => future);
+
   Future<(Future<HttpClientResponse>,)> heldEspresso() async {
     final espresso = put('/api/v1/machine/state/espresso');
-    await _until(() => platform.requestedStates.contains(_espresso));
+    if (realTime) {
+      await platform.written(_espresso);
+    } else {
+      await time.pumpUntil(() => platform.requestedStates.contains(_espresso));
+    }
     return (espresso,);
   }
 
-  Future<(IOWebSocketChannel, List<Map<String, dynamic>>)> rawSocket() async {
+  Future<(IOWebSocketChannel, List<Map<String, dynamic>>, Future<void>)>
+  rawSocket() async {
     final channel = IOWebSocketChannel.connect(
       Uri.parse('ws://localhost:${server.port}/ws/v1/machine/raw'),
     );
     addTearDown(channel.sink.close);
-    await channel.ready;
+    if (realTime) {
+      await channel.ready;
+    } else {
+      await settle(channel.ready);
+    }
     final frames = <Map<String, dynamic>>[];
-    channel.stream.listen(
-      (frame) => frames.add(jsonDecode(frame.toString())),
-      onError: (_) {},
-    );
-    return (channel, frames);
+    final errorFrame = Completer<void>();
+    channel.stream.listen((frame) {
+      final decoded = jsonDecode(frame.toString()) as Map<String, dynamic>;
+      frames.add(decoded);
+      if (decoded.containsKey('error') && !errorFrame.isCompleted) {
+        errorFrame.complete();
+      }
+    }, onError: (_) {});
+    return (channel, frames, errorFrame.future);
   }
 
   void sendRawIdle(IOWebSocketChannel channel) {
@@ -120,14 +145,9 @@ void main() {
     final held = platform.holdState(_espresso);
     platform.failState(_espresso, UniversalBleErrorCode.gattError);
     final (espresso,) = await heldEspresso();
-    unawaited(de1.setFanThreshhold(50).catchError((_) {}));
+    time.run(() => unawaited(de1.setFanThreshhold(50).catchError((_) {})));
     sendIdle();
-    await _until(
-      () =>
-          UniversalBle.getQueueDiagnostics(transport.ble.id)
-              .pendingOperations ==
-          2,
-    );
+    await time.pumpUntil(() => _pendingInQueue(transport) == 2);
     held.complete();
     unawaited(espresso.then((r) => r.drain<void>(), onError: (_) {}));
   }
@@ -136,20 +156,23 @@ void main() {
     for (final stop in [MachineState.idle, MachineState.sleeping]) {
       test('PUT state/${stop.name} answers 200 and reaches the wire after '
           'the queue recovery', () async {
+        await start();
         final held = platform.holdState(_espresso);
         final (espresso,) = await heldEspresso();
         final stopped = put('/api/v1/machine/state/${stop.name}');
+        await time.pumpUntil(() => _pendingInQueue(transport) == 1);
 
-        expect((await espresso).statusCode, isNot(200));
+        expect((await settle(espresso)).statusCode, isNot(200));
         held.complete();
 
-        expect((await stopped).statusCode, 200);
+        expect((await settle(stopped)).statusCode, 200);
         expect(platform.requestedStates, [_espresso, _code(stop)]);
       });
     }
 
     test('PUT state/idle answers an error when the link is gone after the '
         'recovery', () async {
+      await startInRealTime();
       platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       final stopped = put('/api/v1/machine/state/idle');
@@ -164,6 +187,7 @@ void main() {
 
   test('REST: PUT state/idle cancelled on the GATT error path answers an '
       'error by the deadline when the link recovery stalls', () async {
+    await start();
     final stall = transport.disconnectHold = Completer<void>();
     addTearDown(() {
       if (!stall.isCompleted) stall.complete();
@@ -172,37 +196,43 @@ void main() {
     await gattErrorWithIdleBehindFiller(
       () => stopped = put('/api/v1/machine/state/idle'),
     );
-    final since = Stopwatch()..start();
 
-    final response = await stopped.timeout(_stopDeadline + _margin);
+    final (response, elapsed) = await time.settled(
+      stopped,
+      within: _stopDeadline + _margin,
+    );
 
-    expect(since.elapsed, lessThan(_stopDeadline + _margin));
+    expect(elapsed, lessThan(_stopDeadline + _margin));
+    response as HttpClientResponse;
     expect(response.statusCode, 500);
     expect((await body(response))['error'], contains('operationCancelled'));
     stall.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_espresso]);
   });
 
   test('raw WebSocket: an idle cancelled on the GATT error path gets an '
       'error frame by the deadline when the link recovery stalls', () async {
+    await start();
     final stall = transport.disconnectHold = Completer<void>();
     addTearDown(() {
       if (!stall.isCompleted) stall.complete();
     });
-    final (channel, frames) = await rawSocket();
+    final (channel, frames, errorFrame) = await rawSocket();
     await gattErrorWithIdleBehindFiller(() => sendRawIdle(channel));
-    final since = Stopwatch()..start();
 
-    await _until(() => frames.any((f) => f.containsKey('error')));
+    final (_, elapsed) = await time.settled(
+      errorFrame,
+      within: _stopDeadline + _margin,
+    );
 
-    expect(since.elapsed, lessThan(_stopDeadline + _margin));
+    expect(elapsed, lessThan(_stopDeadline + _margin));
     expect(
       frames.where((f) => f.containsKey('error')).single['error'],
       contains('operationCancelled'),
     );
     stall.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await time.elapse(const Duration(milliseconds: 300));
     expect(platform.requestedStates, [_espresso]);
   });
 
@@ -210,7 +240,8 @@ void main() {
       'slow', () {
     late Completer<void> stall;
 
-    setUp(() {
+    setUp(() async {
+      await start();
       stall = transport.disconnectHold = Completer<void>();
       addTearDown(() {
         if (!stall.isCompleted) stall.complete();
@@ -221,17 +252,22 @@ void main() {
     Future<void> expectSentAgainAfterRecovery() async {
       expect(platform.requestedStates, [_idle]);
       stall.complete();
-      await _until(() => platform.requestedStates.length == 2);
+      await time.until(() => platform.requestedStates.length == 2);
       expect(platform.requestedStates, [_idle, _idle]);
     }
 
     test('REST: PUT state/idle answers 504 by the deadline', () async {
-      final since = Stopwatch()..start();
+      final since = time.stopwatch();
+      final request = put('/api/v1/machine/state/idle');
+      await time.pumpUntil(() => platform.requestedStates.contains(_idle));
 
-      final response = await put('/api/v1/machine/state/idle')
-          .timeout(_stopDeadline + _margin);
+      final (response, _) = await time.settled(
+        request,
+        within: _stopDeadline + _margin,
+      );
 
       expect(since.elapsed, lessThan(_stopDeadline + _margin));
+      response as HttpClientResponse;
       expect(response.statusCode, 504);
       expect((await body(response))['error'], contains('BleTimeoutException'));
       await expectSentAgainAfterRecovery();
@@ -239,11 +275,12 @@ void main() {
 
     test('raw WebSocket: the client gets an error frame by the '
         'deadline', () async {
-      final (channel, frames) = await rawSocket();
-      final since = Stopwatch()..start();
+      final (channel, frames, errorFrame) = await rawSocket();
+      final since = time.stopwatch();
       sendRawIdle(channel);
+      await time.pumpUntil(() => platform.requestedStates.contains(_idle));
 
-      await _until(() => frames.any((f) => f.containsKey('error')));
+      await time.settled(errorFrame, within: _stopDeadline + _margin);
 
       expect(since.elapsed, lessThan(_stopDeadline + _margin));
       expect(
@@ -257,14 +294,16 @@ void main() {
   group('raw WebSocket: a stop queued behind a GATT write that times '
       'out', () {
     test('the idle receipt arrives after the queue recovery', () async {
-      final (channel, frames) = await rawSocket();
+      await start();
+      final (channel, frames, _) = await rawSocket();
       final held = platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       sendRawIdle(channel);
-      await espresso;
+      await time.pumpUntil(() => _pendingInQueue(transport) == 1);
+      await settle(espresso);
       held.complete();
 
-      await _until(
+      await time.until(
         () => frames.any(
           (f) =>
               f['characteristicUUID'] == Endpoint.requestedState.uuid &&
@@ -277,13 +316,14 @@ void main() {
 
     test('the client gets an error frame when the link is gone after the '
         'recovery', () async {
-      final (channel, frames) = await rawSocket();
+      await startInRealTime();
+      final (channel, frames, errorFrame) = await rawSocket();
       platform.holdState(_espresso);
       final (espresso,) = await heldEspresso();
       sendRawIdle(channel);
       await espresso;
 
-      await _until(() => frames.any((f) => f.containsKey('error')));
+      await errorFrame;
       expect(frames.where((f) => f.containsKey('error')).single, {
         'error': _notConnected,
       });
