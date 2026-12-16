@@ -52,10 +52,19 @@ void main() {
       ? _outcome(de1.requestState(state))
       : time.run(() => _outcome(de1.requestState(state)));
 
-  Future<Object?> setFan(int threshold) =>
-      time.run(() => _outcome(de1.setFanThreshhold(threshold)));
+  Future<Object?> setFan(int threshold) => realTime
+      ? _outcome(de1.setFanThreshhold(threshold))
+      : time.run(() => _outcome(de1.setFanThreshhold(threshold)));
 
-  Future<T> settle<T>(Future<T> future) => time.drive(() => future);
+  Future<T> settle<T>(Future<T> future) =>
+      realTime ? future : time.drive(() => future);
+
+  Future<void> waitFor(bool Function() done) async {
+    if (!realTime) return time.until(done);
+    while (!done()) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
 
   Future<(Future<Object?>,)> heldEspresso() async {
     final espresso = requestState(MachineState.espresso);
@@ -179,7 +188,7 @@ void main() {
       final (espresso,) = await heldEspresso();
       final mmr = setFan(50);
       final idle = requestState(MachineState.idle);
-      await time.until(() => _pendingInQueue(transport) == 2);
+      await waitFor(() => _pendingInQueue(transport) == 2);
       held.complete();
       final outcomes = (await settle(espresso), await settle(idle));
       await settle(mmr);
@@ -221,22 +230,22 @@ void main() {
 
     test('an espresso requested after the idle that a second fault cancels '
         'before the wire does not stop the idle', () async {
-      await start();
+      await startInRealTime();
       final recovery = transport.disconnectHold = Completer<void>();
       final held = platform.holdState(_espresso);
       platform.failState(_espresso, UniversalBleErrorCode.gattError);
       final (first,) = await heldEspresso();
       final mmr = setFan(50);
       final idle = requestState(MachineState.idle);
-      await time.until(() => _pendingInQueue(transport) == 2);
+      await waitFor(() => _pendingInQueue(transport) == 2);
       held.complete();
-      await time.until(() => transport.linkRecoveryStarted.isCompleted);
+      await waitFor(() => transport.linkRecoveryStarted.isCompleted);
 
       platform.mmrHold = Completer<void>();
       final heldMmr = setFan(51);
-      await time.until(() => platform.mmrWrites >= 1);
+      await waitFor(() => platform.mmrWrites >= 1);
       final second = requestState(MachineState.espresso);
-      await time.until(() => _pendingInQueue(transport) == 1);
+      await waitFor(() => _pendingInQueue(transport) == 1);
       recovery.complete();
 
       expect(await settle(first), isA<De1WriteSupersededException>());
