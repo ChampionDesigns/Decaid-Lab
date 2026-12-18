@@ -15,9 +15,7 @@ enum NativeShapingMode {
     for (final mode in values) {
       if (mode.name == value) return mode;
     }
-    throw ArgumentError(
-      'native_shaping "$field" must be one of both, rise, fall',
-    );
+    throw ArgumentError('step_shaper "$field" must be one of both, rise, fall');
   }
 
   static NativeShapingMode? fromCode(int code) {
@@ -47,6 +45,8 @@ class NativeShaping extends Equatable {
   static const maxPumpCurvePoints = 8;
   static const blockLength = 28;
   static const retiredKey = 'ramp_factor';
+  static const profileKey = 'step_shaper';
+  static const legacyProfileKey = 'native_shaping';
 
   static const _halfStepTolerance = 1e-9;
   static const _tauDivisor = 50.0;
@@ -85,21 +85,30 @@ class NativeShaping extends Equatable {
   static bool hasRetiredKey(Map<dynamic, dynamic> json) =>
       json.containsKey(retiredKey);
 
+  static bool hasProfileKey(Map<dynamic, dynamic> profileJson) =>
+      profileJson.containsKey(profileKey) ||
+      profileJson.containsKey(legacyProfileKey);
+
+  static Object? profileBlockIn(Map<dynamic, dynamic> profileJson) =>
+      profileJson.containsKey(profileKey)
+      ? profileJson[profileKey]
+      : profileJson[legacyProfileKey];
+
   factory NativeShaping.fromJson(Map<String, dynamic> json) {
     if (hasRetiredKey(json)) {
       throw ArgumentError(
-        'native_shaping "$retiredKey" is not supported; use '
+        'step_shaper "$retiredKey" is not supported; use '
         '"pressure_ramp_tau" and "flow_ramp_tau"',
       );
     }
     _parseVersion(json['version']);
     final rawCurve = json['pump_curve'] ?? const [];
     if (rawCurve is! List) {
-      throw ArgumentError('native_shaping "pump_curve" must be an array');
+      throw ArgumentError('step_shaper "pump_curve" must be an array');
     }
     if (rawCurve.length > maxPumpCurvePoints) {
       throw ArgumentError(
-        'native_shaping "pump_curve" must have 0-$maxPumpCurvePoints points',
+        'step_shaper "pump_curve" must have 0-$maxPumpCurvePoints points',
       );
     }
     final pressureBytes = <int>[];
@@ -107,7 +116,7 @@ class NativeShaping extends Equatable {
     for (final (index, rawPoint) in rawCurve.indexed) {
       if (rawPoint is! Map) {
         throw ArgumentError(
-          'native_shaping "pump_curve[$index]" must be an object',
+          'step_shaper "pump_curve[$index]" must be an object',
         );
       }
       pressureBytes.add(
@@ -146,24 +155,24 @@ class NativeShaping extends Equatable {
   factory NativeShaping.fromBlockBytes(List<int> bytes) {
     if (bytes.isEmpty || bytes[0] != version) {
       throw ArgumentError(
-        'native_shaping block version '
+        'step_shaper block version '
         '${bytes.isEmpty ? 'none' : bytes[0]} is not supported',
       );
     }
     if (bytes.length != blockLength) {
       throw ArgumentError(
-        'native_shaping block must be $blockLength bytes, got ${bytes.length}',
+        'step_shaper block must be $blockLength bytes, got ${bytes.length}',
       );
     }
     final flowMode = NativeShapingMode.fromCode(bytes[1] >> 6 & 0x3);
     final pressureMode = NativeShapingMode.fromCode(bytes[1] >> 4 & 0x3);
     if (flowMode == null || pressureMode == null) {
-      throw ArgumentError('native_shaping block has an unknown mode code');
+      throw ArgumentError('step_shaper block has an unknown mode code');
     }
     final count = bytes[1] & 0xF;
     if (count > maxPumpCurvePoints) {
       throw ArgumentError(
-        'native_shaping block must have 0-$maxPumpCurvePoints points',
+        'step_shaper block must have 0-$maxPumpCurvePoints points',
       );
     }
     final flowTauByte = bytes[2];
@@ -181,9 +190,7 @@ class NativeShaping extends Equatable {
     final pointBytes = bytes.sublist(_pointsOffset, _pointsEnd);
     if (pointBytes.skip(count * 2).any((byte) => byte != 0) ||
         bytes.skip(_reservedOffset).any((byte) => byte != 0)) {
-      throw ArgumentError(
-        'native_shaping block has unused bytes that are not 0',
-      );
+      throw ArgumentError('step_shaper block has unused bytes that are not 0');
     }
     return _checked(
       pressureBytes: [for (var i = 0; i < count; i++) pointBytes[i * 2]],
@@ -235,7 +242,7 @@ class NativeShaping extends Equatable {
     if (i > 0 &&
         pressureBytes[i] < pressureBytes[i - 1] + _minPressureRiseBytes) {
       throw ArgumentError(
-        'native_shaping "pump_curve[$i].pressure" must be at least 0.5 bar '
+        'step_shaper "pump_curve[$i].pressure" must be at least 0.5 bar '
         'above the previous point after rounding to 0.1',
       );
     }
@@ -248,7 +255,7 @@ class NativeShaping extends Equatable {
     );
     if (i > 0 && flowBytes[i] > flowBytes[i - 1]) {
       throw ArgumentError(
-        'native_shaping "pump_curve[$i].flow" must not rise above the '
+        'step_shaper "pump_curve[$i].flow" must not rise above the '
         'previous point after rounding to 0.1',
       );
     }
@@ -296,7 +303,7 @@ class NativeShaping extends Equatable {
   static void _parseVersion(Object? raw) {
     if (raw == null) return;
     if (raw is num && raw == version) return;
-    throw ArgumentError('native_shaping "version" must be $version, got $raw');
+    throw ArgumentError('step_shaper "version" must be $version, got $raw');
   }
 
   static int _tauByte(Map<String, dynamic> json, String field) =>
@@ -315,17 +322,15 @@ class NativeShaping extends Equatable {
         ? double.tryParse(raw)
         : null;
     if (number == null) {
-      throw ArgumentError('native_shaping "$field" must be a number');
+      throw ArgumentError('step_shaper "$field" must be a number');
     }
     if (!number.isFinite) {
-      throw ArgumentError('native_shaping "$field" must be a finite number');
+      throw ArgumentError('step_shaper "$field" must be a finite number');
     }
     final scaled = (number * divisor + 0.5 + _halfStepTolerance)
         .floorToDouble();
     if (scaled < 0 || scaled > 255) {
-      throw ArgumentError(
-        'native_shaping "$field" is out of range, got $number',
-      );
+      throw ArgumentError('step_shaper "$field" is out of range, got $number');
     }
     return scaled.toInt();
   }
@@ -339,7 +344,7 @@ class NativeShaping extends Equatable {
   ) {
     if (byte < min || byte > max) {
       throw ArgumentError(
-        'native_shaping "$field" must be $range after rounding to its step',
+        'step_shaper "$field" must be $range after rounding to its step',
       );
     }
   }
@@ -429,6 +434,8 @@ enum NativeShapingRefusal {
 @immutable
 class NativeShapingReport extends Equatable {
   static const length = 32;
+  static const machineKey = 'stepShaper';
+  static const legacyMachineKey = 'nativeShaping';
   static const _settingsOffset = 4;
   static const _roundedFlag = 0x01;
   static const _acceptsBlockV2Flag = 0x02;
@@ -482,6 +489,11 @@ class NativeShapingReport extends Equatable {
       return null;
     }
   }
+
+  static Object? machineReportIn(Map<dynamic, dynamic> machineJson) =>
+      machineJson.containsKey(machineKey)
+      ? machineJson[machineKey]
+      : machineJson[legacyMachineKey];
 
   static NativeShapingReport? tryFromJson(Object? json) {
     if (json is! Map) return null;

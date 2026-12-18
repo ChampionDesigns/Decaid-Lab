@@ -400,18 +400,18 @@ void main() {
     test('an absent block stays absent and toJson writes no key', () {
       final profile = Profile.fromJson(_bundledJson());
       expect(profile.nativeShaping, isNull);
-      expect(profile.toJson().containsKey('native_shaping'), isFalse);
+      expect(profile.toJson().containsKey('step_shaper'), isFalse);
 
-      final nullJson = _bundledJson()..['native_shaping'] = null;
+      final nullJson = _bundledJson()..['step_shaper'] = null;
       expect(Profile.fromJson(nullJson).nativeShaping, isNull);
     });
 
     test('round-trips through toJson and fromJson', () {
-      final json = _bundledJson()..['native_shaping'] = _example();
+      final json = _bundledJson()..['step_shaper'] = _example();
       final profile = Profile.fromJson(json);
 
       expect(profile.nativeShaping, NativeShaping.fromJson(_example()));
-      expect(profile.toJson()['native_shaping'], _example());
+      expect(profile.toJson()['step_shaper'], _example());
       expect(
         Profile.fromJson(
           jsonDecode(jsonEncode(profile.toJson())) as Map<String, dynamic>,
@@ -422,11 +422,11 @@ void main() {
 
     test('a block that breaks a rule refuses the profile', () {
       final json = _bundledJson()
-        ..['native_shaping'] = {..._example(), 'flow_tau': 6};
+        ..['step_shaper'] = {..._example(), 'flow_tau': 6};
       expect(() => Profile.fromJson(json), _refuses('flow_tau'));
 
-      final notAnObject = _bundledJson()..['native_shaping'] = true;
-      expect(() => Profile.fromJson(notAnObject), _refuses('native_shaping'));
+      final notAnObject = _bundledJson()..['step_shaper'] = true;
+      expect(() => Profile.fromJson(notAnObject), _refuses('step_shaper'));
     });
 
     test('two profiles that differ only in the block are not equal', () {
@@ -444,7 +444,7 @@ void main() {
 
     test('copyWith keeps the block and can clear it', () {
       final shaped = Profile.fromJson(
-        _bundledJson()..['native_shaping'] = _example(),
+        _bundledJson()..['step_shaper'] = _example(),
       );
 
       expect(shaped.copyWith(title: 'Other').nativeShaping, isNotNull);
@@ -481,7 +481,7 @@ void main() {
 
     test('two blocks that round to the same bytes hash the same', () {
       Profile shapedWith(Map<String, dynamic> block) =>
-          Profile.fromJson(_bundledJson()..['native_shaping'] = block);
+          Profile.fromJson(_bundledJson()..['step_shaper'] = block);
 
       final exact = shapedWith(_example());
       final near = shapedWith({

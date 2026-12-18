@@ -83,7 +83,7 @@ class Profile extends Equatable {
         throw ArgumentError('Profile must have "target_volume_count_start"');
       }
     }
-    final rawBlock = json['native_shaping'];
+    final rawBlock = NativeShaping.profileBlockIn(json);
     final retired = mode != _BlockMode.strict && _isRetiredBlock(rawBlock);
     if (retired && mode == _BlockMode.drop) _logDroppedBlock(title);
     return Profile(
@@ -126,9 +126,9 @@ class Profile extends Equatable {
       'target_volume_count_start': targetVolumeCountStart,
       'tank_temperature': tankTemperature,
       if (nativeShaping != null)
-        'native_shaping': nativeShaping!.toJson()
+        NativeShaping.profileKey: nativeShaping!.toJson()
       else if (retiredNativeShapingJson != null)
-        'native_shaping': retiredNativeShapingJson,
+        NativeShaping.profileKey: retiredNativeShapingJson,
     };
   }
 
@@ -204,7 +204,7 @@ bool _isRetiredBlock(Object? raw) =>
 
 void _logDroppedBlock(String? title) {
   _profileLog.warning(
-    'Profile "${title ?? Profile.unknownTitle}": the stored native_shaping '
+    'Profile "${title ?? Profile.unknownTitle}": the stored Step Shaper '
     'block has "${NativeShaping.retiredKey}", a retired format; the profile '
     'loads without the block',
   );
@@ -213,7 +213,9 @@ void _logDroppedBlock(String? title) {
 NativeShaping? _parseNativeShaping(Object? raw) {
   if (raw == null) return null;
   if (raw is! Map) {
-    throw ArgumentError('Profile "native_shaping" must be an object');
+    throw ArgumentError(
+      'Profile "${NativeShaping.profileKey}" must be an object',
+    );
   }
   return NativeShaping.fromJson(Map<String, dynamic>.from(raw));
 }

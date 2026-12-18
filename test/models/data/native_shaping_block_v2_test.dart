@@ -154,7 +154,7 @@ void main() {
 
   group('profile hash with the new time settings', () {
     Profile shapedWith(Map<String, dynamic> block) =>
-        Profile.fromJson(_bundledJson()..['native_shaping'] = block);
+        Profile.fromJson(_bundledJson()..['step_shaper'] = block);
 
     test('an explicit 0 hashes the same as no key', () {
       final withoutKeys = {..._settings()}

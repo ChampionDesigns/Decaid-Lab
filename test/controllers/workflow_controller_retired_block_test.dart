@@ -38,7 +38,7 @@ void main() {
 
     final current = controller.currentWorkflow;
     expect(current.profile.retiredNativeShapingJson, isNull);
-    expect(current.toJson()['profile'], isNot(contains('native_shaping')));
+    expect(current.toJson()['profile'], isNot(contains('step_shaper')));
     expect(() => Workflow.fromJson(current.toJson()), returnsNormally);
   });
 

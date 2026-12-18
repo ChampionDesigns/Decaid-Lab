@@ -137,7 +137,7 @@ void main() {
 
       expect(profile.nativeShaping, isNull);
       expect(profile.retiredNativeShapingJson, _retiredBlock());
-      expect(profile.toJson()['native_shaping'], _retiredBlock());
+      expect(profile.toJson()['step_shaper'], _retiredBlock());
       expect(log, isEmpty);
     });
 
@@ -154,16 +154,16 @@ void main() {
       final block = NativeShaping.fromJson({'flow_ramp_tau': 0.5});
 
       expect(
-        kept.copyWith(title: 'x').toJson()['native_shaping'],
+        kept.copyWith(title: 'x').toJson()['step_shaper'],
         _retiredBlock(),
       );
       expect(
-        kept.copyWith(nativeShaping: block).toJson()['native_shaping'],
+        kept.copyWith(nativeShaping: block).toJson()['step_shaper'],
         block.toJson(),
       );
       expect(
         kept.copyWith(clearNativeShaping: true).toJson(),
-        isNot(contains('native_shaping')),
+        isNot(contains('step_shaper')),
       );
     });
 
@@ -176,7 +176,7 @@ void main() {
       );
 
       expect(
-        (again.toJson()['profile'] as Map)['native_shaping'],
+        (again.toJson()['profile'] as Map)['step_shaper'],
         _retiredBlock(),
       );
     });

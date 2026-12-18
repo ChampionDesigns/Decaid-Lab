@@ -51,7 +51,7 @@ Profile _fromJsonWith({
   final json =
       jsonDecode(jsonEncode(_profile.toJson())) as Map<String, dynamic>;
   if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
-  if (nativeShaping != null) json['native_shaping'] = nativeShaping;
+  if (nativeShaping != null) json['step_shaper'] = nativeShaping;
   return Profile.fromJson(json);
 }
 

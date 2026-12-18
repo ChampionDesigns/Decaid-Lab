@@ -79,11 +79,11 @@ void main() {
 
   void expectRetiredBlocksKept(Map<String, dynamic> workflow) {
     expect(
-      (workflow['profile'] as Map)['native_shaping'],
+      (workflow['profile'] as Map)['step_shaper'],
       _retiredBlock,
       reason: 'profile block',
     );
-    final report = (workflow['machine'] as Map)['nativeShaping'] as Map;
+    final report = (workflow['machine'] as Map)['stepShaper'] as Map;
     for (final entry in _retiredReport.entries) {
       expect(report[entry.key], entry.value, reason: 'report ${entry.key}');
     }

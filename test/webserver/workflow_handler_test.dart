@@ -1059,7 +1059,7 @@ void main() {
     });
   });
 
-  group('PUT /api/v1/workflow — native_shaping is one value', () {
+  group('PUT /api/v1/workflow — step_shaper is one value', () {
     Map<String, dynamic> example() => {
       'version': 2,
       'pump_curve': [
@@ -1110,7 +1110,7 @@ void main() {
       final json = workflowController.currentWorkflow.profile
           .copyWith(clearNativeShaping: true)
           .toJson();
-      expect(json.containsKey('native_shaping'), isFalse);
+      expect(json.containsKey('step_shaper'), isFalse);
       return json;
     }
 
@@ -1125,10 +1125,10 @@ void main() {
       await seedStoredBlock();
 
       final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'native_shaping': example()},
+        'profile': {...completeProfileJson(), 'step_shaper': example()},
       });
 
-      expect(body['profile']['native_shaping'], example());
+      expect(body['profile']['step_shaper'], example());
       expect(storedJson(), example());
     });
 
@@ -1137,7 +1137,7 @@ void main() {
 
       final body = await putAndDecode({'profile': completeProfileJson()});
 
-      expect(body['profile'].containsKey('native_shaping'), isFalse);
+      expect(body['profile'].containsKey('step_shaper'), isFalse);
       expect(storedJson(), isNull);
     });
 
@@ -1147,7 +1147,7 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {
+          'step_shaper': {
             'pump_curve': [
               {'pressure': 1.0, 'flow': 20.0},
             ],
@@ -1160,7 +1160,7 @@ void main() {
           {'pressure': 1.0, 'flow': 20.0},
         ],
       }).toJson();
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
       expect(storedJson()!['pump_curve'], hasLength(1));
     });
@@ -1169,10 +1169,10 @@ void main() {
       await seedStoredBlock();
 
       final body = await putAndDecode({
-        'profile': {'native_shaping': null},
+        'profile': {'step_shaper': null},
       });
 
-      expect(body['profile'].containsKey('native_shaping'), isFalse);
+      expect(body['profile'].containsKey('step_shaper'), isFalse);
       expect(storedJson(), isNull);
     });
 
@@ -1184,7 +1184,7 @@ void main() {
         'profile': {'title': 'Renamed'},
       });
 
-      expect(body['profile']['native_shaping'], before);
+      expect(body['profile']['step_shaper'], before);
       expect(storedJson(), before);
       expect(workflowController.currentWorkflow.profile.title, 'Renamed');
     });
@@ -1197,7 +1197,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'flow_tau': 6},
+            'step_shaper': {...example(), 'flow_tau': 6},
           },
         });
 
@@ -1214,12 +1214,12 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'flow_tau': 1.0},
+          'step_shaper': {'flow_tau': 1.0},
         },
       });
 
       final defaults = NativeShaping.fromJson(const {});
-      final block = body['profile']['native_shaping'] as Map<String, dynamic>;
+      final block = body['profile']['step_shaper'] as Map<String, dynamic>;
       expect(block['flow_tau'], 1.0);
       expect(block['pressure_tau'], defaults.pressureTau);
       expect(block['pressure_tau'], isNot(2.0));
@@ -1237,7 +1237,7 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'pressure_filter_tau': 0.5},
+          'step_shaper': {'pressure_filter_tau': 0.5},
         },
       });
 
@@ -1245,7 +1245,7 @@ void main() {
         ...NativeShaping.fromJson(const {}).toJson(),
         'pressure_filter_tau': 0.5,
       };
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
       expect(storedJson()!['pressure_ramp_tau'], 0.0);
       expect(storedJson()!['flow_ramp_tau'], 0.0);
@@ -1257,7 +1257,7 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'pressure_ramp_tau': 0.51, 'flow_ramp_tau': 2},
+          'step_shaper': {'pressure_ramp_tau': 0.51, 'flow_ramp_tau': 2},
         },
       });
 
@@ -1266,7 +1266,7 @@ void main() {
         'pressure_ramp_tau': 0.52,
         'flow_ramp_tau': 2.0,
       };
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
     });
 
@@ -1277,7 +1277,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), field: 5.02},
+            'step_shaper': {...example(), field: 5.02},
           },
         });
 
@@ -1295,7 +1295,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'ramp_factor': 1.0},
+            'step_shaper': {...example(), 'ramp_factor': 1.0},
           },
         });
 
@@ -1313,7 +1313,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'pressure_filter_tau': 6},
+            'step_shaper': {...example(), 'pressure_filter_tau': 6},
           },
         });
 
@@ -1339,10 +1339,10 @@ void main() {
       expect(storedJson()!['pressure_filter_tau'], 1.0);
 
       final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'native_shaping': example()},
+        'profile': {...completeProfileJson(), 'step_shaper': example()},
       });
 
-      expect(body['profile']['native_shaping']['pressure_filter_tau'], 0.0);
+      expect(body['profile']['step_shaper']['pressure_filter_tau'], 0.0);
       expect(storedJson(), example());
       expect(
         workflowController
@@ -1352,6 +1352,93 @@ void main() {
             .pressureFilterTau,
         0.0,
       );
+    });
+
+    group('the old key', () {
+      const oldKey = 'native_shaping';
+      const newKey = 'step_shaper';
+
+      void expectOnlyNewKey(Map<String, dynamic> body, Object? block) {
+        final profile = body['profile'] as Map<String, dynamic>;
+        expect(profile[newKey], block);
+        expect(profile.containsKey(oldKey), isFalse);
+      }
+
+      test('a complete profile with the old key gives the new block and '
+          'answers with only the new key', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {...completeProfileJson(), oldKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile with the old key replaces the whole '
+          'block', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile with the old key null removes the '
+          'block', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: null},
+        });
+
+        expect(body['profile'].containsKey(newKey), isFalse);
+        expect(body['profile'].containsKey(oldKey), isFalse);
+        expect(storedJson(), isNull);
+      });
+
+      test('the new key wins when a request has both keys', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: storedBlock, newKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile without a key keeps the block and answers with '
+          'only the new key', () async {
+        await seedStoredBlock();
+        final before = storedJson();
+
+        final body = await putAndDecode({
+          'profile': {'title': 'Renamed'},
+        });
+
+        expectOnlyNewKey(body, before);
+        expect(storedJson(), before);
+      });
+
+      test('a block under the old key that breaks a rule gives 400 and keeps '
+          'the stored block', () async {
+        await seedStoredBlock();
+        final before = storedJson();
+
+        final response = await put({
+          'profile': {
+            oldKey: {...example(), 'flow_tau': 6},
+          },
+        });
+
+        expect(response.statusCode, 400);
+        expect(storedJson(), before);
+      });
     });
   });
 

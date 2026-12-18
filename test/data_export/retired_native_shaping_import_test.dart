@@ -169,9 +169,6 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     final row = await db.select(db.steamRecords).getSingle();
-    expect(
-      (row.workflowJson['profile'] as Map)['native_shaping'],
-      _retiredBlock,
-    );
+    expect((row.workflowJson['profile'] as Map)['step_shaper'], _retiredBlock);
   });
 }

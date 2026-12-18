@@ -90,14 +90,14 @@ void main() {
   }
 
   Object? responseReport(Map<String, dynamic> body) =>
-      ((body['workflow'] as Map)['machine'] as Map?)?['nativeShaping'];
+      ((body['workflow'] as Map)['machine'] as Map?)?['stepShaper'];
 
   Future<NativeShapingReport?> storedReport(String id) async =>
       (await storage.getShot(id))!.workflow.machine?.nativeShaping;
 
   Map<String, dynamic> machineWith(Object? nativeShaping) => {
     'workflow': {
-      'machine': {'nativeShaping': nativeShaping},
+      'machine': {'stepShaper': nativeShaping},
     },
   };
 

@@ -331,13 +331,14 @@ class ShotsHandler {
     if (workflow is! Map) return;
     final machine = workflow['machine'];
     if (machine is Map) {
+      machine.remove(NativeShapingReport.legacyMachineKey);
       if (recorded != null) {
-        machine['nativeShaping'] = recorded.toJson();
+        machine[NativeShapingReport.machineKey] = recorded.toJson();
       } else {
-        machine.remove('nativeShaping');
+        machine.remove(NativeShapingReport.machineKey);
       }
     } else if (recorded != null) {
-      workflow['machine'] = {'nativeShaping': recorded.toJson()};
+      workflow['machine'] = {NativeShapingReport.machineKey: recorded.toJson()};
     }
   }
 

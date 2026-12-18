@@ -202,7 +202,8 @@ class WorkflowMachine {
     if (model != null) 'model': model,
     if (firmwareVersion != null) 'firmwareVersion': firmwareVersion,
     if (de1Emulation) 'de1Emulation': true,
-    if (nativeShaping != null) 'nativeShaping': nativeShaping!.toJson(),
+    if (nativeShaping != null)
+      NativeShapingReport.machineKey: nativeShaping!.toJson(),
   };
 
   factory WorkflowMachine.fromJson(Map<String, dynamic> json) =>
@@ -215,7 +216,9 @@ class WorkflowMachine {
         model: parseOptionalString(json['model']),
         firmwareVersion: parseOptionalString(json['firmwareVersion']),
         de1Emulation: json['de1Emulation'] == true,
-        nativeShaping: NativeShapingReport.tryFromJson(json['nativeShaping']),
+        nativeShaping: NativeShapingReport.tryFromJson(
+          NativeShapingReport.machineReportIn(json),
+        ),
       );
 
   @override

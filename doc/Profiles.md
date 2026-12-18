@@ -152,10 +152,17 @@ without the key, or with `false`, keeps its ID.
 
 #### Step Shaper
 
-The profile key `native_shaping` is an optional profile-level block that holds
+The profile key `step_shaper` is an optional profile-level block that holds
 the Step Shaper settings of a Bengle. Its key `pump_curve` holds the Pump Curve.
 An absent or `null` block means no block, and `toJson`
 then writes no key. Every machine parses and stores the block.
+
+Older versions of Decaid used the key `native_shaping`. Every profile read
+(a stored profile, a profile file, a backup, a REST request, a shot or steam
+record) reads the old key when `step_shaper` is absent. When both keys are
+present, `step_shaper` wins. `toJson` writes only `step_shaper`. A stored row
+keeps the old key until a content edit writes the profile again; it still loads
+the block.
 
 | Key | Type | Unit | Range | Step | Default |
 |---|---|---|---|---|---|
@@ -201,7 +208,7 @@ an absent key give the same block, the same JSON and the same profile hash.
 Example:
 
 ```json
-"native_shaping": {
+"step_shaper": {
   "version": 2,
   "pump_curve": [
     {"pressure": 1.0, "flow": 20.0}, {"pressure": 3.0, "flow": 12.0},
@@ -229,7 +236,9 @@ header write clears all slots, so a profile without the block runs the
 machine's own settings.
 
 A shot records what the machine reported that it ran in
-`workflow.machine.nativeShaping` (see `doc/Api.md`, Shots). Decaid reads the
+`workflow.machine.stepShaper` (see `doc/Api.md`, Shots). A record from an older
+version has the report under `nativeShaping`; Decaid reads that key when
+`stepShaper` is absent and writes only `stepShaper`. Decaid reads the
 machine's Step Shaper report (MMR `NativeShapeLatched`, 32 bytes) after the
 machine enters espresso. Bytes 4-31 hold the latched version 2 block. A block
 with another version gives a report with no settings. The read takes bytes 0-15 and 16-31, then bytes 0-15
@@ -260,7 +269,7 @@ Profiles use three SHA-256 hashes:
 **1. Profile Hash (Primary ID)**
 - Calculated from execution-relevant fields:
   - `beverage_type`, `steps`, `tank_temperature`, `target_weight`, `target_volume`, `target_volume_count_start`, `version`
-  - `native_shaping`, only when present, so a profile without the block keeps its hash and a change to the block makes a new ID
+  - the Step Shaper block, only when present, so a profile without the block keeps its hash and a change to the block makes a new ID. The hash input keeps the old key name `native_shaping` for the block, so a saved profile keeps its ID after the rename of the profile key to `step_shaper`
 - Format: `profile:<first_20_chars_of_hash>`
 - Example: `profile:a3f2c8b4d1e6f9a21c7d`
 - Used as the profile record's unique ID
@@ -479,7 +488,7 @@ Content-Type: application/json
 ```
 
 Batch import from backup. Skips profiles that already exist. A record whose
-`native_shaping` block has the retired `ramp_factor` key imports without the
+`step_shaper` block has the retired `ramp_factor` key imports without the
 block, as a stored profile loads. The backup restore does the same for the
 profiles and the workflow; shot and steam records keep such a block as
 recorded. A restore that overwrites a profile with the same content keeps the

@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/models/data/json_utils.dart';
+import 'package:reaprime/src/models/data/native_shaping.dart';
 import 'package:reaprime/src/models/data/workflow.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/webserver/json_patch.dart';
@@ -164,14 +165,16 @@ class WorkflowHandler {
         mergedProfile is! Map<String, dynamic>) {
       return resultJson;
     }
-    final hasKey = updateProfile.containsKey('native_shaping');
+    final hasKey = NativeShaping.hasProfileKey(updateProfile);
     if (!hasKey && !updateProfile.containsKey('steps')) return resultJson;
-    final block = updateProfile['native_shaping'];
+    final block = NativeShaping.profileBlockIn(updateProfile);
     return {
       ...resultJson,
       'profile': {
-        ...Map.of(mergedProfile)..remove('native_shaping'),
-        'native_shaping': ?block,
+        ...Map.of(mergedProfile)
+          ..remove(NativeShaping.profileKey)
+          ..remove(NativeShaping.legacyProfileKey),
+        NativeShaping.profileKey: ?block,
       },
     };
   }

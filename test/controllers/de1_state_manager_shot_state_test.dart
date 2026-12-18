@@ -549,7 +549,7 @@ void main() {
       final record = storage.storedShots.single;
       expect(record.workflow.machine?.nativeShaping, isNull);
       final machine = record.workflow.toJson()['machine'] as Map;
-      expect(machine.containsKey('nativeShaping'), isFalse);
+      expect(machine.containsKey('stepShaper'), isFalse);
     });
 
     test('the report that the machine gives during the shot lands in '
@@ -579,7 +579,7 @@ void main() {
         WorkflowMachineProvenanceStatus.captured,
       );
       final machine = record.workflow.toJson()['machine'] as Map;
-      expect(machine['nativeShaping'], report(5).toJson());
+      expect(machine['stepShaper'], report(5).toJson());
       expect(workflowController.currentWorkflow.machine?.nativeShaping, isNull);
     });
 
@@ -788,7 +788,7 @@ void main() {
       expect(saved.latchCount, 9);
       final machine =
           storage.storedShots.single.workflow.toJson()['machine'] as Map;
-      expect((machine['nativeShaping'] as Map)['source'], 'profile');
+      expect((machine['stepShaper'] as Map)['source'], 'profile');
     });
 
     test('a Bengle report with a version 2 block saves pressure_filter_tau '
@@ -817,7 +817,7 @@ void main() {
       expect(saved?.settings?.pressureFilterTau, 0.5);
       final machine =
           storage.storedShots.single.workflow.toJson()['machine'] as Map;
-      final settings = (machine['nativeShaping'] as Map)['settings'] as Map;
+      final settings = (machine['stepShaper'] as Map)['settings'] as Map;
       expect(settings['pressure_filter_tau'], 0.5);
       expect(settings['version'], 2);
       expect(
@@ -881,7 +881,7 @@ void main() {
         expect(saved!.latchCount, 9);
         final machine =
             storage.storedShots.single.workflow.toJson()['machine'] as Map;
-        expect((machine['nativeShaping'] as Map)['latchCount'], 9);
+        expect((machine['stepShaper'] as Map)['latchCount'], 9);
       });
     }
 

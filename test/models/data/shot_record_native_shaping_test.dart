@@ -49,7 +49,7 @@ void main() {
 
     test('is absent from JSON when there is no report', () {
       expect(plain.nativeShaping, isNull);
-      expect(plain.toJson().containsKey('nativeShaping'), isFalse);
+      expect(plain.toJson().containsKey('stepShaper'), isFalse);
       expect(WorkflowMachine.fromJson(plain.toJson()), plain);
     });
 
@@ -57,13 +57,13 @@ void main() {
       final machine = plain.copyWith(nativeShaping: _report);
       final json = _roundTrip(machine.toJson());
 
-      expect(json['nativeShaping'], _report.toJson());
+      expect(json['stepShaper'], _report.toJson());
       expect(WorkflowMachine.fromJson(json), machine);
       expect(machine, isNot(plain));
     });
 
     test('a report it cannot read loads as absent', () {
-      final json = plain.toJson()..['nativeShaping'] = {'sourceCode': 'x'};
+      final json = plain.toJson()..['stepShaper'] = {'sourceCode': 'x'};
 
       expect(WorkflowMachine.fromJson(json), plain);
     });
@@ -81,7 +81,7 @@ void main() {
           (json['workflow'] as Map<String, dynamic>)['machine']
               as Map<String, dynamic>;
 
-      expect(machine['nativeShaping'], _report.toJson());
+      expect(machine['stepShaper'], _report.toJson());
       expect(
         ShotRecord.fromJson(json).workflow.machine?.nativeShaping,
         _report,
@@ -100,7 +100,7 @@ void main() {
           (json['workflow'] as Map<String, dynamic>)['machine']
               as Map<String, dynamic>;
 
-      expect(machine.containsKey('nativeShaping'), isFalse);
+      expect(machine.containsKey('stepShaper'), isFalse);
       final parsed = ShotRecord.fromJson(json);
       expect(parsed.workflow.machine?.nativeShaping, isNull);
       expect(parsed.workflow.machine, record.workflow.machine);
