@@ -191,7 +191,7 @@ void main() {
     }
   });
 
-  group('native shaping block upload', () {
+  group('Step Shaper block upload', () {
     test('a Bengle writes vector G4 to slots 21, 22, 23 and 24', () async {
       final (bengle, transport) = await _connectBengle();
 

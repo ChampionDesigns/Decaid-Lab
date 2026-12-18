@@ -8726,7 +8726,8 @@ components:
             - $ref: '#/components/schemas/NativeShaping'
           nullable: true
           description: >
-            Optional. The native shaping block of a Bengle. On PUT
+            Optional. The Step Shaper block of a Bengle: it holds the Step
+            Shaper settings. On PUT
             /api/v1/workflow, `null` removes the block. A partial profile
             (no `steps`) that does not send the key keeps the block; a
             complete profile (with `steps`) that does not send the key has no
@@ -8736,8 +8737,8 @@ components:
     NativeShaping:
       type: object
       description: >
-        Optional profile block with the native shaping settings of a Bengle:
-        the pump curve, the flow and pressure time constants and modes, the
+        Optional profile block with the Step Shaper settings of a Bengle:
+        the Pump Curve, the flow and pressure time constants and modes, the
         pressure goal filter, and the pressure and flow ramp time constants.
         An absent or null block means no block, and the JSON then has no
         `native_shaping` key. A key that is absent inside the block takes its
@@ -8770,7 +8771,7 @@ components:
           default: []
           description: >
             0-8 points after the fixed point 0 bar, 20 mL/s. An empty curve
-            turns the pump curve off. Each pressure is at least 0.5 bar above
+            turns the Pump Curve off. Each pressure is at least 0.5 bar above
             the previous point, and the flow never rises.
           items:
             type: object
@@ -8846,9 +8847,9 @@ components:
     NativeShapingReport:
       type: object
       description: >
-        The native shaping that a Bengle reported for the shot. Decaid decodes
-        it from the 32 bytes of the machine's native shaping report. An unknown
-        source or refusal code reads as `unknown` and keeps its number in
+        The Step Shaper settings that a Bengle reported for the shot. Decaid
+        decodes them from the 32 bytes of the machine's Step Shaper report.
+        An unknown source or refusal code reads as `unknown` and keeps its number in
         `sourceCode` or `refusalCode`. Bytes 4-31 hold the version 2 block.
         A block with another version gives no `settings`.
       required: [source, sourceCode, refusal, refusalCode, latchCount, settingsRounded, acceptsBlockV2]
@@ -8859,7 +8860,7 @@ components:
           description: >
             Where the settings came from: the machine's own settings (`cli`),
             the profile block (`profile`), the machine's own settings because
-            it refused the block (`cliBlockRefused`), or no native shaping
+            it refused the block (`cliBlockRefused`), or no Step Shaper
             because the shot ran in DE1 emulation (`inactive`; old firmware
             and old shots only).
         sourceCode:
@@ -9820,7 +9821,7 @@ components:
         nativeShaping:
           $ref: '#/components/schemas/NativeShapingReport'
           description: >
-            The native shaping that the machine reported for the shot, taken
+            The Step Shaper report that the machine gave for the shot, taken
             by the app when it saves the shot. The app reads it from a Bengle
             after the machine enters espresso (one read, and one more later
             in the shot if needed). Absent when the machine gave no report: on

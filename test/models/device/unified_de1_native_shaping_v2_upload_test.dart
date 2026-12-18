@@ -109,7 +109,7 @@ List<String> _profileKinds(FakeBleTransport transport, Profile profile) =>
         .toList();
 
 void main() {
-  group('native shaping block version 2 upload', () {
+  group('Step Shaper block version 2 upload', () {
     for (final (id, shaping, slot21, slot24) in [
       ('G2', _shaping(), '02 05 19 19 19 0A C8', '00 19 00 00 00 00 00'),
       (

@@ -74,7 +74,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
       if (!_isCurrentNativeShapingRead(epoch) || report == null) continue;
       if (baseline == null) {
         _log.info(
-          'Native shaping report accepted with no baseline latch count '
+          'Step Shaper report accepted with no baseline latch count '
           '(latch ${report.latchCount})',
         );
         _nativeShapingReport = report;
@@ -85,7 +85,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
         return;
       }
       _log.info(
-        'Native shaping latch count ${report.latchCount} equals the '
+        'Step Shaper latch count ${report.latchCount} equals the '
         'baseline; the machine did not latch for this shot yet',
       );
     }
@@ -114,11 +114,11 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
         }
       }
       _log.warning(
-        'Native shaping report read failed: the latch count changed on '
+        'Step Shaper report read failed: the latch count changed on '
         'each of $_nativeShapeMaxPasses passes',
       );
     } catch (e) {
-      _log.warning('Native shaping report read failed: $e');
+      _log.warning('Step Shaper report read failed: $e');
     }
     return null;
   }
@@ -148,7 +148,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
     final known = _nativeShapingReport?.latchCount ?? countBefore;
     if (known == null || known == report.latchCount) return;
     _log.info(
-      'Native shaping re-latched after a profile upload during the shot '
+      'Step Shaper re-latched after a profile upload during the shot '
       '(latch $known to ${report.latchCount})',
     );
     _nativeShapingReport = report;
@@ -163,7 +163,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
       ).timeout(timeout, onTimeout: () => const <int>[]);
       if (head.length == _nativeShapeHalfLength) _lastSeenLatchCount = head[2];
     } catch (e) {
-      _log.fine('Native shaping baseline read failed: $e');
+      _log.fine('Step Shaper baseline read failed: $e');
     }
   }
 
@@ -184,7 +184,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
     }
     if (reply.length < 4 + _nativeShapeHalfLength) {
       throw FormatException(
-        'native shaping reply has ${reply.length} bytes, needs '
+        'Step Shaper reply has ${reply.length} bytes, needs '
         '${4 + _nativeShapeHalfLength}',
       );
     }
@@ -195,7 +195,7 @@ extension UnifiedDe1NativeShaping on UnifiedDe1 {
     if (link != _nativeShapingLink || _nativeShapingUnanswered) return;
     _nativeShapingUnanswered = true;
     _log.info(
-      'Native shaping reg 66 did not answer; no more reg 66 reads until the '
+      'Step Shaper reg 66 did not answer; no more reg 66 reads until the '
       'next connect',
     );
   }
