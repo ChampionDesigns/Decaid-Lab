@@ -1,13 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 
-import '../../helpers/native_shape_machine_transport.dart';
-import '../../helpers/native_shape_report_harness.dart';
+import '../../helpers/step_shaper_machine_transport.dart';
+import '../../helpers/step_shaper_report_harness.dart';
 
 void main() {
   group('reg 66 read', () {
@@ -18,15 +18,15 @@ void main() {
       transport.writes.clear();
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
       expect(transport.reportRequests.map((w) => w.data.toList()), [
         [0x03, 0x80, 0x39, 0x74, ...List.filled(16, 0)],
         [0x03, 0x80, 0x39, 0x84, ...List.filled(16, 0)],
         [0x03, 0x80, 0x39, 0x74, ...List.filled(16, 0)],
       ]);
-      final report = bengle.lastNativeShapingReport!;
-      expect(report.source, NativeShapingSource.profile);
+      final report = bengle.lastStepShaperReport!;
+      expect(report.source, StepShaperSource.profile);
       expect(report.latchCount, 7);
       expect(report.settings!.toJson(), nsExample());
     });
@@ -40,12 +40,12 @@ void main() {
       };
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
       expect(transport.reportReads, 6);
-      final report = bengle.lastNativeShapingReport!;
+      final report = bengle.lastStepShaperReport!;
       expect(report.latchCount, 8);
-      expect(report.settings, NativeShaping.fromBlockBytes(nsOtherBlock));
+      expect(report.settings, StepShaper.fromBlockBytes(nsOtherBlock));
     });
 
     test(
@@ -63,7 +63,7 @@ void main() {
         transport.image = null;
         await nsSettle();
 
-        expect(bengle.lastNativeShapingReport, isNull);
+        expect(bengle.lastStepShaperReport, isNull);
         expect(
           log.where((l) => l.contains('changed on each of 3 passes')),
           isNotEmpty,
@@ -78,13 +78,13 @@ void main() {
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
 
-    Future<NativeShapingReport> readRoundedCli(List<int> block) async {
+    Future<StepShaperReport> readRoundedCli(List<int> block) async {
       final (bengle, transport) = await nsConnectBengle();
       transport.image = nsImage(source: 0, latch: 3, flags: 0x03, block: block);
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
-      return bengle.lastNativeShapingReport!;
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
+      return bengle.lastStepShaperReport!;
     }
 
     test('a rounded CLI report that breaks rule 8 keeps the report with no '
@@ -93,7 +93,7 @@ void main() {
         roundedCliBlock(secondPressure: 0x0A),
       );
 
-      expect(report.source, NativeShapingSource.cli);
+      expect(report.source, StepShaperSource.cli);
       expect(report.settingsRounded, isTrue);
       expect(report.acceptsBlockV2, isTrue);
       expect(report.settings, isNull);
@@ -105,7 +105,7 @@ void main() {
         roundedCliBlock(secondPressure: 0x0B),
       );
 
-      expect(report.source, NativeShapingSource.cli);
+      expect(report.source, StepShaperSource.cli);
       expect(report.settingsRounded, isTrue);
       expect(report.settings?.pumpCurve.map((p) => p.pressure), [0.6, 1.1]);
     });
@@ -120,7 +120,7 @@ void main() {
       await nsUntil(() => transport.reportRequests.isNotEmpty);
       await nsSettle();
 
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
       expect(
         log.where((l) => l.startsWith('Step Shaper report read failed')),
         hasLength(1),
@@ -134,8 +134,7 @@ void main() {
     for (final (label, setUp) in [
       (
         'throws',
-        (NativeShapeMachineTransport t) =>
-            t.readError = StateError('link lost'),
+        (StepShaperMachineTransport t) => t.readError = StateError('link lost'),
       ),
     ]) {
       test('a read that $label gives no report and keeps the link', () async {
@@ -147,7 +146,7 @@ void main() {
         await nsUntil(() => transport.reportRequests.length >= 2);
         await nsSettle();
 
-        expect(bengle.lastNativeShapingReport, isNull);
+        expect(bengle.lastStepShaperReport, isNull);
         expect(
           log.where((l) => l.startsWith('Step Shaper report read failed')),
           hasLength(2),
@@ -160,12 +159,12 @@ void main() {
     }
 
     test('a DE1 sends no reg 66 read', () async {
-      final transport = NativeShapeMachineTransport();
+      final transport = StepShaperMachineTransport();
       addTearDown(transport.dispose);
       transport.queueOnConnectResponses(v13Model: 1);
       final de1 = UnifiedDe1(
         transport: transport,
-        nativeShapingReadTimings: nsTimings,
+        stepShaperReadTimings: nsTimings,
       );
       await de1.onConnect();
       transport.image = nsImage(latch: 7);
@@ -175,34 +174,34 @@ void main() {
       await nsSettle();
 
       expect(transport.reportRequests, isEmpty);
-      expect(de1.lastNativeShapingReport, isNull);
+      expect(de1.lastStepShaperReport, isNull);
     });
   });
 
   group('report life', () {
-    Future<(Bengle, NativeShapeMachineTransport)> withReport() async {
+    Future<(Bengle, StepShaperMachineTransport)> withReport() async {
       final (bengle, transport) = await nsConnectBengle();
       await nsUploadWithBaseline(bengle, transport, 7);
       transport.image = nsImage(latch: 8);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
       return (bengle, transport);
     }
 
     test('is kept after a profile upload once espresso ends', () async {
       final (bengle, transport) = await withReport();
-      final accepted = bengle.lastNativeShapingReport;
+      final accepted = bengle.lastStepShaperReport;
       transport.enterState(nsIdle);
       await pumpEventQueue();
 
       await bengle.setProfile(nsProfile(title: 'next'));
 
-      expect(bengle.lastNativeShapingReport, accepted);
+      expect(bengle.lastStepShaperReport, accepted);
     });
 
     test('is kept after a raw profile write once espresso ends', () async {
       final (bengle, transport) = await withReport();
-      final accepted = bengle.lastNativeShapingReport;
+      final accepted = bengle.lastStepShaperReport;
       transport.enterState(nsIdle);
       await pumpEventQueue();
 
@@ -216,7 +215,7 @@ void main() {
       );
       await pumpEventQueue();
 
-      expect(bengle.lastNativeShapingReport, accepted);
+      expect(bengle.lastStepShaperReport, accepted);
     });
 
     test('is null at the next shot start', () async {
@@ -227,7 +226,7 @@ void main() {
       transport.enterState(nsEspresso);
       await pumpEventQueue();
 
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
     });
   });
 
@@ -241,7 +240,7 @@ void main() {
       await nsUntil(() => transport.reportReads >= 7);
       await nsSettle();
 
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
       expect(log.where((l) => l.contains('equals the baseline')), hasLength(2));
     });
 
@@ -251,9 +250,9 @@ void main() {
       transport.image = nsImage(latch: 8);
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 8);
+      expect(bengle.lastStepShaperReport!.latchCount, 8);
     });
 
     test('an equal count at the first read and a new count at the second '
@@ -266,9 +265,9 @@ void main() {
       };
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 8);
+      expect(bengle.lastStepShaperReport!.latchCount, 8);
       expect(transport.reportReads - readsBefore, 6);
     });
 
@@ -278,17 +277,17 @@ void main() {
       await nsUploadWithBaseline(bengle, transport, 7);
       transport.image = nsImage(latch: 8);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
-      final accepted = bengle.lastNativeShapingReport;
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
+      final accepted = bengle.lastStepShaperReport;
 
       await bengle.setProfile(nsProfile(title: 'during the shot'));
 
-      expect(bengle.lastNativeShapingReport, same(accepted));
+      expect(bengle.lastStepShaperReport, same(accepted));
       transport.enterState(nsIdle);
       transport.enterState(nsEspresso);
       await nsUntil(() => transport.reportReads >= 1 + 3 + 3 + 6);
       await nsSettle();
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
     });
 
     test('a reconnect forgets the baseline, so a restarted latch count equal '
@@ -300,9 +299,9 @@ void main() {
       transport.image = nsImage(latch: 1);
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 1);
+      expect(bengle.lastStepShaperReport!.latchCount, 1);
     });
   });
 }

@@ -9,7 +9,7 @@ import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/controllers/scale_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
 import 'package:reaprime/src/models/data/shot_state_event.dart';
@@ -31,7 +31,7 @@ import 'package:rxdart/rxdart.dart';
 
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/mock_settings_service.dart';
-import '../helpers/native_shape_machine_transport.dart';
+import '../helpers/step_shaper_machine_transport.dart';
 import '../helpers/recovering_firmware_transport.dart';
 import '../helpers/test_de1.dart';
 import '../helpers/test_scale.dart';
@@ -43,8 +43,7 @@ class _BengleReportingDe1 extends TestDe1 {
   final Bengle bengle;
 
   @override
-  NativeShapingReport? get lastNativeShapingReport =>
-      bengle.lastNativeShapingReport;
+  StepShaperReport? get lastStepShaperReport => bengle.lastStepShaperReport;
 }
 
 class _TestDe1Controller extends De1Controller {
@@ -530,37 +529,36 @@ void main() {
     });
   });
 
-  group('native shaping report', () {
-    NativeShapingReport report(int latchCount) =>
-        NativeShapingReport.fromBytes([
-          1,
-          0,
-          latchCount,
-          0,
-          ...[0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8],
-          ...[0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78],
-          ...[0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
-          ...List.filled(7, 0),
-        ]);
+  group('Step Shaper report', () {
+    StepShaperReport report(int latchCount) => StepShaperReport.fromBytes([
+      1,
+      0,
+      latchCount,
+      0,
+      ...[0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8],
+      ...[0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78],
+      ...[0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+      ...List.filled(7, 0),
+    ]);
 
-    test('a shot without a report has no nativeShaping key', () async {
+    test('a shot without a report has no stepShaper key', () async {
       await driveShot();
 
       final record = storage.storedShots.single;
-      expect(record.workflow.machine?.nativeShaping, isNull);
+      expect(record.workflow.machine?.stepShaper, isNull);
       final machine = record.workflow.toJson()['machine'] as Map;
-      expect(machine.containsKey('nativeShaping'), isFalse);
+      expect(machine.containsKey('stepShaper'), isFalse);
     });
 
     test('the report that the machine gives during the shot lands in '
-        'workflow.machine.nativeShaping', () async {
-      testDe1.lastNativeShapingReport = report(4);
+        'workflow.machine.stepShaper', () async {
+      testDe1.lastStepShaperReport = report(4);
       testDe1.emitStateAndSubstate(
         MachineState.espresso,
         MachineSubstate.preparingForShot,
       );
       await pump();
-      testDe1.lastNativeShapingReport = report(5);
+      testDe1.lastStepShaperReport = report(5);
       testDe1.emitStateAndSubstate(
         MachineState.espresso,
         MachineSubstate.pouring,
@@ -573,27 +571,27 @@ void main() {
       await pump();
 
       final record = storage.storedShots.single;
-      expect(record.workflow.machine?.nativeShaping, report(5));
+      expect(record.workflow.machine?.stepShaper, report(5));
       expect(
         record.workflow.machine?.provenanceStatus,
         WorkflowMachineProvenanceStatus.captured,
       );
       final machine = record.workflow.toJson()['machine'] as Map;
-      expect(machine['nativeShaping'], report(5).toJson());
-      expect(workflowController.currentWorkflow.machine?.nativeShaping, isNull);
+      expect(machine['stepShaper'], report(5).toJson());
+      expect(workflowController.currentWorkflow.machine?.stepShaper, isNull);
     });
 
     test('a shot after a cleared report does not keep the old one', () async {
-      testDe1.lastNativeShapingReport = report(1);
+      testDe1.lastStepShaperReport = report(1);
       await driveShot();
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = null;
+      testDe1.lastStepShaperReport = null;
       await driveShot();
 
       expect(storage.storedShots, hasLength(2));
-      expect(storage.storedShots[0].workflow.machine?.nativeShaping, report(1));
-      expect(storage.storedShots[1].workflow.machine?.nativeShaping, isNull);
+      expect(storage.storedShots[0].workflow.machine?.stepShaper, report(1));
+      expect(storage.storedShots[1].workflow.machine?.stepShaper, isNull);
     });
 
     Future<TestScaleController> trackWithStoppingScale() async {
@@ -657,37 +655,37 @@ void main() {
         (e) => shotStates.add(e.state),
       );
       addTearDown(sub.cancel);
-      testDe1.lastNativeShapingReport = report(4);
+      testDe1.lastStepShaperReport = report(4);
       await pourUntilStopping(scale);
       expect(shotStates.last, ShotState.stopping);
 
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = null;
+      testDe1.lastStepShaperReport = null;
       testDe1.emitStateAndSubstate(
         MachineState.espresso,
         MachineSubstate.preparingForShot,
       );
       await pump();
-      testDe1.lastNativeShapingReport = report(7);
+      testDe1.lastStepShaperReport = report(7);
       expect(storage.storedShots, isEmpty);
       await settleStoppingShot(scale);
 
       expect(
-        storage.storedShots.single.workflow.machine?.nativeShaping,
+        storage.storedShots.single.workflow.machine?.stepShaper,
         report(4),
       );
 
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = report(9);
+      testDe1.lastStepShaperReport = report(9);
       scale.emitWeight(30.0, weightFlow: 2.0);
       await pump();
       await pourUntilStopping(scale);
       await settleStoppingShot(scale);
 
       expect(storage.storedShots, hasLength(2));
-      expect(storage.storedShots[1].workflow.machine?.nativeShaping, report(9));
+      expect(storage.storedShots[1].workflow.machine?.stepShaper, report(9));
     });
 
     test('a report that arrives after espresso ends and before the next '
@@ -696,20 +694,20 @@ void main() {
       await pourUntilStopping(scale);
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = report(4);
+      testDe1.lastStepShaperReport = report(4);
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = null;
+      testDe1.lastStepShaperReport = null;
       testDe1.emitStateAndSubstate(
         MachineState.espresso,
         MachineSubstate.preparingForShot,
       );
       await pump();
-      testDe1.lastNativeShapingReport = report(7);
+      testDe1.lastStepShaperReport = report(7);
       await settleStoppingShot(scale);
 
       expect(
-        storage.storedShots.single.workflow.machine?.nativeShaping,
+        storage.storedShots.single.workflow.machine?.stepShaper,
         report(4),
       );
     });
@@ -720,7 +718,7 @@ void main() {
       await pourUntilStopping(scale);
       testDe1.emitStateAndSubstate(MachineState.idle, MachineSubstate.idle);
       await pump();
-      testDe1.lastNativeShapingReport = report(4);
+      testDe1.lastStepShaperReport = report(4);
       scale.emitWeight(36.0);
       await pump();
       for (var sample = 0; sample < 10; sample++) {
@@ -729,24 +727,24 @@ void main() {
       }
 
       expect(
-        storage.storedShots.single.workflow.machine?.nativeShaping,
+        storage.storedShots.single.workflow.machine?.stepShaper,
         report(4),
       );
     });
 
-    Future<(Bengle, NativeShapeMachineTransport)> connectReportingBengle({
+    Future<(Bengle, StepShaperMachineTransport)> connectReportingBengle({
       List<int>? image,
       Object? readError,
     }) async {
-      final transport = NativeShapeMachineTransport()
-        ..image = nativeShapeReportImage(latch: 0)
+      final transport = StepShaperMachineTransport()
+        ..image = stepShaperReportImage(latch: 0)
         ..readError = readError;
       addTearDown(transport.dispose);
       transport.queuePaletteHydrationResponses();
       transport.queueOnConnectResponses(v13Model: 128);
       final bengle = Bengle(
         transport: transport,
-        nativeShapingReadTimings: const NativeShapingReadTimings(
+        stepShaperReadTimings: const StepShaperReadTimings(
           firstReadDelay: Duration(milliseconds: 10),
           retryDelay: Duration(milliseconds: 50),
           requestTimeout: Duration(milliseconds: 50),
@@ -771,30 +769,30 @@ void main() {
     test('a Bengle report with a new latch count is saved with the shot, '
         'source profile', () async {
       final (bengle, transport) = await connectReportingBengle(
-        image: nativeShapeReportImage(latch: 9),
+        image: stepShaperReportImage(latch: 9),
       );
 
       transport.emitNotification(Endpoint.stateInfo, [espressoStateByte, 0]);
       final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (bengle.lastNativeShapingReport == null &&
+      while (bengle.lastStepShaperReport == null &&
           DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       await driveShot();
 
-      final saved = storage.storedShots.single.workflow.machine?.nativeShaping;
+      final saved = storage.storedShots.single.workflow.machine?.stepShaper;
       expect(saved, isNotNull);
-      expect(saved!.source, NativeShapingSource.profile);
+      expect(saved!.source, StepShaperSource.profile);
       expect(saved.latchCount, 9);
       final machine =
           storage.storedShots.single.workflow.toJson()['machine'] as Map;
-      expect((machine['nativeShaping'] as Map)['source'], 'profile');
+      expect((machine['stepShaper'] as Map)['source'], 'profile');
     });
 
     test('a Bengle report with a version 2 block saves pressure_filter_tau '
         'with the shot', () async {
       final (bengle, transport) = await connectReportingBengle(
-        image: nativeShapeReportImage(
+        image: stepShaperReportImage(
           latch: 9,
           block: [
             ...[0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8],
@@ -807,23 +805,23 @@ void main() {
 
       transport.emitNotification(Endpoint.stateInfo, [espressoStateByte, 0]);
       final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (bengle.lastNativeShapingReport == null &&
+      while (bengle.lastStepShaperReport == null &&
           DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       await driveShot();
 
-      final saved = storage.storedShots.single.workflow.machine?.nativeShaping;
+      final saved = storage.storedShots.single.workflow.machine?.stepShaper;
       expect(saved?.settings?.pressureFilterTau, 0.5);
       final machine =
           storage.storedShots.single.workflow.toJson()['machine'] as Map;
-      final settings = (machine['nativeShaping'] as Map)['settings'] as Map;
+      final settings = (machine['stepShaper'] as Map)['settings'] as Map;
       expect(settings['pressure_filter_tau'], 0.5);
       expect(settings['version'], 2);
       expect(
         Workflow.fromJson(storage.storedShots.single.workflow.toJson())
             .machine
-            ?.nativeShaping,
+            ?.stepShaper,
         saved,
       );
     });
@@ -832,7 +830,7 @@ void main() {
       test('$action between espresso end and the shot save keeps the report '
           'in the saved record', () async {
         final (bengle, transport) = await connectReportingBengle(
-          image: nativeShapeReportImage(latch: 9),
+          image: stepShaperReportImage(latch: 9),
         );
         testDe1.emitStateAndSubstate(
           MachineState.espresso,
@@ -841,11 +839,11 @@ void main() {
         await pump();
         transport.emitNotification(Endpoint.stateInfo, [espressoStateByte, 0]);
         final deadline = DateTime.now().add(const Duration(seconds: 5));
-        while (bengle.lastNativeShapingReport == null &&
+        while (bengle.lastStepShaperReport == null &&
             DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
-        expect(bengle.lastNativeShapingReport, isNotNull);
+        expect(bengle.lastStepShaperReport, isNotNull);
         testDe1.emitStateAndSubstate(
           MachineState.espresso,
           MachineSubstate.pouring,
@@ -875,13 +873,12 @@ void main() {
         );
         await pump();
 
-        final saved =
-            storage.storedShots.single.workflow.machine?.nativeShaping;
+        final saved = storage.storedShots.single.workflow.machine?.stepShaper;
         expect(saved, isNotNull);
         expect(saved!.latchCount, 9);
         final machine =
             storage.storedShots.single.workflow.toJson()['machine'] as Map;
-        expect((machine['nativeShaping'] as Map)['latchCount'], 9);
+        expect((machine['stepShaper'] as Map)['latchCount'], 9);
       });
     }
 
@@ -901,9 +898,9 @@ void main() {
         await driveShot();
 
         expect(transport.reportRequests, isNotEmpty);
-        expect(bengle.lastNativeShapingReport, isNull);
+        expect(bengle.lastStepShaperReport, isNull);
         final record = storage.storedShots.single;
-        expect(record.workflow.machine?.nativeShaping, isNull);
+        expect(record.workflow.machine?.stepShaper, isNull);
       });
     }
   });

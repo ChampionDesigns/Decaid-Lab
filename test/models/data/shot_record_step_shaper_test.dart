@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
 import 'package:reaprime/src/models/data/workflow.dart';
@@ -12,7 +12,7 @@ Profile _bundledProfile() => Profile.fromJson(
       as Map<String, dynamic>,
 );
 
-final _report = NativeShapingReport.fromBytes([
+final _report = StepShaperReport.fromBytes([
   1, 0, 3, 0, //
   0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8, //
   0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78, //
@@ -41,51 +41,48 @@ Map<String, dynamic> _roundTrip(Map<String, dynamic> json) =>
     jsonDecode(jsonEncode(json)) as Map<String, dynamic>;
 
 void main() {
-  group('WorkflowMachine.nativeShaping', () {
+  group('WorkflowMachine.stepShaper', () {
     const plain = WorkflowMachine(
       provenanceStatus: WorkflowMachineProvenanceStatus.captured,
       model: '128',
     );
 
     test('is absent from JSON when there is no report', () {
-      expect(plain.nativeShaping, isNull);
-      expect(plain.toJson().containsKey('nativeShaping'), isFalse);
+      expect(plain.stepShaper, isNull);
+      expect(plain.toJson().containsKey('stepShaper'), isFalse);
       expect(WorkflowMachine.fromJson(plain.toJson()), plain);
     });
 
     test('round-trips a report through JSON', () {
-      final machine = plain.copyWith(nativeShaping: _report);
+      final machine = plain.copyWith(stepShaper: _report);
       final json = _roundTrip(machine.toJson());
 
-      expect(json['nativeShaping'], _report.toJson());
+      expect(json['stepShaper'], _report.toJson());
       expect(WorkflowMachine.fromJson(json), machine);
       expect(machine, isNot(plain));
     });
 
     test('a report it cannot read loads as absent', () {
-      final json = plain.toJson()..['nativeShaping'] = {'sourceCode': 'x'};
+      final json = plain.toJson()..['stepShaper'] = {'sourceCode': 'x'};
 
       expect(WorkflowMachine.fromJson(json), plain);
     });
   });
 
-  group('ShotRecord with a native shaping report', () {
-    test('keeps the report at workflow.machine.nativeShaping', () {
+  group('ShotRecord with a Step Shaper report', () {
+    test('keeps the report at workflow.machine.stepShaper', () {
       final record = _shot(
         const WorkflowMachine(
           provenanceStatus: WorkflowMachineProvenanceStatus.captured,
-        ).copyWith(nativeShaping: _report),
+        ).copyWith(stepShaper: _report),
       );
       final json = _roundTrip(record.toJson());
       final machine =
           (json['workflow'] as Map<String, dynamic>)['machine']
               as Map<String, dynamic>;
 
-      expect(machine['nativeShaping'], _report.toJson());
-      expect(
-        ShotRecord.fromJson(json).workflow.machine?.nativeShaping,
-        _report,
-      );
+      expect(machine['stepShaper'], _report.toJson());
+      expect(ShotRecord.fromJson(json).workflow.machine?.stepShaper, _report);
     });
 
     test('a record without the key parses as before', () {
@@ -100,9 +97,9 @@ void main() {
           (json['workflow'] as Map<String, dynamic>)['machine']
               as Map<String, dynamic>;
 
-      expect(machine.containsKey('nativeShaping'), isFalse);
+      expect(machine.containsKey('stepShaper'), isFalse);
       final parsed = ShotRecord.fromJson(json);
-      expect(parsed.workflow.machine?.nativeShaping, isNull);
+      expect(parsed.workflow.machine?.stepShaper, isNull);
       expect(parsed.workflow.machine, record.workflow.machine);
       expect(parsed.de1Emulation, isTrue);
     });

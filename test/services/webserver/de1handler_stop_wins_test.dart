@@ -77,7 +77,7 @@ void main() {
       workflowController: WorkflowController(),
     ).addRoutes(app);
     handler = app.call;
-    await transport.completeNativeShapeConnectRead();
+    await transport.completeStepShaperConnectRead();
     addTearDown(bengle.onDisconnect);
     transport.writes.clear();
 

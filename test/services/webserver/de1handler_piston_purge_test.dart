@@ -60,7 +60,7 @@ void main() {
     transport.queuePaletteHydrationResponses();
     transport.queueMmrResponseIntSequence(MMRItem.pumpPurgeStatus, statusWords);
     await wireWith(bengle);
-    await transport.completeNativeShapeConnectRead();
+    await transport.completeStepShaperConnectRead();
     addTearDown(bengle.onDisconnect);
     transport.writes.clear();
     return bengle;

@@ -40,7 +40,7 @@ Profile _profile({
   Map<String, dynamic>? shaping,
   bool? oldDe1EmulationKey,
 }) {
-  final json = _json(file)..['native_shaping'] = shaping ?? _shaping();
+  final json = _json(file)..['step_shaper'] = shaping ?? _shaping();
   if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
   return Profile.fromJson(json);
 }
@@ -55,7 +55,7 @@ Future<(Bengle, FakeBleTransport)> _connectBengle() async {
   );
   final bengle = Bengle(transport: transport);
   await bengle.onConnect();
-  await transport.completeNativeShapeConnectRead();
+  await transport.completeStepShaperConnectRead();
   transport.writes.clear();
   return (bengle, transport);
 }

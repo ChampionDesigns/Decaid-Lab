@@ -41,7 +41,7 @@ Profile _profile({
 }) {
   final json = _json(file);
   if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
-  if (withShaping) json['native_shaping'] = shaping ?? _example();
+  if (withShaping) json['step_shaper'] = shaping ?? _example();
   return Profile.fromJson(json);
 }
 
@@ -55,7 +55,7 @@ Future<(Bengle, FakeBleTransport)> _connectBengle() async {
   );
   final bengle = Bengle(transport: transport);
   await bengle.onConnect();
-  await transport.completeNativeShapeConnectRead();
+  await transport.completeStepShaperConnectRead();
   transport.writes.clear();
   return (bengle, transport);
 }
@@ -265,7 +265,7 @@ void main() {
     }
 
     test(
-      'a Bengle writes no block for a profile without native_shaping',
+      'a Bengle writes no block for a profile without step_shaper',
       () async {
         final (bengle, transport) = await _connectBengle();
 

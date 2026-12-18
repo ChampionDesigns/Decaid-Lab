@@ -46,16 +46,16 @@ const _profile = Profile(
 
 Profile _fromJsonWith({
   bool? oldDe1EmulationKey,
-  Map<String, dynamic>? nativeShaping,
+  Map<String, dynamic>? stepShaper,
 }) {
   final json =
       jsonDecode(jsonEncode(_profile.toJson())) as Map<String, dynamic>;
   if (oldDe1EmulationKey != null) json['de1_emulation'] = oldDe1EmulationKey;
-  if (nativeShaping != null) json['native_shaping'] = nativeShaping;
+  if (stepShaper != null) json['step_shaper'] = stepShaper;
   return Profile.fromJson(json);
 }
 
-Map<String, dynamic> _nativeShaping() => {
+Map<String, dynamic> _stepShaper() => {
   'version': 2,
   'pump_curve': [
     {'pressure': 1.0, 'flow': 20.0},
@@ -166,7 +166,7 @@ Future<(Bengle, FakeBleTransport)> _connectBengle([
   transport.queueOnConnectResponses(v13Model: _bengleModel);
   final bengle = Bengle(transport: transport);
   await bengle.onConnect();
-  await transport.completeNativeShapeConnectRead();
+  await transport.completeStepShaperConnectRead();
   return (bengle, transport);
 }
 
@@ -176,7 +176,7 @@ Future<(UnifiedDe1, FakeBleTransport)> _connectDe1({required int model}) async {
   final de1 = UnifiedDe1(transport: transport);
   transport.queueOnConnectResponses(v13Model: model);
   await de1.onConnect();
-  if (de1.isBengle) await transport.completeNativeShapeConnectRead();
+  if (de1.isBengle) await transport.completeStepShaperConnectRead();
   return (de1, transport);
 }
 
@@ -189,7 +189,7 @@ void main() {
         transport.writes.clear();
         final profile = _fromJsonWith(
           oldDe1EmulationKey: key,
-          nativeShaping: _nativeShaping(),
+          stepShaper: _stepShaper(),
         );
 
         await bengle.setProfile(profile);

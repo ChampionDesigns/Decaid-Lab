@@ -446,7 +446,7 @@ class FakeBleTransport extends BLETransport {
     }
   }
 
-  Future<void> completeNativeShapeConnectRead({int latchCount = 0}) async {
+  Future<void> completeStepShaperConnectRead({int latchCount = 0}) async {
     final address = MMRItem.nativeShapeLatched.address & 0xFFFFFF;
     FakeBleWrite? request() => writes
         .where(

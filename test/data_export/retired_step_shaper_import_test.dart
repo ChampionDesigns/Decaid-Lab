@@ -85,7 +85,7 @@ void main() {
       expect(result.imported, 1);
       final stored = await storage.get('profile:archived-with-retired-block');
       expect(stored!.profile.title, 'Old shaped');
-      expect(stored.profile.nativeShaping, isNull);
+      expect(stored.profile.stepShaper, isNull);
     });
 
     test('overwrite of the same stored profile keeps its id and stored '
@@ -134,10 +134,15 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     expect(workflows.currentWorkflow.id, 'wf-old');
-    expect(workflows.currentWorkflow.profile.nativeShaping, isNull);
+    expect(workflows.currentWorkflow.profile.stepShaper, isNull);
+    expect(workflows.currentWorkflow.profile.retiredStepShaperJson, isNull);
     expect(
       workflows.currentWorkflow.toJson()['profile'],
       isNot(contains('native_shaping')),
+    );
+    expect(
+      workflows.currentWorkflow.toJson()['profile'],
+      isNot(contains('step_shaper')),
     );
   });
 
@@ -169,9 +174,6 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     final row = await db.select(db.steamRecords).getSingle();
-    expect(
-      (row.workflowJson['profile'] as Map)['native_shaping'],
-      _retiredBlock,
-    );
+    expect((row.workflowJson['profile'] as Map)['step_shaper'], _retiredBlock);
   });
 }

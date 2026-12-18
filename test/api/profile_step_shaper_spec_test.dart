@@ -23,21 +23,54 @@ YamlMap _workflowPutProfile() {
 }
 
 void main() {
-  test('the PUT /workflow profile takes "native_shaping": null', () {
+  test('the PUT /workflow profile takes "step_shaper": null', () {
     final profile = _workflowPutProfile();
-    final shaping = (profile['properties'] as YamlMap)['native_shaping'];
+    final shaping = (profile['properties'] as YamlMap)['step_shaper'];
 
     expect(shaping['nullable'], isTrue);
     expect(shaping['allOf'], [
-      {r'$ref': '#/components/schemas/NativeShaping'},
+      {r'$ref': '#/components/schemas/StepShaper'},
     ]);
     expect(shaping, isNot(contains(r'$ref')));
     expect(shaping['description'], contains('`null` removes the block'));
   });
 
-  test('NativeShaping has the three new time keys at 0-5 s, default 0, '
+  test('the profile schema keeps the old key as a deprecated name of '
+      'step_shaper', () {
+    final profile = _workflowPutProfile();
+    final old = (profile['properties'] as YamlMap)['native_shaping'];
+
+    expect(old['deprecated'], isTrue);
+    expect(old['allOf'], [
+      {r'$ref': '#/components/schemas/StepShaper'},
+    ]);
+    expect(old['description'], contains('`step_shaper` wins'));
+  });
+
+  test('the machine schema keeps the old report key as a deprecated name of '
+      'stepShaper', () {
+    final machines = _schemas().values.whereType<YamlMap>().where(
+      (schema) =>
+          schema['properties'] is YamlMap &&
+          (schema['properties'] as YamlMap).containsKey('stepShaper'),
+    );
+
+    expect(machines, hasLength(1));
+    final properties = machines.single['properties'] as YamlMap;
+    expect(
+      properties['stepShaper'][r'$ref'],
+      '#/components/schemas/StepShaperReport',
+    );
+    expect(properties['nativeShaping']['deprecated'], isTrue);
+    expect(
+      properties['nativeShaping']['description'],
+      contains('`stepShaper` wins'),
+    );
+  });
+
+  test('StepShaper has the three new time keys at 0-5 s, default 0, '
       'version 2 only, and no ramp_factor', () {
-    final schema = _schemas()['NativeShaping'] as YamlMap;
+    final schema = _schemas()['StepShaper'] as YamlMap;
     final properties = schema['properties'] as YamlMap;
 
     for (final key in [

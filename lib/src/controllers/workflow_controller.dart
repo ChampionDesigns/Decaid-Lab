@@ -94,10 +94,10 @@ class WorkflowController extends ChangeNotifier {
   }
 
   static Workflow _withoutRetiredBlock(Workflow workflow) =>
-      workflow.profile.retiredNativeShapingJson == null
+      workflow.profile.retiredStepShaperJson == null
       ? workflow
       : workflow.copyWith(
-          profile: workflow.profile.copyWith(clearNativeShaping: true),
+          profile: workflow.profile.copyWith(clearStepShaper: true),
         );
 
   bool setWorkflowIfRevision(Workflow newWorkflow, int expectedRevision) {

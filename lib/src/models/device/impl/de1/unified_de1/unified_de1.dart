@@ -6,10 +6,10 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/connection/connection_timings.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_firmwaremodel.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 import 'package:reaprime/src/models/device/raw_profile_write_counter.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
@@ -52,7 +52,7 @@ part 'unified_de1.parsing.dart';
 part 'unified_de1.profile.dart';
 part 'unified_de1.firmware.dart';
 part 'unified_de1.raw.dart';
-part 'unified_de1.native_shaping.dart';
+part 'unified_de1.step_shaper.dart';
 part 'integrated_scale_capability.dart';
 part 'led_strip_capability.dart';
 part 'scale_calibration_capability.dart';
@@ -91,7 +91,7 @@ class UnifiedDe1
     implements
         De1Interface,
         CanonicalDeviceIdentity,
-        NativeShapingReporter,
+        StepShaperReporter,
         RawProfileWriteCounter,
         ManagedFirmwareUploadCapability {
   static final BleServiceIdentifier advertisingIdentifier =
@@ -102,7 +102,7 @@ class UnifiedDe1
   final Duration firmwareEraseTimeout;
   final Duration firmwareVerificationTimeout;
   final Duration calibrationTimeout;
-  final NativeShapingReadTimings nativeShapingReadTimings;
+  final StepShaperReadTimings stepShaperReadTimings;
   Future<void> _calibrationQueue = Future<void>.value();
   Future<void> _flowEstimationQueue = Future<void>.value();
 
@@ -113,7 +113,7 @@ class UnifiedDe1
     this.firmwareEraseTimeout = const Duration(seconds: 60),
     this.firmwareVerificationTimeout = const Duration(seconds: 120),
     this.calibrationTimeout = const Duration(seconds: 4),
-    this.nativeShapingReadTimings = const NativeShapingReadTimings(),
+    this.stepShaperReadTimings = const StepShaperReadTimings(),
     Duration stopRecoveryDeadline = defaultStopRecoveryDeadline,
     Stopwatch Function() newStopwatch = Stopwatch.new,
   }) : _transportIdentity = transport is CanonicalDeviceIdentity
@@ -579,17 +579,17 @@ class UnifiedDe1
   @override
   int get rawProfileWrites => _rawProfileWrites;
 
-  NativeShapingReport? _nativeShapingReport;
+  StepShaperReport? _stepShaperReport;
   int? _lastSeenLatchCount;
-  int _nativeShapingEpoch = 0;
-  bool _nativeShapingShotRunning = false;
-  int _nativeShapingLink = 0;
-  bool _nativeShapingUnanswered = false;
+  int _stepShaperEpoch = 0;
+  bool _stepShaperShotRunning = false;
+  int _stepShaperLink = 0;
+  bool _stepShaperUnanswered = false;
   int? _lastStateByteSeen;
-  StreamSubscription<ByteData>? _nativeShapingStateSubscription;
+  StreamSubscription<ByteData>? _stepShaperStateSubscription;
 
   @override
-  NativeShapingReport? get lastNativeShapingReport => _nativeShapingReport;
+  StepShaperReport? get lastStepShaperReport => _stepShaperReport;
   De1RefillKitSettings _refillKitSetting = De1RefillKitSettings.auto;
   double? _cachedFlowEstimation;
   int _cachedFlowEstimationGeneration = -1;
@@ -620,12 +620,12 @@ class UnifiedDe1
   @override
   Future<void> onConnect() async {
     await runConnectSequence();
-    startNativeShapingConnectRead();
+    startStepShaperConnectRead();
   }
 
   @protected
-  void startNativeShapingConnectRead() {
-    if (isBengle) _readNativeShapingAtConnect();
+  void startStepShaperConnectRead() {
+    if (isBengle) _readStepShaperAtConnect();
   }
 
   @protected
@@ -637,7 +637,7 @@ class UnifiedDe1
     _forgetFlowEstimation();
     try {
       await _transport.connect();
-      _watchShotStateForNativeShaping();
+      _watchShotStateForStepShaper();
 
       _currentProfile = null;
       clearEffectiveIdentity();
@@ -745,7 +745,7 @@ class UnifiedDe1
   int get appFeatureFlagWord => appFeatureFlagUserNotPresent;
 
   Future<void> onDisconnect() async {
-    _stopNativeShapingWatch();
+    _stopStepShaperWatch();
     _sessionOwner = null;
     _managedFirmwareSessionToken = null;
     _forgetFlowEstimation();
@@ -1040,7 +1040,7 @@ class UnifiedDe1
     const guard = ConnectionTimings.profileDownloadGuard;
     await Future.wait([
       Future<void>.delayed(guard),
-      if (isBengle) _readNativeShapingAfterUpload(guard),
+      if (isBengle) _readStepShaperAfterUpload(guard),
     ]);
   }
 

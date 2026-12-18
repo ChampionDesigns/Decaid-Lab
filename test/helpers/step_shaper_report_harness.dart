@@ -3,17 +3,17 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 
-import 'native_shape_machine_transport.dart';
+import 'step_shaper_machine_transport.dart';
 
 const nsEspresso = espressoStateByte;
 const nsIdle = idleStateByte;
 
-const nsTimings = NativeShapingReadTimings(
+const nsTimings = StepShaperReadTimings(
   firstReadDelay: Duration(milliseconds: 20),
   retryDelay: Duration(milliseconds: 150),
   requestTimeout: Duration(milliseconds: 100),
@@ -37,7 +37,7 @@ Map<String, dynamic> nsExample() => {
   'flow_ramp_tau': 0.0,
 };
 
-const nsExampleBlock = exampleNativeShapingBlock;
+const nsExampleBlock = exampleStepShaperBlock;
 
 const nsOtherBlock = [
   0x02, 0x01, 0x32, 0x0A, 0x32, 0x14, 0x64, //
@@ -52,7 +52,7 @@ List<int> nsImage({
   required int latch,
   int flags = 0,
   List<int> block = nsExampleBlock,
-}) => nativeShapeReportImage(
+}) => stepShaperReportImage(
   source: source,
   rule: rule,
   latch: latch,
@@ -63,17 +63,14 @@ List<int> nsImage({
 Profile nsProfile({String title = 'shaped'}) => Profile.fromJson(
   jsonDecode(File('assets/defaultProfiles/7g_basket.json').readAsStringSync())
       as Map<String, dynamic>,
-).copyWith(title: title, nativeShaping: NativeShaping.fromJson(nsExample()));
+).copyWith(title: title, stepShaper: StepShaper.fromJson(nsExample()));
 
-Future<(Bengle, NativeShapeMachineTransport)> nsConnectBengle({
+Future<(Bengle, StepShaperMachineTransport)> nsConnectBengle({
   int? connectLatch = 0,
 }) async {
-  final transport = NativeShapeMachineTransport();
+  final transport = StepShaperMachineTransport();
   addTearDown(transport.dispose);
-  final bengle = Bengle(
-    transport: transport,
-    nativeShapingReadTimings: nsTimings,
-  );
+  final bengle = Bengle(transport: transport, stepShaperReadTimings: nsTimings);
   addTearDown(bengle.onDisconnect);
   await nsConnect(bengle, transport, connectLatch: connectLatch);
   return (bengle, transport);
@@ -81,7 +78,7 @@ Future<(Bengle, NativeShapeMachineTransport)> nsConnectBengle({
 
 Future<void> nsConnect(
   Bengle bengle,
-  NativeShapeMachineTransport transport, {
+  StepShaperMachineTransport transport, {
   int? connectLatch = 0,
 }) async {
   transport.queuePaletteHydrationResponses();
@@ -114,7 +111,7 @@ Future<void> nsSettle() =>
 
 Future<void> nsUploadWithBaseline(
   Bengle bengle,
-  NativeShapeMachineTransport transport,
+  StepShaperMachineTransport transport,
   int latch, {
   String title = 'shaped',
 }) async {

@@ -741,13 +741,13 @@ and do not add the prefix to a title that already starts with it. The profile
 title and profile id never change, so `profileTitle` filters match the plain
 title and find both kinds of shot.
 
-**Step Shaper report.** A shot can carry `workflow.machine.nativeShaping`,
+**Step Shaper report.** A shot can carry `workflow.machine.stepShaper`,
 the Step Shaper settings that a Bengle reported for the shot: `source` (`cli`,
 `profile`, `cliBlockRefused`, `inactive` or `unknown`), `sourceCode`, `refusal`
 (the rule that refused the profile block, or `none`), `refusalCode`,
 `latchCount`, `settingsRounded`, `acceptsBlockV2` (the machine image accepts
 the version 2 profile block; false in a record from before Decaid read it), and
-`settings` in the `native_shaping` format
+`settings` in the `step_shaper` format
 of `doc/Profiles.md`. The app reads the report from a Bengle after the machine
 enters espresso, and once more later in the shot if the first read gives
 nothing. After a profile upload during the shot, the app reads it again, and a
@@ -769,10 +769,13 @@ latch count equals the count read before the shot (the machine did not latch
 for this shot). The app clears the report only when the next shot starts, so a
 profile upload or a raw profile write after the shot does not remove it from
 that shot's record. The report is read-only:
-`PUT /api/v1/shots/:id` ignores `workflow.machine.nativeShaping` (a full or a
+`PUT /api/v1/shots/:id` ignores `workflow.machine.stepShaper` (a full or a
 partial object, or `null`) and keeps the recorded report, so a request cannot
-change, remove or add it. The schema is `NativeShapingReport` in
-`assets/api/rest_v1.yml`.
+change, remove or add it. The schema is `StepShaperReport` in
+`assets/api/rest_v1.yml`. A record from an older version has the report under
+the old key `nativeShaping`. Decaid reads that key when `stepShaper` is absent
+(`stepShaper` wins when both are present), returns only `stepShaper`, and the
+`PUT` ignores the old key the same way.
 
 **Modification tracking.** Every shot carries `createdAt` and `updatedAt`
 (ISO-8601 UTC, always serialized with a trailing `Z`). `createdAt` is set
@@ -859,7 +862,7 @@ Profile updates use tri-state patch semantics: omitting `metadata` preserves it,
 `metadata: null` clears it, and an object replaces it. The profile itself is
 non-nullable; `profile: null` returns `400`.
 
-A profile may carry a `native_shaping` block (`doc/Profiles.md`, Step Shaper).
+A profile may carry a `step_shaper` block (`doc/Profiles.md`, Step Shaper).
 Decaid rounds each number to its wire step, checks it, and returns the rounded
 block with every key. A value that breaks a rule, for example `"flow_tau": 6`,
 returns `400`, and so does the retired key `ramp_factor`. The block is part of
@@ -909,10 +912,11 @@ would clear `targetYield` with it, so clearing is per field. A stored or returne
 keeps a nullable `targetYield`. `context.grinderRpm` is an optional non-negative integer recorded by the workflow; it is never inferred from a connected grinder observation or catalog UI increment. When a shot is stored, its workflow context (including RPM and namespaced `extras`) is detached as historical data, while `grinderId` remains only a catalog reference and linked burrs are resolved for that new shot.
 The old profile key `de1_emulation` is accepted for old clients and ignored: the request
 does not fail, and the stored workflow does not keep the key.
-`native_shaping` is one value and is never deep-merged. A complete profile replaces it:
+`step_shaper` is one value and is never deep-merged. A complete profile replaces it:
 the block it sends, or no block when it omits the key. A partial profile that sends the
-key replaces the whole block (`"native_shaping": null` removes it); a partial profile
-without the key keeps the block. A key that is absent inside a sent block takes its
+key replaces the whole block (`"step_shaper": null` removes it); a partial profile
+without the key keeps the block. The old key `native_shaping` is read the same way when
+`step_shaper` is absent; when a request sends both, `step_shaper` wins. A key that is absent inside a sent block takes its
 default (`doc/Profiles.md`, Step Shaper), not the value of the stored block. A block
 that breaks a rule returns `400`.
 Requests may wait behind machine I/O; the server does not debounce high-frequency

@@ -181,7 +181,7 @@ void main() {
       transport.queueOnConnectResponses(v13Model: 128);
       transport.queuePaletteHydrationResponses();
       await wireWith(Bengle(transport: transport));
-      await transport.completeNativeShapeConnectRead();
+      await transport.completeStepShaperConnectRead();
       addTearDown(() async {
         await controller.dispose();
         await transport.dispose();

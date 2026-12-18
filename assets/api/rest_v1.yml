@@ -2501,10 +2501,12 @@ paths:
         whole-object clear.
         The old profile key `de1_emulation` is accepted for old clients and ignored: the
         request does not fail, and the stored workflow does not keep the key.
-        `native_shaping` is one value and is never deep-merged. A complete profile replaces
+        `step_shaper` is one value and is never deep-merged. A complete profile replaces
         it: the block it sends, or no block when it omits the key. A partial profile that
-        sends the key replaces the whole block, and `"native_shaping": null` removes it; a
-        partial profile without the key keeps the block. A key that is absent inside a sent
+        sends the key replaces the whole block, and `"step_shaper": null` removes it; a
+        partial profile without the key keeps the block. The old key `native_shaping` is
+        read the same way when `step_shaper` is absent; when a request sends both keys,
+        `step_shaper` wins. The response has only `step_shaper`. A key that is absent inside a sent
         block takes its default, not the value of the stored block. A block that breaks a
         rule, or that has the retired `ramp_factor` key, returns `400`.
         The server does not debounce or combine separate requests. Machine side effects from
@@ -5341,7 +5343,7 @@ paths:
       summary: Import profiles
       description: >
         Batch import profiles from JSON array (e.g., from backup). A record
-        whose `native_shaping` block has the retired `ramp_factor` key imports
+        whose `step_shaper` block has the retired `ramp_factor` key imports
         without the block, as a stored profile loads.
       tags: [Profiles]
       requestBody:
@@ -8721,9 +8723,9 @@ components:
             and never stored, returned or sent to the machine. It is
             not part of the profile hash. The DE1 emulation switch is removed:
             the profile upload always writes 0 to the reserved shot tail byte.
-        native_shaping:
+        step_shaper:
           allOf:
-            - $ref: '#/components/schemas/NativeShaping'
+            - $ref: '#/components/schemas/StepShaper'
           nullable: true
           description: >
             Optional. The Step Shaper block of a Bengle: it holds the Step
@@ -8732,16 +8734,26 @@ components:
             (no `steps`) that does not send the key keeps the block; a
             complete profile (with `steps`) that does not send the key has no
             block. Responses never contain `null`: a profile without a block
-            has no `native_shaping` key.
+            has no `step_shaper` key.
+        native_shaping:
+          allOf:
+            - $ref: '#/components/schemas/StepShaper'
+          nullable: true
+          deprecated: true
+          description: >
+            The old name of `step_shaper`. Accepted on input from old clients,
+            old profile files and stored data, and read as `step_shaper` when
+            that key is absent. When both keys are present, `step_shaper` wins.
+            Never returned or stored.
 
-    NativeShaping:
+    StepShaper:
       type: object
       description: >
         Optional profile block with the Step Shaper settings of a Bengle:
         the Pump Curve, the flow and pressure time constants and modes, the
         pressure goal filter, and the pressure and flow ramp time constants.
         An absent or null block means no block, and the JSON then has no
-        `native_shaping` key. A key that is absent inside the block takes its
+        `step_shaper` key. A key that is absent inside the block takes its
         default. Decaid rounds each number half up to its wire step first
         (0.02 for the five time constants; 0.1 for `pressure` and `flow`),
         then checks the rounded value, and stores and returns the rounded
@@ -8844,7 +8856,7 @@ components:
         pressure_ramp_tau: 1.0
         flow_ramp_tau: 0.0
 
-    NativeShapingReport:
+    StepShaperReport:
       type: object
       description: >
         The Step Shaper settings that a Bengle reported for the shot. Decaid
@@ -8891,7 +8903,7 @@ components:
             block either way, and an image that refuses it reports refusal
             `version`. False in a record from before Decaid read this bit.
         settings:
-          $ref: '#/components/schemas/NativeShaping'
+          $ref: '#/components/schemas/StepShaper'
           description: >
             The settings that the shot ran with, in the profile block format.
             Absent when the source is `inactive` (DE1 emulation: the machine
@@ -9818,8 +9830,8 @@ components:
             so a new shot never has the key. Absent otherwise. Read-only:
             PUT /shots/{id} ignores it and keeps the recorded value.
             ShotRecord.de1Emulation mirrors it.
-        nativeShaping:
-          $ref: '#/components/schemas/NativeShapingReport'
+        stepShaper:
+          $ref: '#/components/schemas/StepShaperReport'
           description: >
             The Step Shaper report that the machine gave for the shot, taken
             by the app when it saves the shot. The app reads it from a Bengle
@@ -9834,6 +9846,14 @@ components:
             Read-only: `PUT /api/v1/shots/{id}` ignores this key and
             keeps the recorded report. A request cannot change, remove or add
             it, and a partial object is ignored as a whole.
+        nativeShaping:
+          $ref: '#/components/schemas/StepShaperReport'
+          deprecated: true
+          description: >
+            The old name of `stepShaper`. Read from stored and imported records
+            when `stepShaper` is absent; when both keys are present,
+            `stepShaper` wins. Never returned or stored. `PUT
+            /api/v1/shots/{id}` ignores it like `stepShaper`.
 
     SteamSettingsPatch:
       type: object

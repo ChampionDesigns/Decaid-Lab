@@ -24,7 +24,7 @@ class Bengle extends UnifiedDe1
     implements BengleInterface {
   Bengle({
     required super.transport,
-    super.nativeShapingReadTimings,
+    super.stepShaperReadTimings,
     this.pistonPurgeStatusPollInterval = const Duration(seconds: 30),
   });
 
@@ -129,7 +129,7 @@ class Bengle extends UnifiedDe1
     await initIntegratedScale();
     await initLedStrip();
     await startPistonPurgeMonitor();
-    startNativeShapingConnectRead();
+    startStepShaperConnectRead();
   }
 
   @override
