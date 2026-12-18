@@ -741,8 +741,8 @@ and do not add the prefix to a title that already starts with it. The profile
 title and profile id never change, so `profileTitle` filters match the plain
 title and find both kinds of shot.
 
-**Native shaping report.** A shot can carry `workflow.machine.nativeShaping`,
-the native shaping that a Bengle reported for the shot: `source` (`cli`,
+**Step Shaper report.** A shot can carry `workflow.machine.nativeShaping`,
+the Step Shaper settings that a Bengle reported for the shot: `source` (`cli`,
 `profile`, `cliBlockRefused`, `inactive` or `unknown`), `sourceCode`, `refusal`
 (the rule that refused the profile block, or `none`), `refusalCode`,
 `latchCount`, `settingsRounded`, `acceptsBlockV2` (the machine image accepts
@@ -859,7 +859,7 @@ Profile updates use tri-state patch semantics: omitting `metadata` preserves it,
 `metadata: null` clears it, and an object replaces it. The profile itself is
 non-nullable; `profile: null` returns `400`.
 
-A profile may carry a `native_shaping` block (`doc/Profiles.md`, Native Shaping).
+A profile may carry a `native_shaping` block (`doc/Profiles.md`, Step Shaper).
 Decaid rounds each number to its wire step, checks it, and returns the rounded
 block with every key. A value that breaks a rule, for example `"flow_tau": 6`,
 returns `400`, and so does the retired key `ramp_factor`. The block is part of
@@ -913,7 +913,7 @@ does not fail, and the stored workflow does not keep the key.
 the block it sends, or no block when it omits the key. A partial profile that sends the
 key replaces the whole block (`"native_shaping": null` removes it); a partial profile
 without the key keeps the block. A key that is absent inside a sent block takes its
-default (`doc/Profiles.md`, Native Shaping), not the value of the stored block. A block
+default (`doc/Profiles.md`, Step Shaper), not the value of the stored block. A block
 that breaks a rule returns `400`.
 Requests may wait behind machine I/O; the server does not debounce high-frequency
 input, so clients should throttle controls themselves. Bodies larger than 1 MiB return `413`,
