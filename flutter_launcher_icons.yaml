@@ -1,32 +1,35 @@
-# flutter pub run flutter_launcher_icons
+# dart run flutter_launcher_icons
 #
-# THE CONFIG WAS STALE UNTIL 28 AUGUST 2026 AND SAYING SO IS THE POINT. It pointed at
-# `assets/images/ben-streamlined.png` — the Streamline WAVE, inherited from that skin —
-# while the icon actually shipping in mipmap-*/ic_launcher.png was the "d" mark. The two
-# differed by a mean of 59/255, so running this generator would have silently replaced the
-# shipped icon with a leftover. The wave is deleted and this file now names what ships.
+# Two source images, one drawing:
+#   assets/images/decaid-lab-icon.png      rounded square with transparent corners and a
+#                                          drop-shadow margin; Android, macOS, Windows, web
+#   assets/images/decaid-lab-icon-ios.png  the same drawing as a full-bleed square with no
+#                                          alpha; iOS and iPadOS cut their own corners
 #
-# THE IMAGE IS USED AS-IS ON ANDROID, Ben's call: it is a rounded square with its own dark
-# backdrop, so it is the legacy icon rather than an adaptive foreground. A circular
-# launcher will crop its corners, and that is accepted rather than unnoticed.
+# Android stays a legacy launcher icon, not an adaptive one: the image carries its own
+# rounded-square shape, and an adaptive icon would let the launcher choose the shape. A
+# circular launcher crops the corners.
+#
+# There is no dark or tinted iOS variant: the light image is used everywhere.
 flutter_launcher_icons:
-  image_path: "assets/images/decide.png"
+  image_path: "assets/images/decaid-lab-icon.png"
 
   android: "launcher_icon"
   min_sdk_android: 21
 
   ios: true
-  image_path_ios: "assets/images/decide.png"
+  image_path_ios: "assets/images/decaid-lab-icon-ios.png"
   remove_alpha_channel_ios: true
 
   web:
-    image_path: "assets/images/decide.png"
+    generate: true
+    image_path: "assets/images/decaid-lab-icon.png"
 
   windows:
     generate: true
-    image_path: "assets/images/decide.png"
+    image_path: "assets/images/decaid-lab-icon.png"
     icon_size: 48
 
   macos:
     generate: true
-    image_path: "assets/images/decide.png"
+    image_path: "assets/images/decaid-lab-icon.png"

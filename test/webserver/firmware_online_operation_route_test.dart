@@ -43,6 +43,11 @@ const int _connectionGeneration = 7;
 const Duration _lifetime = Duration(minutes: 2);
 final DateTime _startedAt = DateTime.utc(2026, 4, 5, 6, 7, 8);
 
+DateTime Function() _forwardStoreClock() {
+  var reads = 0;
+  return () => _startedAt.add(Duration(seconds: reads++));
+}
+
 final class _OperationDe1 extends MockDe1 {
   @override
   MachineInfo get machineInfo => MachineInfo(
@@ -508,7 +513,10 @@ Future<_Harness> _harness({
     ),
   );
   final clock = _Clock(_startedAt);
-  final store = FirmwareActivationStore(supportRoot: supportRoot.path);
+  final store = FirmwareActivationStore(
+    supportRoot: supportRoot.path,
+    now: _forwardStoreClock(),
+  );
   var minted = 0;
   final delegate = _CountingDelegate(
     FirmwareManagedApplyService(

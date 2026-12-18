@@ -234,6 +234,13 @@ Future<void> _connect(De1Controller controller, TestDe1 machine) async {
   await controller.initSettled.firstWhere((generation) => generation != null);
 }
 
+final DateTime _storeEpoch = DateTime.utc(2026, 4, 5, 6, 7, 8);
+
+DateTime Function() _forwardStoreClock() {
+  var reads = 0;
+  return () => _storeEpoch.add(Duration(seconds: reads++));
+}
+
 void main() {
   late DeviceController devices;
   late De1Controller controller;
@@ -306,7 +313,10 @@ void main() {
     await devices.initialize();
     controller = De1Controller(controller: devices, maxPendingDeviceWrites: 3);
     supportRoot = await Directory.systemTemp.createTemp('firmware-session-');
-    store = FirmwareActivationStore(supportRoot: supportRoot.path);
+    store = FirmwareActivationStore(
+      supportRoot: supportRoot.path,
+      now: _forwardStoreClock(),
+    );
     machine = _SessionTestDe1();
     identity = _FakeIdentityReader();
     evaluator = _FakeEvaluator();

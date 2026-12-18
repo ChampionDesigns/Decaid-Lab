@@ -1,12 +1,16 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 
 class FakeTime {
   final _time = FakeAsync();
   final _realZone = Zone.current;
+  late final Clock _timerClock = _time.getClock(DateTime.utc(2000));
 
   List<FakeTimer> get pendingTimers => _time.pendingTimers;
+
+  Stopwatch newStopwatch() => _timerClock.stopwatch();
 
   T run<T>(T Function() body) => _time.run(
     (_) => runZoned(

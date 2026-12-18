@@ -13,9 +13,8 @@ class ProfileHash {
       'target_weight': profile.targetWeight,
       'target_volume': profile.targetVolume,
       'target_volume_count_start': profile.targetVolumeCountStart,
-      if (profile.de1Emulation) 'de1_emulation': true,
-      if (profile.nativeShaping != null)
-        'native_shaping': profile.nativeShaping!.toJson(),
+      if (profile.stepShaper != null)
+        'native_shaping': profile.stepShaper!.toJson(),
     };
 
     final jsonStr = _encodeJsonStable(data);

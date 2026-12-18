@@ -59,6 +59,7 @@ class PluginSourceService {
   final GithubRateLimit _rateLimit;
   final GithubCredentialProvider? credentials;
   final GitHubReleaseCache _releaseCache;
+  final DateTime Function() _now;
   final _log = Logger('PluginSourceService');
   final ValueNotifier<Future<void>?> _updateCheck = ValueNotifier(null);
   Future<RemoteUpdateReport>? _updateCheckReport;
@@ -69,7 +70,9 @@ class PluginSourceService {
     GitHubReleaseCache? releaseCache,
     Map<String, String>? canonicalBundledRepos,
     this.credentials,
-  }) : _rateLimit = rateLimit ?? GithubRateLimit(),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       _rateLimit = rateLimit ?? GithubRateLimit(),
        _releaseCache = releaseCache ?? GitHubReleaseCache(),
        _canonicalBundledRepos = canonicalBundledRepos ?? bundledPluginRepos;
 
@@ -116,7 +119,7 @@ class PluginSourceService {
       final package = resolvePluginPackage(staging);
       _requireTagMatchesManifest(release.tag, package.manifest.version);
 
-      final now = DateTime.now();
+      final now = _now();
       return _install(
         package,
         PluginSource(
@@ -152,7 +155,7 @@ class PluginSourceService {
       _extractArchive(bytes, staging);
       final package = resolvePluginPackage(staging);
 
-      final now = DateTime.now();
+      final now = _now();
       return _install(
         package,
         PluginSource(
@@ -178,10 +181,7 @@ class PluginSourceService {
       final package = resolvePluginPackage(staging);
       return _install(
         package,
-        PluginSource(
-          kind: PluginSourceKind.localZip,
-          installedAt: DateTime.now(),
-        ),
+        PluginSource(kind: PluginSourceKind.localZip, installedAt: _now()),
         approveExtensionManagement: approveExtensionManagement,
       );
     });
@@ -194,10 +194,7 @@ class PluginSourceService {
     final package = resolvePluginPackage(Directory(folderPath));
     return _install(
       package,
-      PluginSource(
-        kind: PluginSourceKind.localFolder,
-        installedAt: DateTime.now(),
-      ),
+      PluginSource(kind: PluginSourceKind.localFolder, installedAt: _now()),
       approveExtensionManagement: approveExtensionManagement,
     );
   }
@@ -247,7 +244,7 @@ class PluginSourceService {
             kind: PluginSourceKind.githubRelease,
             repo: repo,
             releaseTag: tag,
-            installedAt: DateTime.now(),
+            installedAt: _now(),
           ),
         );
         _log.info('Seeded bundled plugin source: $pluginId from $repo');
@@ -327,7 +324,7 @@ class PluginSourceService {
           _writeSource(
             manifest.id,
             source.copyWith(
-              lastChecked: DateTime.now(),
+              lastChecked: _now(),
               lastError: remoteErrorMessage(e, action: 'update the plugin'),
             ),
           );
@@ -349,7 +346,7 @@ class PluginSourceService {
     PluginManifest installed,
     PluginSource source,
   ) async {
-    final now = DateTime.now();
+    final now = _now();
 
     if (source.kind == PluginSourceKind.githubRelease) {
       final release = await fetchLatestGitHubRelease(
@@ -518,7 +515,7 @@ class PluginSourceService {
           releaseTag: release.tag,
         );
 
-        final now = DateTime.now();
+        final now = _now();
         return _install(
           package,
           PluginSource(
@@ -557,7 +554,7 @@ class PluginSourceService {
         commit: commit,
       );
 
-      final now = DateTime.now();
+      final now = _now();
       return _install(
         package,
         PluginSource(
@@ -599,7 +596,7 @@ class PluginSourceService {
           releaseTag: releaseTag,
           commit: commit,
           addedPermissions: added,
-          detectedAt: DateTime.now(),
+          detectedAt: _now(),
         ),
       ),
     );

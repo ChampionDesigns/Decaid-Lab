@@ -7,7 +7,7 @@ import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/controllers/workflow_device_sync.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/profile_hash.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
@@ -1019,123 +1019,47 @@ void main() {
     });
   });
 
-  group('PUT /api/v1/workflow — DE1 emulation from a complete profile', () {
-    Future<void> seedDe1EmulationOn() async {
-      final current = workflowController.currentWorkflow;
-      workflowController.setWorkflow(
-        current.copyWith(profile: current.profile.copyWith(de1Emulation: true)),
-      );
-      await _settleHandler(spy);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isTrue);
-    }
-
+  group('PUT /api/v1/workflow — the old de1_emulation key', () {
     Map<String, dynamic> completeProfileJson() {
-      final json = workflowController.currentWorkflow.profile
-          .copyWith(de1Emulation: false)
-          .toJson();
-      expect(json.containsKey('de1_emulation'), isFalse);
+      final json = workflowController.currentWorkflow.profile.toJson();
       expect(json.containsKey('steps'), isTrue);
       return json;
     }
 
-    Future<Map<String, dynamic>> putAndDecode(Map<String, dynamic> body) async {
-      final response = await put(body);
-      expect(response.statusCode, 200);
-      return decode(response);
+    for (final value in <Object>[true, false, 'true']) {
+      test(
+        'a complete profile with $value gives 200 and stores no key',
+        () async {
+          final response = await put({
+            'profile': {...completeProfileJson(), 'de1_emulation': value},
+          });
+
+          expect(response.statusCode, 200);
+          final body = await decode(response);
+          expect(body['profile'].containsKey('de1_emulation'), isFalse);
+          expect(
+            workflowController.currentWorkflow.profile.toJson().containsKey(
+              'de1_emulation',
+            ),
+            isFalse,
+          );
+        },
+      );
     }
 
-    test(
-      'a complete profile without the key turns DE1 emulation off',
-      () async {
-        await seedDe1EmulationOn();
-
-        final body = await putAndDecode({'profile': completeProfileJson()});
-
-        expect(body['profile'].containsKey('de1_emulation'), isFalse);
-        expect(
-          workflowController.currentWorkflow.profile.de1Emulation,
-          isFalse,
-        );
-      },
-    );
-
-    test('a complete profile with false turns DE1 emulation off', () async {
-      await seedDe1EmulationOn();
-
-      final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'de1_emulation': false},
-      });
-
-      expect(body['profile'].containsKey('de1_emulation'), isFalse);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isFalse);
-    });
-
-    test('a complete profile with true keeps DE1 emulation on', () async {
-      await seedDe1EmulationOn();
-
-      final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'de1_emulation': true},
-      });
-
-      expect(body['profile']['de1_emulation'], isTrue);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isTrue);
-    });
-
-    test('a complete profile with a non-boolean value turns it off', () async {
-      await seedDe1EmulationOn();
-
-      final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'de1_emulation': 'true'},
-      });
-
-      expect(body['profile'].containsKey('de1_emulation'), isFalse);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isFalse);
-    });
-
-    test('a refused complete profile keeps DE1 emulation', () async {
-      await seedDe1EmulationOn();
-
+    test('a partial profile with true gives 200 and stores no key', () async {
       final response = await put({
-        'profile': {...completeProfileJson(), 'steps': null},
+        'profile': {'title': 'Renamed', 'de1_emulation': true},
       });
 
-      expect(response.statusCode, 400);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isTrue);
-    });
-
-    test('a partial profile without steps keeps DE1 emulation', () async {
-      await seedDe1EmulationOn();
-
-      for (final patch in <Map<String, dynamic>>[
-        {'title': 'Renamed'},
-        {'target_weight': 40.0},
-      ]) {
-        final body = await putAndDecode({'profile': patch});
-
-        expect(body['profile']['de1_emulation'], isTrue, reason: '$patch');
-        expect(
-          workflowController.currentWorkflow.profile.de1Emulation,
-          isTrue,
-          reason: '$patch',
-        );
-      }
+      expect(response.statusCode, 200);
+      final body = await decode(response);
+      expect(body['profile'].containsKey('de1_emulation'), isFalse);
       expect(workflowController.currentWorkflow.profile.title, 'Renamed');
-      expect(workflowController.currentWorkflow.profile.targetWeight, 40.0);
-    });
-
-    test('a body without a profile keeps DE1 emulation', () async {
-      await seedDe1EmulationOn();
-
-      final body = await putAndDecode({
-        'context': {'targetDoseWeight': 19.0},
-      });
-
-      expect(body['profile']['de1_emulation'], isTrue);
-      expect(workflowController.currentWorkflow.profile.de1Emulation, isTrue);
     });
   });
 
-  group('PUT /api/v1/workflow — native_shaping is one value', () {
+  group('PUT /api/v1/workflow — step_shaper is one value', () {
     Map<String, dynamic> example() => {
       'version': 2,
       'pump_curve': [
@@ -1172,7 +1096,7 @@ void main() {
       workflowController.setWorkflow(
         current.copyWith(
           profile: current.profile.copyWith(
-            nativeShaping: NativeShaping.fromJson(storedBlock),
+            stepShaper: StepShaper.fromJson(storedBlock),
           ),
         ),
       );
@@ -1180,13 +1104,13 @@ void main() {
     }
 
     Map<String, dynamic>? storedJson() =>
-        workflowController.currentWorkflow.profile.nativeShaping?.toJson();
+        workflowController.currentWorkflow.profile.stepShaper?.toJson();
 
     Map<String, dynamic> completeProfileJson() {
       final json = workflowController.currentWorkflow.profile
-          .copyWith(clearNativeShaping: true)
+          .copyWith(clearStepShaper: true)
           .toJson();
-      expect(json.containsKey('native_shaping'), isFalse);
+      expect(json.containsKey('step_shaper'), isFalse);
       return json;
     }
 
@@ -1201,10 +1125,10 @@ void main() {
       await seedStoredBlock();
 
       final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'native_shaping': example()},
+        'profile': {...completeProfileJson(), 'step_shaper': example()},
       });
 
-      expect(body['profile']['native_shaping'], example());
+      expect(body['profile']['step_shaper'], example());
       expect(storedJson(), example());
     });
 
@@ -1213,7 +1137,7 @@ void main() {
 
       final body = await putAndDecode({'profile': completeProfileJson()});
 
-      expect(body['profile'].containsKey('native_shaping'), isFalse);
+      expect(body['profile'].containsKey('step_shaper'), isFalse);
       expect(storedJson(), isNull);
     });
 
@@ -1223,7 +1147,7 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {
+          'step_shaper': {
             'pump_curve': [
               {'pressure': 1.0, 'flow': 20.0},
             ],
@@ -1231,12 +1155,12 @@ void main() {
         },
       });
 
-      final expected = NativeShaping.fromJson({
+      final expected = StepShaper.fromJson({
         'pump_curve': [
           {'pressure': 1.0, 'flow': 20.0},
         ],
       }).toJson();
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
       expect(storedJson()!['pump_curve'], hasLength(1));
     });
@@ -1245,10 +1169,10 @@ void main() {
       await seedStoredBlock();
 
       final body = await putAndDecode({
-        'profile': {'native_shaping': null},
+        'profile': {'step_shaper': null},
       });
 
-      expect(body['profile'].containsKey('native_shaping'), isFalse);
+      expect(body['profile'].containsKey('step_shaper'), isFalse);
       expect(storedJson(), isNull);
     });
 
@@ -1260,7 +1184,7 @@ void main() {
         'profile': {'title': 'Renamed'},
       });
 
-      expect(body['profile']['native_shaping'], before);
+      expect(body['profile']['step_shaper'], before);
       expect(storedJson(), before);
       expect(workflowController.currentWorkflow.profile.title, 'Renamed');
     });
@@ -1273,7 +1197,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'flow_tau': 6},
+            'step_shaper': {...example(), 'flow_tau': 6},
           },
         });
 
@@ -1290,12 +1214,12 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'flow_tau': 1.0},
+          'step_shaper': {'flow_tau': 1.0},
         },
       });
 
-      final defaults = NativeShaping.fromJson(const {});
-      final block = body['profile']['native_shaping'] as Map<String, dynamic>;
+      final defaults = StepShaper.fromJson(const {});
+      final block = body['profile']['step_shaper'] as Map<String, dynamic>;
       expect(block['flow_tau'], 1.0);
       expect(block['pressure_tau'], defaults.pressureTau);
       expect(block['pressure_tau'], isNot(2.0));
@@ -1313,15 +1237,15 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'pressure_filter_tau': 0.5},
+          'step_shaper': {'pressure_filter_tau': 0.5},
         },
       });
 
       final expected = {
-        ...NativeShaping.fromJson(const {}).toJson(),
+        ...StepShaper.fromJson(const {}).toJson(),
         'pressure_filter_tau': 0.5,
       };
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
       expect(storedJson()!['pressure_ramp_tau'], 0.0);
       expect(storedJson()!['flow_ramp_tau'], 0.0);
@@ -1333,16 +1257,16 @@ void main() {
 
       final body = await putAndDecode({
         'profile': {
-          'native_shaping': {'pressure_ramp_tau': 0.51, 'flow_ramp_tau': 2},
+          'step_shaper': {'pressure_ramp_tau': 0.51, 'flow_ramp_tau': 2},
         },
       });
 
       final expected = {
-        ...NativeShaping.fromJson(const {}).toJson(),
+        ...StepShaper.fromJson(const {}).toJson(),
         'pressure_ramp_tau': 0.52,
         'flow_ramp_tau': 2.0,
       };
-      expect(body['profile']['native_shaping'], expected);
+      expect(body['profile']['step_shaper'], expected);
       expect(storedJson(), expected);
     });
 
@@ -1353,7 +1277,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), field: 5.02},
+            'step_shaper': {...example(), field: 5.02},
           },
         });
 
@@ -1371,7 +1295,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'ramp_factor': 1.0},
+            'step_shaper': {...example(), 'ramp_factor': 1.0},
           },
         });
 
@@ -1389,7 +1313,7 @@ void main() {
 
         final response = await put({
           'profile': {
-            'native_shaping': {...example(), 'pressure_filter_tau': 6},
+            'step_shaper': {...example(), 'pressure_filter_tau': 6},
           },
         });
 
@@ -1404,7 +1328,7 @@ void main() {
       workflowController.setWorkflow(
         workflowController.currentWorkflow.copyWith(
           profile: workflowController.currentWorkflow.profile.copyWith(
-            nativeShaping: NativeShaping.fromJson({
+            stepShaper: StepShaper.fromJson({
               ...storedBlock,
               'pressure_filter_tau': 1.0,
             }),
@@ -1415,19 +1339,106 @@ void main() {
       expect(storedJson()!['pressure_filter_tau'], 1.0);
 
       final body = await putAndDecode({
-        'profile': {...completeProfileJson(), 'native_shaping': example()},
+        'profile': {...completeProfileJson(), 'step_shaper': example()},
       });
 
-      expect(body['profile']['native_shaping']['pressure_filter_tau'], 0.0);
+      expect(body['profile']['step_shaper']['pressure_filter_tau'], 0.0);
       expect(storedJson(), example());
       expect(
         workflowController
             .currentWorkflow
             .profile
-            .nativeShaping!
+            .stepShaper!
             .pressureFilterTau,
         0.0,
       );
+    });
+
+    group('the old key', () {
+      const oldKey = 'native_shaping';
+      const newKey = 'step_shaper';
+
+      void expectOnlyNewKey(Map<String, dynamic> body, Object? block) {
+        final profile = body['profile'] as Map<String, dynamic>;
+        expect(profile[newKey], block);
+        expect(profile.containsKey(oldKey), isFalse);
+      }
+
+      test('a complete profile with the old key gives the new block and '
+          'answers with only the new key', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {...completeProfileJson(), oldKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile with the old key replaces the whole '
+          'block', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile with the old key null removes the '
+          'block', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: null},
+        });
+
+        expect(body['profile'].containsKey(newKey), isFalse);
+        expect(body['profile'].containsKey(oldKey), isFalse);
+        expect(storedJson(), isNull);
+      });
+
+      test('the new key wins when a request has both keys', () async {
+        await seedStoredBlock();
+
+        final body = await putAndDecode({
+          'profile': {oldKey: storedBlock, newKey: example()},
+        });
+
+        expectOnlyNewKey(body, example());
+        expect(storedJson(), example());
+      });
+
+      test('a partial profile without a key keeps the block and answers with '
+          'only the new key', () async {
+        await seedStoredBlock();
+        final before = storedJson();
+
+        final body = await putAndDecode({
+          'profile': {'title': 'Renamed'},
+        });
+
+        expectOnlyNewKey(body, before);
+        expect(storedJson(), before);
+      });
+
+      test('a block under the old key that breaks a rule gives 400 and keeps '
+          'the stored block', () async {
+        await seedStoredBlock();
+        final before = storedJson();
+
+        final response = await put({
+          'profile': {
+            oldKey: {...example(), 'flow_tau': 6},
+          },
+        });
+
+        expect(response.statusCode, 400);
+        expect(storedJson(), before);
+      });
     });
   });
 

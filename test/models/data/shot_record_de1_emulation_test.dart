@@ -22,7 +22,7 @@ ShotRecord _shot({WorkflowMachine? machine, Profile? profile}) => ShotRecord(
   workflow: Workflow(
     id: 'workflow-1',
     name: 'Workflow',
-    profile: profile ?? _bundledProfile().copyWith(de1Emulation: true),
+    profile: profile ?? _bundledProfile(),
     steamSettings: SteamSettings.defaults(),
     hotWaterData: HotWaterData.defaults(),
     rinseData: RinseData.defaults(),
@@ -184,7 +184,7 @@ void main() {
 
   group('profile identity after an emulated shot', () {
     test('profile title and profile id do not change', () {
-      final profile = _bundledProfile().copyWith(de1Emulation: true);
+      final profile = _bundledProfile();
       final before = ProfileHash.calculateProfileHash(profile);
       final shot = _shot(machine: _emulated, profile: profile);
 
@@ -194,6 +194,26 @@ void main() {
       final parsed = ShotRecord.fromRecordedJson(_roundTrip(shot.toJson()));
       expect(parsed.workflow.profile.title, '7g basket');
       expect(ProfileHash.calculateProfileHash(parsed.workflow.profile), before);
+    });
+
+    test('an old shot with the profile key de1_emulation true reads the '
+        'flag from the machine and drops the profile key', () {
+      final json = _roundTrip(_shot(machine: _emulated).toJson());
+      (json['workflow']['profile'] as Map<String, dynamic>)['de1_emulation'] =
+          true;
+
+      final parsed = ShotRecord.fromRecordedJson(json);
+
+      expect(parsed.de1Emulation, isTrue);
+      expect(parsed.displayProfileTitle, 'B-DE1 · 7g basket');
+      expect(
+        parsed.toJson()['workflow']['profile'].containsKey('de1_emulation'),
+        isFalse,
+      );
+      expect(
+        ProfileHash.calculateProfileHash(parsed.workflow.profile),
+        ProfileHash.calculateProfileHash(_bundledProfile()),
+      );
     });
 
     test('the stored profileTitle column keeps the plain title', () {

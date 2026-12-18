@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/models/data/json_utils.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/workflow.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/webserver/json_patch.dart';
@@ -154,27 +155,7 @@ class WorkflowHandler {
     }
   }
 
-  Map<String, dynamic> _takeDe1EmulationFromCompleteProfile(
-    Map<String, dynamic> resultJson,
-    Map<String, dynamic> merge,
-  ) {
-    final updateProfile = merge['profile'];
-    final mergedProfile = resultJson['profile'];
-    if (updateProfile is! Map<String, dynamic> ||
-        !updateProfile.containsKey('steps') ||
-        mergedProfile is! Map<String, dynamic>) {
-      return resultJson;
-    }
-    return {
-      ...resultJson,
-      'profile': {
-        ...mergedProfile,
-        'de1_emulation': updateProfile['de1_emulation'] == true,
-      },
-    };
-  }
-
-  Map<String, dynamic> _takeNativeShapingAsOneValue(
+  Map<String, dynamic> _takeStepShaperAsOneValue(
     Map<String, dynamic> resultJson,
     Map<String, dynamic> merge,
   ) {
@@ -184,14 +165,16 @@ class WorkflowHandler {
         mergedProfile is! Map<String, dynamic>) {
       return resultJson;
     }
-    final hasKey = updateProfile.containsKey('native_shaping');
+    final hasKey = StepShaper.hasProfileKey(updateProfile);
     if (!hasKey && !updateProfile.containsKey('steps')) return resultJson;
-    final block = updateProfile['native_shaping'];
+    final block = StepShaper.profileBlockIn(updateProfile);
     return {
       ...resultJson,
       'profile': {
-        ...Map.of(mergedProfile)..remove('native_shaping'),
-        'native_shaping': ?block,
+        ...Map.of(mergedProfile)
+          ..remove(StepShaper.profileKey)
+          ..remove(StepShaper.legacyProfileKey),
+        StepShaper.profileKey: ?block,
       },
     };
   }
@@ -220,11 +203,8 @@ class WorkflowHandler {
         final oldWorkflow = _controller.currentWorkflow;
         final revision = _controller.revision;
         final currentJson = oldWorkflow.toJson();
-        final resultJson = _takeNativeShapingAsOneValue(
-          _takeDe1EmulationFromCompleteProfile(
-            deepMergeJson(currentJson, merge),
-            merge,
-          ),
+        final resultJson = _takeStepShaperAsOneValue(
+          deepMergeJson(currentJson, merge),
           merge,
         );
         final updatedWorkflow = Workflow.fromJson(resultJson);

@@ -902,7 +902,7 @@ class De1Controller {
     if (message.requestsStop) _supersedeQueuedStateRequests();
     final admission = _admission;
     if (admission == null) {
-      device.sendRawMessage(message);
+      await device.sendRawMessage(message);
       return;
     }
     final result = admission.tryAcquireHostOperation(

@@ -107,6 +107,8 @@ Standard stream subscription `cancel()` futures also never complete under `fakeA
 ### fakeAsync + wall clock
 `fakeAsync` virtualizes timers but code that reads `DateTime.now()` still sees real time. When watchdog/throttle logic combines timers and wall-clock comparisons, make both controllable: inject `DateTime Function() now` at the device boundary, defaulting to `clock.now` (`package:clock` is fake_async-aware, and identical to `DateTime.now` outside a fake zone). Then `fakeAsync` tests get deterministic liveness/watchdog coverage with production durations, no manual clock bookkeeping.
 
+`clock.now` and `clock.stopwatch()` follow the wall clock in production, so a wall-clock step moves any bound built on them. Measure a deadline or a grace period with an injected `Stopwatch Function()` that defaults to `Stopwatch.new` (monotonic); fake-time tests pass `FakeTime.newStopwatch`, which reads the fake timer clock (`UnifiedDe1`, `UnifiedDe1Transport` and `UniversalBleTransport` take `newStopwatch`). `stop_deadline_wall_clock_step_test.dart` steps the wall clock with `withClock` to prove it.
+
 ### New explicit waits: diff-aware CI check
 
 `Analyze / test` rejects added/edited `Future.delayed` (including generic and

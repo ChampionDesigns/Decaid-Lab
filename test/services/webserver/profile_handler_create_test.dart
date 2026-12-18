@@ -124,9 +124,9 @@ void main() {
       expect(profile['title'], equals('Imported profile'));
     });
 
-    test('stores native_shaping rounded to its wire steps', () async {
+    test('stores step_shaper rounded to its wire steps', () async {
       final body = profileWithoutMetadata()
-        ..['native_shaping'] = {
+        ..['step_shaper'] = {
           'pump_curve': [
             {'pressure': 2.96, 'flow': 12.04},
           ],
@@ -139,7 +139,7 @@ void main() {
       final record =
           jsonDecode(await response.readAsString()) as Map<String, dynamic>;
       final profile = record['profile'] as Map<String, dynamic>;
-      expect(profile['native_shaping'], {
+      expect(profile['step_shaper'], {
         'version': 2,
         'pump_curve': [
           {'pressure': 3.0, 'flow': 12.0},
@@ -154,9 +154,9 @@ void main() {
       });
     });
 
-    test('returns 400 when native_shaping has ramp_factor', () async {
+    test('returns 400 when step_shaper has ramp_factor', () async {
       final body = profileWithoutMetadata()
-        ..['native_shaping'] = {'flow_tau': 0.5, 'ramp_factor': 1.0};
+        ..['step_shaper'] = {'flow_tau': 0.5, 'ramp_factor': 1.0};
 
       final response = await postProfile({'profile': body});
 
@@ -164,9 +164,8 @@ void main() {
       expect(await response.readAsString(), contains('ramp_factor'));
     });
 
-    test('returns 400 when native_shaping breaks a rule', () async {
-      final body = profileWithoutMetadata()
-        ..['native_shaping'] = {'flow_tau': 6};
+    test('returns 400 when step_shaper breaks a rule', () async {
+      final body = profileWithoutMetadata()..['step_shaper'] = {'flow_tau': 6};
 
       final response = await postProfile({'profile': body});
 

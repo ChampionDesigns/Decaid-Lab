@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
+import 'package:reaprime/src/models/device/transport/ble_operation_cancelled_exception.dart';
+import 'package:reaprime/src/models/device/transport/ble_timeout_exception.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/plugins/plugin_ble_session.dart';
 import 'package:reaprime/src/services/ble/universal_ble_transport.dart';
@@ -617,6 +619,89 @@ void main() {
         );
       },
     );
+  });
+
+  group('a cancelled write carries the queue recovery', () {
+    Future<Object> cancelledWrite(int value) => transport
+        .write(
+          _serviceUuid,
+          _charUuid,
+          Uint8List.fromList([value]),
+          timeout: const Duration(seconds: 5),
+        )
+        .then<Object>(
+          (_) => fail('the write was not cancelled'),
+          onError: (Object e) => e,
+        );
+
+    test('a queue fault cancellation settles when the native write '
+        'resolves', () async {
+      platform.hangWrites = true;
+      platform.writeBlocker = Completer<void>();
+      final active = timedOutWrite();
+      final pending = cancelledWrite(2);
+      await active;
+
+      final error = await pending;
+      expect(error, isA<BleOperationCancelledException>());
+      expect(error, isA<UniversalBleException>());
+      expect(
+        (error as UniversalBleException).code,
+        UniversalBleErrorCode.operationCancelled,
+      );
+      final cancelled = error as BleOperationCancelledException;
+      expect(cancelled.linkRecoveryRequired, isFalse);
+      var settled = false;
+      unawaited(cancelled.recovery.then((_) => settled = true));
+      await pump(20);
+      expect(settled, isFalse);
+
+      platform.writeBlocker!.complete();
+      await cancelled.recovery.timeout(const Duration(seconds: 1));
+      platform.hangWrites = false;
+      await transport.write(_serviceUuid, _charUuid, Uint8List.fromList([3]));
+      expect(platform.writeCalls, 2);
+    });
+
+    test('a GATT error cancels the writes behind it for a link '
+        'recovery', () async {
+      platform.writeError = UniversalBleException(
+        code: UniversalBleErrorCode.gattError,
+        message: 'simulated GATT 133',
+      );
+      final first = cancelledWrite(1);
+      final second = cancelledWrite(2);
+      final third = cancelledWrite(3);
+
+      expect(await first, isA<BleTimeoutException>());
+      await second;
+      final error = await third;
+      expect(error, isA<BleOperationCancelledException>());
+      expect(
+        (error as BleOperationCancelledException).linkRecoveryRequired,
+        isTrue,
+      );
+    });
+
+    test('a stuck queue whose disconnect fails still settles the '
+        'recovery', () async {
+      platform.hangWrites = true;
+      platform.emitDisconnectEvent = false;
+      final active = timedOutWrite();
+      final pending = cancelledWrite(2);
+      await active;
+      final error = await pending as BleOperationCancelledException;
+
+      await error.recovery.timeout(const Duration(seconds: 4));
+      expect(
+        UniversalBle.getQueueDiagnostics(deviceId).state,
+        QueueDiagnosticsState.faulted,
+      );
+      expect(
+        observedStates,
+        isNot(contains(device.ConnectionState.disconnected)),
+      );
+    });
   });
 
   group('stale disconnect vs queued GATT work', () {

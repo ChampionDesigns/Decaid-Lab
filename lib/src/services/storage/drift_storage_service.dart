@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:reaprime/src/models/data/shot_record.dart' as domain;
 import 'package:reaprime/src/models/data/steam_record.dart' as domain_steam;
 import 'package:reaprime/src/models/data/workflow.dart' as domain_wf;
@@ -14,7 +15,7 @@ class DriftStorageService implements StorageService {
 
   @override
   Future<void> storeShot(domain.ShotRecord record) {
-    final now = DateTime.now().toUtc();
+    final now = clock.now().toUtc();
     return _db.shotDao.insertShot(
       ShotMapper.toCompanion(
         record.copyWith(

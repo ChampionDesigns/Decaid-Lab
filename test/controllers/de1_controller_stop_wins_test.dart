@@ -87,7 +87,7 @@ void main() {
     await deviceController.initialize();
     controller = De1Controller(controller: deviceController);
     await controller.connectToDe1(bengle);
-    await transport.completeNativeShapeConnectRead();
+    await transport.completeStepShaperConnectRead();
     addTearDown(bengle.onDisconnect);
     transport.writes.clear();
   });

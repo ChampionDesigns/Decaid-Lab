@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:equatable/equatable.dart';
 import 'package:logging/logging.dart';
 
-import 'native_shaping.dart';
+import 'step_shaper.dart';
 import 'utils.dart';
 
 @immutable
@@ -17,9 +17,8 @@ class Profile extends Equatable {
   final double? targetWeight;
   final int targetVolumeCountStart;
   final double tankTemperature;
-  final bool de1Emulation;
-  final NativeShaping? nativeShaping;
-  final Map<String, dynamic>? retiredNativeShapingJson;
+  final StepShaper? stepShaper;
+  final Map<String, dynamic>? retiredStepShaperJson;
 
   const Profile({
     required this.version,
@@ -32,9 +31,8 @@ class Profile extends Equatable {
     this.targetWeight,
     required this.targetVolumeCountStart,
     required this.tankTemperature,
-    this.de1Emulation = false,
-    this.nativeShaping,
-    this.retiredNativeShapingJson,
+    this.stepShaper,
+    this.retiredStepShaperJson,
   });
 
   @override
@@ -49,9 +47,8 @@ class Profile extends Equatable {
     targetWeight,
     targetVolumeCountStart,
     tankTemperature,
-    de1Emulation,
-    nativeShaping,
-    retiredNativeShapingJson,
+    stepShaper,
+    retiredStepShaperJson,
   ];
 
   static const unknownTitle = 'Unknown profile';
@@ -86,7 +83,7 @@ class Profile extends Equatable {
         throw ArgumentError('Profile must have "target_volume_count_start"');
       }
     }
-    final rawBlock = json['native_shaping'];
+    final rawBlock = StepShaper.profileBlockIn(json);
     final retired = mode != _BlockMode.strict && _isRetiredBlock(rawBlock);
     if (retired && mode == _BlockMode.drop) _logDroppedBlock(title);
     return Profile(
@@ -109,9 +106,8 @@ class Profile extends Equatable {
         'target_volume_count_start',
       ),
       tankTemperature: _requireFiniteProfileNumber(json, 'tank_temperature'),
-      de1Emulation: json['de1_emulation'] == true,
-      nativeShaping: retired ? null : _parseNativeShaping(rawBlock),
-      retiredNativeShapingJson: retired && mode == _BlockMode.keep
+      stepShaper: retired ? null : _parseStepShaper(rawBlock),
+      retiredStepShaperJson: retired && mode == _BlockMode.keep
           ? Map<String, dynamic>.from(rawBlock as Map)
           : null,
     );
@@ -129,11 +125,10 @@ class Profile extends Equatable {
       'target_weight': targetWeight,
       'target_volume_count_start': targetVolumeCountStart,
       'tank_temperature': tankTemperature,
-      if (de1Emulation) 'de1_emulation': true,
-      if (nativeShaping != null)
-        'native_shaping': nativeShaping!.toJson()
-      else if (retiredNativeShapingJson != null)
-        'native_shaping': retiredNativeShapingJson,
+      if (stepShaper != null)
+        StepShaper.profileKey: stepShaper!.toJson()
+      else if (retiredStepShaperJson != null)
+        StepShaper.profileKey: retiredStepShaperJson,
     };
   }
 
@@ -148,9 +143,8 @@ class Profile extends Equatable {
     double? targetWeight,
     int? targetVolumeCountStart,
     double? tankTemperature,
-    bool? de1Emulation,
-    NativeShaping? nativeShaping,
-    bool clearNativeShaping = false,
+    StepShaper? stepShaper,
+    bool clearStepShaper = false,
   }) {
     return Profile(
       version: version ?? this.version,
@@ -164,26 +158,12 @@ class Profile extends Equatable {
       targetVolumeCountStart:
           targetVolumeCountStart ?? this.targetVolumeCountStart,
       tankTemperature: tankTemperature ?? this.tankTemperature,
-      de1Emulation: de1Emulation ?? this.de1Emulation,
-      nativeShaping: clearNativeShaping
+      stepShaper: clearStepShaper ? null : stepShaper ?? this.stepShaper,
+      retiredStepShaperJson: clearStepShaper || stepShaper != null
           ? null
-          : nativeShaping ?? this.nativeShaping,
-      retiredNativeShapingJson: clearNativeShaping || nativeShaping != null
-          ? null
-          : retiredNativeShapingJson,
+          : retiredStepShaperJson,
     );
   }
-
-  bool usesDe1Emulation({required bool machineSupported}) =>
-      de1Emulation && machineSupported && de1EmulationAllowedBySteps;
-
-  bool get de1EmulationAllowedBySteps => steps.every(_runsAsDe1Step);
-
-  static const _de1Transitions = {TransitionType.fast, TransitionType.smooth};
-
-  static bool _runsAsDe1Step(ProfileStep step) =>
-      (step is ProfileStepPressure || step is ProfileStepFlow) &&
-      _de1Transitions.contains(step.transition);
 
   Profile adjustTemperature(double offset) {
     return copyWith(
@@ -218,22 +198,22 @@ final _profileLog = Logger('Profile');
 enum _BlockMode { strict, drop, keep }
 
 bool _isRetiredBlock(Object? raw) =>
-    raw is Map && NativeShaping.hasRetiredKey(raw);
+    raw is Map && StepShaper.hasRetiredKey(raw);
 
 void _logDroppedBlock(String? title) {
   _profileLog.warning(
-    'Profile "${title ?? Profile.unknownTitle}": the stored native_shaping '
-    'block has "${NativeShaping.retiredKey}", a retired format; the profile '
+    'Profile "${title ?? Profile.unknownTitle}": the stored Step Shaper '
+    'block has "${StepShaper.retiredKey}", a retired format; the profile '
     'loads without the block',
   );
 }
 
-NativeShaping? _parseNativeShaping(Object? raw) {
+StepShaper? _parseStepShaper(Object? raw) {
   if (raw == null) return null;
   if (raw is! Map) {
-    throw ArgumentError('Profile "native_shaping" must be an object');
+    throw ArgumentError('Profile "${StepShaper.profileKey}" must be an object');
   }
-  return NativeShaping.fromJson(Map<String, dynamic>.from(raw));
+  return StepShaper.fromJson(Map<String, dynamic>.from(raw));
 }
 
 double _requireLimiterNumber(Map<String, dynamic> json, String field) {

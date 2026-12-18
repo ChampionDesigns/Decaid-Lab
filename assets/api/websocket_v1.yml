@@ -150,6 +150,21 @@ channels:
       pump is not sent, and gets no write receipt, when an idle (0x02) or
       sleep (0x00) request, raw or REST, was made after it and before it went
       out or before its retry after a link recovery.
+      A raw idle (0x02) or sleep (0x00) write that a BLE queue recovery
+      cancels before it is sent is sent again after the recovery, unless a
+      newer state request stands. When the recovery does not end within 10
+      seconds of the failure, the write is not sent later and fails. A raw
+      idle or sleep write whose own BLE write times out is sent again after
+      the BLE link recovery. When that recovery does not end within 10
+      seconds of the timeout, the write fails with the BleTimeoutException
+      text, and it is still sent again after the recovery, unless a newer
+      state request stands. Only the log records the result of that late
+      resend. A raw
+      idle or sleep write that fails gets
+      one MachineRawError frame with the failure text and no write receipt,
+      and the socket stays open: for example when the link is gone after the
+      recovery, or when a newer state request stands. Other raw reads and
+      writes that fail are only logged, as before.
     address: ws/v1/machine/raw
     messages:
       machineRawMessage:
@@ -745,14 +760,22 @@ components:
           type: string
     MachineRawError:
       type: object
-      description: Error returned when a raw command is sent while no machine is connected.
+      description: >
+        Error returned when a raw command cannot be delivered. `No machine
+        connected` is sent when no machine is attached. A raw idle (0x02) or
+        sleep (0x00) write that fails sends the failure text, for example
+        `DeviceNotConnectedException: machine not connected` when the link is
+        gone after a BLE recovery, or
+        `De1WriteSupersededException: requestedState 0x02 write was superseded`
+        when a newer state request stands.
       required:
         - error
       properties:
         error:
           type: string
-          enum:
+          examples:
             - No machine connected
+            - 'DeviceNotConnectedException: machine not connected'
     AppUpdateState:
       type: object
       description: Snapshot of the app-update state machine.

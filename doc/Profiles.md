@@ -137,28 +137,32 @@ can brew from.
 
 #### DE1 Emulation
 
-`de1_emulation` is an optional profile-level boolean, default `false`. It asks a
-Bengle to run the profile as a DE1 would. Only the JSON value `true` turns it on;
-a missing key or any other value reads as `false`. `toJson` writes the key only
-when it is `true`, so the JSON of existing profiles does not change. Profiles
-imported from de1app TCL files and v2 JSON without the key load with it off.
+The per-profile DE1 emulation switch is removed. A profile, a REST request or an
+imported file can still carry the old key `de1_emulation` with any value. Decaid
+accepts it, ignores it and does not store it, so `toJson` never writes it.
+Decaid always writes `0` in byte 3 of the shot tail frame, and it writes the
+Step Shaper block of every profile that has one.
 
-The flag travels with the profile to every machine. Decaid writes `1` in byte 3
-of the shot tail frame only when all of these are true:
+The old key is not part of the profile hash. A stored profile that had
+`de1_emulation: true` keeps its stored ID. An update that does not change the
+execution content, such as a rename, keeps that ID and updates the record in
+place, also when a plain copy of the same content exists. An update that
+changes the content gives the new hash, as for every profile. A profile
+without the key, or with `false`, keeps its ID.
 
-- The connected machine is a Bengle. A DE1 always gets `0`.
-- The profile has `de1_emulation` on.
-- Every step is a pressure or flow step with a `fast` or `smooth` transition. A
-  Power step, a Lever step or a `hold` transition gives `0`.
+#### Step Shaper
 
-The stored flag does not change when the steps block it. Only the byte that
-Decaid sends changes.
-
-#### Native Shaping
-
-`native_shaping` is an optional profile-level block with the native shaping
-settings of a Bengle. An absent or `null` block means no block, and `toJson`
+The profile key `step_shaper` is an optional profile-level block that holds
+the Step Shaper settings of a Bengle. Its key `pump_curve` holds the Pump Curve.
+An absent or `null` block means no block, and `toJson`
 then writes no key. Every machine parses and stores the block.
+
+Older versions of Decaid used the key `native_shaping`. Every profile read
+(a stored profile, a profile file, a backup, a REST request, a shot or steam
+record) reads the old key when `step_shaper` is absent. When both keys are
+present, `step_shaper` wins. `toJson` writes only `step_shaper`. A stored row
+keeps the old key until a content edit writes the profile again; it still loads
+the block.
 
 | Key | Type | Unit | Range | Step | Default |
 |---|---|---|---|---|---|
@@ -172,7 +176,7 @@ then writes no key. Every machine parses and stores the block.
 | `pressure_ramp_tau` | number | s | 0-5 | 0.02 | 0 |
 | `flow_ramp_tau` | number | s | 0-5 | 0.02 | 0 |
 
-The curve starts at a fixed point of 0 bar and 20 mL/s, which is not in the
+The Pump Curve starts at a fixed point of 0 bar and 20 mL/s, which is not in the
 array. A key that is absent inside the block takes its default.
 
 `pressure_filter_tau` is the time constant of a second filter on the native
@@ -191,7 +195,7 @@ block and the report `settings` read with no decoded settings, but an edit of
 the record (for example its notes) writes them back unchanged. When a recorded
 workflow becomes the current workflow (repeat a shot), it loses the block.
 
-`NativeShaping.fromJson` rounds each number half up to its wire step first
+`StepShaper.fromJson` rounds each number half up to its wire step first
 (a decimal half step such as `0.29` s rounds up to `0.30` s),
 then checks the rounded value. So the stored value is the value the machine
 runs, and two blocks that round to the same bytes are equal. A PUT
@@ -204,7 +208,7 @@ an absent key give the same block, the same JSON and the same profile hash.
 Example:
 
 ```json
-"native_shaping": {
+"step_shaper": {
   "version": 2,
   "pump_curve": [
     {"pressure": 1.0, "flow": 20.0}, {"pressure": 3.0, "flow": 12.0},
@@ -226,15 +230,16 @@ after the extension frames and before the tail. Byte 0 is the version, byte 1
 the modes and the point count, byte 2 `flow_tau`, byte 3 `pressure_tau`, byte 4
 `pressure_ramp_tau`, bytes 5-20 the points, byte 21 `pressure_filter_tau`, byte
 22 `flow_ramp_tau`, and bytes 23-27 are 0. Each time constant is a U8 at
-0.02 s. Each write is the slot index and 7 block bytes. The upload skips the block on a DE1, with DE1
-emulation on (the tail byte that `de1_emulation` sets is 1), and for a profile
-without the block. The upload never refuses a profile because of the block. A
+0.02 s. Each write is the slot index and 7 block bytes. The upload skips the block on a DE1 and for a
+profile without the block. The upload never refuses a profile because of the block. A
 header write clears all slots, so a profile without the block runs the
 machine's own settings.
 
 A shot records what the machine reported that it ran in
-`workflow.machine.nativeShaping` (see `doc/Api.md`, Shots). Decaid reads the
-machine's native shaping report (MMR `NativeShapeLatched`, 32 bytes) after the
+`workflow.machine.stepShaper` (see `doc/Api.md`, Shots). A record from an older
+version has the report under `nativeShaping`; Decaid reads that key when
+`stepShaper` is absent and writes only `stepShaper`. Decaid reads the
+machine's Step Shaper report (MMR `NativeShapeLatched`, 32 bytes) after the
 machine enters espresso. Bytes 4-31 hold the latched version 2 block. A block
 with another version gives a report with no settings. The read takes bytes 0-15 and 16-31, then bytes 0-15
 again; the latch count (byte 2) of the first and the last read must agree, or
@@ -264,8 +269,7 @@ Profiles use three SHA-256 hashes:
 **1. Profile Hash (Primary ID)**
 - Calculated from execution-relevant fields:
   - `beverage_type`, `steps`, `tank_temperature`, `target_weight`, `target_volume`, `target_volume_count_start`, `version`
-  - `de1_emulation`, only when it is `true`, so a profile without the flag keeps the hash it had before the field existed
-  - `native_shaping`, only when present, so a profile without the block keeps its hash and a change to the block makes a new ID
+  - the Step Shaper block, only when present, so a profile without the block keeps its hash and a change to the block makes a new ID. The hash input keeps the old key name `native_shaping` for the block, so a saved profile keeps its ID after the rename of the profile key to `step_shaper`
 - Format: `profile:<first_20_chars_of_hash>`
 - Example: `profile:a3f2c8b4d1e6f9a21c7d`
 - Used as the profile record's unique ID
@@ -484,7 +488,7 @@ Content-Type: application/json
 ```
 
 Batch import from backup. Skips profiles that already exist. A record whose
-`native_shaping` block has the retired `ramp_factor` key imports without the
+`step_shaper` block has the retired `ramp_factor` key imports without the
 block, as a stored profile loads. The backup restore does the same for the
 profiles and the workflow; shot and steam records keep such a block as
 recorded. A restore that overwrites a profile with the same content keeps the
@@ -556,8 +560,7 @@ curl -X POST http://localhost:8080/api/v1/profiles \
       "author": "Jane Doe",
       "beverage_type": "espresso",
       "steps": [...],
-      "tank_temperature": 93,
-      "de1_emulation": true
+      "tank_temperature": 93
     }
   }'
 ```

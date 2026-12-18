@@ -1,9 +1,10 @@
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+
+import 'mock_de1_fake_time.dart';
 
 Profile _gentleAndSweet() => Profile(
   version: '2',
@@ -69,37 +70,8 @@ Profile _gentleAndSweet() => Profile(
   ],
 );
 
-void _fakeTimeTest(String description, Future<void> Function() body) {
-  test(description, () => _runInFakeTime(body));
-}
-
-Future<void> _runInFakeTime(Future<void> Function() body) async {
-  const step = Duration(milliseconds: 10);
-  const limit = Duration(seconds: 30);
-  final fake = FakeAsync();
-  var done = false;
-  Object? error;
-  StackTrace? stackTrace;
-  fake.run((_) {
-    body().then(
-      (_) => done = true,
-      onError: (Object e, StackTrace s) {
-        error = e;
-        stackTrace = s;
-        done = true;
-      },
-    );
-  });
-  while (!done && fake.elapsed < limit) {
-    fake.elapse(step);
-    await Future<void>.delayed(Duration.zero);
-  }
-  if (error != null) Error.throwWithStackTrace(error!, stackTrace!);
-  if (!done) fail('test body did not finish in $limit of simulated time');
-}
-
 void main() {
-  _fakeTimeTest('simulated shot curves resemble a real pull', () async {
+  fakeTimeTest('simulated shot curves resemble a real pull', () async {
     final machine = MockDe1(
       simulationTickInterval: const Duration(milliseconds: 10),
     );
@@ -162,7 +134,7 @@ void main() {
     );
   });
 
-  _fakeTimeTest('hot water preserves profile telemetry', () async {
+  fakeTimeTest('hot water preserves profile telemetry', () async {
     final machine = MockDe1(
       simulationTickInterval: const Duration(milliseconds: 10),
     );
@@ -208,11 +180,11 @@ void main() {
         (snapshot) => snapshot.state.state == MachineState.espresso,
       );
       await machine.requestState(MachineState.espresso);
-      await profileTemperature.timeout(const Duration(seconds: 2));
+      await profileTemperature.withinSimulated(const Duration(seconds: 2));
       await machine.requestState(MachineState.idle);
       final idle = await machine.currentSnapshot
           .firstWhere((snapshot) => snapshot.state.state == MachineState.idle)
-          .timeout(const Duration(seconds: 2));
+          .withinSimulated(const Duration(seconds: 2));
       expect(idle.mixTemperature, closeTo(95, 1));
       expect(idle.groupTemperature, closeTo(95, 1));
       final hotWaterSnapshots = <MachineSnapshot>[];
@@ -222,7 +194,9 @@ void main() {
           .listen(hotWaterSnapshots.add);
 
       await machine.requestState(MachineState.hotWater);
-      await hotWaterSub.asFuture<void>().timeout(const Duration(seconds: 2));
+      await hotWaterSub.asFuture<void>().withinSimulated(
+        const Duration(seconds: 2),
+      );
       await hotWaterSub.cancel();
 
       expect(hotWaterSnapshots, hasLength(6));
@@ -238,14 +212,14 @@ void main() {
       );
       final stopped = await machine.currentSnapshot
           .firstWhere((snapshot) => snapshot.state.state == MachineState.idle)
-          .timeout(const Duration(seconds: 2));
+          .withinSimulated(const Duration(seconds: 2));
       expect(stopped.flow, lessThan(hotWaterSnapshots.last.flow));
     } finally {
       await machine.onDisconnect();
     }
   });
 
-  _fakeTimeTest('successive shots have different puck responses', () async {
+  fakeTimeTest('successive shots have different puck responses', () async {
     final machine = MockDe1(
       simulationTickInterval: const Duration(milliseconds: 10),
     );
@@ -259,11 +233,11 @@ void main() {
           .take(12)
           .map((snapshot) => snapshot.pressure)
           .toList()
-          .timeout(const Duration(seconds: 3));
+          .withinSimulated(const Duration(seconds: 3));
       await machine.requestState(MachineState.idle);
       await machine.currentSnapshot
           .firstWhere((snapshot) => snapshot.state.state == MachineState.idle)
-          .timeout(const Duration(seconds: 2));
+          .withinSimulated(const Duration(seconds: 2));
       return pressures;
     }
 

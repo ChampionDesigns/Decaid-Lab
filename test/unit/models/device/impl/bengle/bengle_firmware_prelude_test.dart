@@ -241,7 +241,7 @@ void main() {
 
         final bengle = Bengle(transport: transport);
         await bengle.onConnect();
-        await transport.completeNativeShapeConnectRead();
+        await transport.completeStepShaperConnectRead();
 
         final preFwWrites = transport.writes.length;
 

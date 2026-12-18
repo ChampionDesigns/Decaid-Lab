@@ -1,9 +1,10 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/import/parsers/enjoyment_scale.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
 import 'package:reaprime/src/services/storage/bean_storage_service.dart';
 import 'package:reaprime/src/services/webserver/bounded_request_body.dart';
@@ -266,14 +267,16 @@ class ShotsHandler {
 
       final ShotRecord updatedShot;
       try {
-        final normalizedPatch = _normalizeLegacyAnnotationPatch(json);
+        final normalizedPatch = _withCurrentStepShaperKey(
+          _normalizeLegacyAnnotationPatch(json),
+        );
         final merged = _deepMerge(existingShot.toJson(), normalizedPatch);
         _representClearedNoteAsEmpty(normalizedPatch, merged);
         _synchronizeLegacyAnnotationAliases(merged);
         _keepRecordedDe1Emulation(merged, existingShot.de1Emulation);
-        _keepRecordedNativeShaping(
+        _keepRecordedStepShaper(
           merged,
-          existingShot.workflow.machine?.nativeShaping,
+          existingShot.workflow.machine?.stepShaper,
         );
         merged['id'] = id;
 
@@ -281,7 +284,7 @@ class ShotsHandler {
             .sameContent(existingShot);
         merged['updatedAt'] =
             (contentChanged
-                    ? DateTime.now().toUtc()
+                    ? clock.now().toUtc()
                     : existingShot.updatedAt ??
                           existingShot.createdAt ??
                           existingShot.timestamp)
@@ -322,21 +325,22 @@ class ShotsHandler {
     }
   }
 
-  static void _keepRecordedNativeShaping(
+  static void _keepRecordedStepShaper(
     Map<String, dynamic> merged,
-    NativeShapingReport? recorded,
+    StepShaperReport? recorded,
   ) {
     final workflow = merged['workflow'];
     if (workflow is! Map) return;
     final machine = workflow['machine'];
     if (machine is Map) {
+      machine.remove(StepShaperReport.legacyMachineKey);
       if (recorded != null) {
-        machine['nativeShaping'] = recorded.toJson();
+        machine[StepShaperReport.machineKey] = recorded.toJson();
       } else {
-        machine.remove('nativeShaping');
+        machine.remove(StepShaperReport.machineKey);
       }
     } else if (recorded != null) {
-      workflow['machine'] = {'nativeShaping': recorded.toJson()};
+      workflow['machine'] = {StepShaperReport.machineKey: recorded.toJson()};
     }
   }
 
@@ -368,6 +372,30 @@ class ShotsHandler {
       return 'annotations.enjoyment must be between 0 and $max, got $value';
     }
     return null;
+  }
+
+  static Map<String, dynamic> _withCurrentStepShaperKey(
+    Map<String, dynamic> patch,
+  ) {
+    final workflow = patch['workflow'];
+    if (workflow is! Map) return patch;
+    final profile = workflow['profile'];
+    if (profile is! Map || !profile.containsKey(StepShaper.legacyProfileKey)) {
+      return patch;
+    }
+    final currentProfile = Map<String, dynamic>.from(profile)
+      ..remove(StepShaper.legacyProfileKey);
+    if (!profile.containsKey(StepShaper.profileKey)) {
+      currentProfile[StepShaper.profileKey] =
+          profile[StepShaper.legacyProfileKey];
+    }
+    return {
+      ...patch,
+      'workflow': {
+        ...Map<String, dynamic>.from(workflow),
+        'profile': currentProfile,
+      },
+    };
   }
 
   Map<String, dynamic> _normalizeLegacyAnnotationPatch(

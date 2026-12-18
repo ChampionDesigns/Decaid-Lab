@@ -54,8 +54,10 @@ void main() {
     });
 
     test('build() falls back to wall time since scanStartTime', () {
+      final scanStartTime = DateTime.utc(2026, 1, 1, 12);
       final builder = ScanReportBuilder(
-        scanStartTime: DateTime.now().subtract(const Duration(seconds: 30)),
+        scanStartTime: scanStartTime,
+        now: () => scanStartTime.add(const Duration(seconds: 30)),
       );
 
       final report = builder.build(

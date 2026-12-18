@@ -222,7 +222,7 @@ void main() {
       transport.queuePaletteHydrationResponses();
       final machine = Bengle(transport: transport);
       await machine.onConnect();
-      await transport.completeNativeShapeConnectRead();
+      await transport.completeStepShaperConnectRead();
       transport.writes.clear();
       return (machine, transport);
     }

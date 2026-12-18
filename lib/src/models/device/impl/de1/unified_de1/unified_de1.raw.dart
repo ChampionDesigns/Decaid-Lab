@@ -5,49 +5,51 @@ extension UnifiedDe1Raw on UnifiedDe1 {
     if (_rawStreamInitialized) return;
     _rawStreamInitialized = true;
     _rawInputController.stream.listen((input) async {
-      final (data, ticket) = input;
-      if (data.operation == De1RawOperationType.notify) {
-        _log.fine("Ignoring ${data.operation.name}");
-        return;
-      }
-      var endpoint = Endpoint.fromUuid(data.characteristicUUID);
-      if (endpoint == null) {
-        _log.info("Ignoring unknown endpoint: ${data.characteristicUUID}");
-        return;
-      }
+      final (data, ticket, done) = input;
       try {
-        switch (data.operation) {
-          case De1RawOperationType.read:
-            var response = await _transport.read(endpoint);
-            _rawMessageController.add(
-              packToRaw(
-                data.operation,
-                data.characteristicUUID,
-                response.buffer.asUint8List(),
-              ),
-            );
-          case De1RawOperationType.write:
-            var payload = _hexToBytes(data.payload);
-            final profileWrite = _isProfileEndpoint(endpoint);
-            if (profileWrite) _forgetUploadedProfile();
-            try {
-              await _transport.writeWithResponse(
-                endpoint,
-                payload,
-                ticket: ticket,
-              );
-            } finally {
-              if (profileWrite) _forgetUploadedProfile();
-            }
-            _rawMessageController.add(
-              packToRaw(data.operation, data.characteristicUUID, payload),
-            );
-          case De1RawOperationType.notify:
-        }
+        await _processRaw(data, ticket);
+        done?.complete();
       } catch (e, st) {
         _log.severe("Failed to process raw: $e", e, st);
+        done?.completeError(e, st);
       }
     });
+  }
+
+  Future<void> _processRaw(De1RawMessage data, StateWriteTicket? ticket) async {
+    if (data.operation == De1RawOperationType.notify) {
+      _log.fine("Ignoring ${data.operation.name}");
+      return;
+    }
+    var endpoint = Endpoint.fromUuid(data.characteristicUUID);
+    if (endpoint == null) {
+      _log.info("Ignoring unknown endpoint: ${data.characteristicUUID}");
+      return;
+    }
+    switch (data.operation) {
+      case De1RawOperationType.read:
+        var response = await _transport.read(endpoint);
+        _rawMessageController.add(
+          packToRaw(
+            data.operation,
+            data.characteristicUUID,
+            response.buffer.asUint8List(),
+          ),
+        );
+      case De1RawOperationType.write:
+        var payload = _hexToBytes(data.payload);
+        final profileWrite = _isProfileEndpoint(endpoint);
+        if (profileWrite) _forgetUploadedProfile();
+        try {
+          await _transport.writeWithResponse(endpoint, payload, ticket: ticket);
+        } finally {
+          if (profileWrite) _forgetUploadedProfile();
+        }
+        _rawMessageController.add(
+          packToRaw(data.operation, data.characteristicUUID, payload),
+        );
+      case De1RawOperationType.notify:
+    }
   }
 
   StateWriteTicket? _admitRawStateWrite(De1RawMessage message) {
@@ -65,7 +67,6 @@ extension UnifiedDe1Raw on UnifiedDe1 {
   void _forgetUploadedProfile() {
     _rawProfileWrites++;
     _currentProfile = null;
-    _lastTailDe1Emulation = false;
   }
 
   void notifyFrom(Endpoint e, Uint8List data) {

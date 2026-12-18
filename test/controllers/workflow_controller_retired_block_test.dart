@@ -32,13 +32,13 @@ void main() {
       'current workflow parses as a request', () {
     final controller = WorkflowController();
     final recorded = Workflow.fromRecordedJson(_recordedWorkflowJson());
-    expect(recorded.profile.retiredNativeShapingJson, isNotNull);
+    expect(recorded.profile.retiredStepShaperJson, isNotNull);
 
     controller.setWorkflow(recorded.copyWith());
 
     final current = controller.currentWorkflow;
-    expect(current.profile.retiredNativeShapingJson, isNull);
-    expect(current.toJson()['profile'], isNot(contains('native_shaping')));
+    expect(current.profile.retiredStepShaperJson, isNull);
+    expect(current.toJson()['profile'], isNot(contains('step_shaper')));
     expect(() => Workflow.fromJson(current.toJson()), returnsNormally);
   });
 
@@ -50,7 +50,7 @@ void main() {
 
     controller.updateWorkflow(profile: recorded);
 
-    expect(controller.currentWorkflow.profile.retiredNativeShapingJson, isNull);
+    expect(controller.currentWorkflow.profile.retiredStepShaperJson, isNull);
     expect(controller.currentWorkflow.profile.title, recorded.title);
   });
 }

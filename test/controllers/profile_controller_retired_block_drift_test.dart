@@ -133,6 +133,7 @@ void main() {
     final row = (await rows()).singleWhere((r) => r.id == result.id);
     expect(row.profileJson['notes'], 'new');
     expect(row.profileJson, isNot(contains('native_shaping')));
+    expect(row.profileJson, isNot(contains('step_shaper')));
   });
 
   test('an update of a row that does not exist throws and writes '

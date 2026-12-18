@@ -476,7 +476,7 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 |--------|------|-------------|---------|
 | GET | `/api/v1/machine/info` | Machine model, firmware, features | `de1handler.dart` |
 | GET | `/api/v1/machine/state` | Current machine state + substate. The steam substates `pausedSteam` and `puffing` report as themselves; a stopped refill kit reports `needsWater`/`refillStopped` rather than `needsWater`/`idle` | |
-| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` and `sleep` are sent at once and drop every state request that still waits in the machine write queue; a firmware update drops every state request that waits behind it; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery | |
+| PUT | `/api/v1/machine/state/{newState}` | Request state change (`idle`, `sleep`, `espresso`, …). `pistonPurge` returns 409 `piston_purge_unsupported` and sends nothing when the machine does not support Piston Purge. `idle` and `sleep` are sent at once and drop every state request that still waits in the machine write queue; a firmware update drops every state request that waits behind it; each dropped request returns 409 `Machine write was superseded` and sends nothing. A request that starts the pump also returns that 409 when an `idle` or `sleep` request is made before it is sent, or before its retry after a link recovery. An `idle` or `sleep` request that a BLE queue recovery cancels before it is sent is sent again after the recovery; it returns that 409 instead when a newer state request was made after it and was not refused, and 500 `DeviceNotConnectedException: machine not connected` when the link is gone after the recovery. It returns 500 with the text of its own failure, and is not sent later, when the recovery does not end within 10 seconds of that failure. An `idle` or `sleep` request whose own BLE write times out is sent again after the BLE link recovery. When the recovery ends within 10 seconds of the timeout, the response is the result of that resend, and 504 when the recovery fails; when the recovery does not end within 10 seconds of the timeout, it returns 504 `BleTimeoutException` at 10 seconds and is still sent again after the recovery, unless a newer state request reached the machine, or may have, before the resend. Only the log records the result of that late resend | |
 | GET | `/api/v1/machine/settings` | DE1 machine settings (temps, flows) | |
 | POST | `/api/v1/machine/settings` | Update machine settings (one grouped, serialized device write per request). API fan writes are retained locally per machine across app restarts and reapplied after reconnect; the default is 55 (DE1 clamps it to 50) until a fan value is written. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. | |
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
@@ -727,15 +727,13 @@ when the machine did not report one. Historical records may omit these
 fields. Consumers must not infer missing capture-time identity from the machine
 that happens to be connected when a record is read.
 
-**DE1 emulation.** A shot that ran in DE1 emulation carries a top-level
-`"de1Emulation": true` in every shot response (`GET /api/v1/shots`,
-`/shots/latest`, `/shots/:id`), in the data export, and in the plugin
-`shotUpdated` event; the key is absent for every other shot. The app captures
-it when the shot starts from the machine: it is true when the last profile
-upload wrote byte 3 = 1 in the shot tail frame (the machine is a Bengle, the
-profile has `de1_emulation` on, and every step is a pressure or flow step with
-a `fast` or `smooth` transition). It is stored as
-`workflow.machine.de1Emulation`, so no schema change is involved. The value is
+**DE1 emulation (old shots only).** Decaid no longer sends the DE1 emulation
+switch, so a new shot never carries `de1Emulation`. An old shot that ran in DE1
+emulation carries a top-level `"de1Emulation": true` in every shot response
+(`GET /api/v1/shots`, `/shots/latest`, `/shots/:id`), in the data export, and in
+the plugin `shotUpdated` event; the key is absent for every other shot. The value
+was true when the last profile upload before the shot wrote byte 3 = 1 in the
+shot tail frame. It is stored as `workflow.machine.de1Emulation`. The value is
 read-only: `PUT /api/v1/shots/:id` ignores `de1Emulation` at the top level and
 in `workflow.machine`, and keeps the recorded value. Clients show
 the shot name as `B-DE1 · <profile title>` (space, U+00B7 middle dot, space)
@@ -743,13 +741,13 @@ and do not add the prefix to a title that already starts with it. The profile
 title and profile id never change, so `profileTitle` filters match the plain
 title and find both kinds of shot.
 
-**Native shaping report.** A shot can carry `workflow.machine.nativeShaping`,
-the native shaping that a Bengle reported for the shot: `source` (`cli`,
+**Step Shaper report.** A shot can carry `workflow.machine.stepShaper`,
+the Step Shaper settings that a Bengle reported for the shot: `source` (`cli`,
 `profile`, `cliBlockRefused`, `inactive` or `unknown`), `sourceCode`, `refusal`
 (the rule that refused the profile block, or `none`), `refusalCode`,
 `latchCount`, `settingsRounded`, `acceptsBlockV2` (the machine image accepts
 the version 2 profile block; false in a record from before Decaid read it), and
-`settings` in the `native_shaping` format
+`settings` in the `step_shaper` format
 of `doc/Profiles.md`. The app reads the report from a Bengle after the machine
 enters espresso, and once more later in the shot if the first read gives
 nothing. After a profile upload during the shot, the app reads it again, and a
@@ -771,10 +769,13 @@ latch count equals the count read before the shot (the machine did not latch
 for this shot). The app clears the report only when the next shot starts, so a
 profile upload or a raw profile write after the shot does not remove it from
 that shot's record. The report is read-only:
-`PUT /api/v1/shots/:id` ignores `workflow.machine.nativeShaping` (a full or a
+`PUT /api/v1/shots/:id` ignores `workflow.machine.stepShaper` (a full or a
 partial object, or `null`) and keeps the recorded report, so a request cannot
-change, remove or add it. The schema is `NativeShapingReport` in
-`assets/api/rest_v1.yml`.
+change, remove or add it. The schema is `StepShaperReport` in
+`assets/api/rest_v1.yml`. A record from an older version has the report under
+the old key `nativeShaping`. Decaid reads that key when `stepShaper` is absent
+(`stepShaper` wins when both are present), returns only `stepShaper`, and the
+`PUT` ignores the old key the same way.
 
 **Modification tracking.** Every shot carries `createdAt` and `updatedAt`
 (ISO-8601 UTC, always serialized with a trailing `Z`). `createdAt` is set
@@ -861,13 +862,13 @@ Profile updates use tri-state patch semantics: omitting `metadata` preserves it,
 `metadata: null` clears it, and an object replaces it. The profile itself is
 non-nullable; `profile: null` returns `400`.
 
-A profile may carry a `native_shaping` block (`doc/Profiles.md`, Native Shaping).
+A profile may carry a `step_shaper` block (`doc/Profiles.md`, Step Shaper).
 Decaid rounds each number to its wire step, checks it, and returns the rounded
 block with every key. A value that breaks a rule, for example `"flow_tau": 6`,
 returns `400`, and so does the retired key `ramp_factor`. The block is part of
 the profile ID only when present; `0` and an absent key give the same profile ID.
 The profile upload sends the block (version 2) to frame slots 21-24 of a Bengle
-only: it is skipped on a DE1 and with DE1 emulation on.
+only: it is skipped on a DE1.
 
 #### Extended step types (capability-gated)
 
@@ -909,15 +910,14 @@ number returns `400` rather than clearing the target. The `context` object itsel
 non-nullable too — `{"context": null}` returns `400`, because dropping the whole context
 would clear `targetYield` with it, so clearing is per field. A stored or returned workflow
 keeps a nullable `targetYield`. `context.grinderRpm` is an optional non-negative integer recorded by the workflow; it is never inferred from a connected grinder observation or catalog UI increment. When a shot is stored, its workflow context (including RPM and namespaced `extras`) is detached as historical data, while `grinderId` remains only a catalog reference and linked burrs are resolved for that new shot.
-A `profile` object that contains `steps` is a complete profile, so its `de1_emulation`
-replaces the current value: DE1 emulation is on only when the request sends `true`, and a
-saved profile that omits the key turns it off. A partial `profile` object without `steps`
-keeps the current `de1_emulation` unless it sends the key.
-`native_shaping` is one value and is never deep-merged. A complete profile replaces it:
+The old profile key `de1_emulation` is accepted for old clients and ignored: the request
+does not fail, and the stored workflow does not keep the key.
+`step_shaper` is one value and is never deep-merged. A complete profile replaces it:
 the block it sends, or no block when it omits the key. A partial profile that sends the
-key replaces the whole block (`"native_shaping": null` removes it); a partial profile
-without the key keeps the block. A key that is absent inside a sent block takes its
-default (`doc/Profiles.md`, Native Shaping), not the value of the stored block. A block
+key replaces the whole block (`"step_shaper": null` removes it); a partial profile
+without the key keeps the block. The old key `native_shaping` is read the same way when
+`step_shaper` is absent; when a request sends both, `step_shaper` wins. A key that is absent inside a sent block takes its
+default (`doc/Profiles.md`, Step Shaper), not the value of the stored block. A block
 that breaks a rule returns `400`.
 Requests may wait behind machine I/O; the server does not debounce high-frequency
 input, so clients should throttle controls themselves. Bodies larger than 1 MiB return `413`,
@@ -1698,6 +1698,16 @@ For clients this means:
 - A raw write of a state that starts the pump is not sent, and gets no write receipt, when an idle
   (`02`) or sleep (`00`) request, raw or REST, was made after it and before it went out or before its
   retry after a link recovery.
+- A raw idle (`02`) or sleep (`00`) write that a BLE queue recovery cancels before it is sent is sent
+  again after the recovery, unless a newer state request stands. When the recovery does not end within
+  10 seconds of the failure, the write is not sent later and gets an error frame with the failure text.
+- A raw idle or sleep write whose own BLE write times out is sent again after the BLE link recovery. When
+  that recovery does not end within 10 seconds of the timeout, the write gets an error frame with the
+  `BleTimeoutException` text, and it is still sent again after the recovery, unless a newer state request
+  stands. Only the log records the result of that late resend.
+- A raw idle or sleep write that fails gets one `{"error": "<failure text>"}` frame and no write receipt,
+  for example `{"error": "DeviceNotConnectedException: machine not connected"}` when the link is gone
+  after a BLE recovery. The socket stays open. Other raw reads and writes that fail are only logged.
 - A raw write to the profile header or frame characteristic replaces the profile on the machine.
   After it, the app sends the selected profile again when the workflow selects it, also when the
   raw write failed or did not finish yet.

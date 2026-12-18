@@ -539,17 +539,52 @@ paths:
             that starts
             the pump also returns 409 when an `idle` or `sleep` request is
             made before it is sent, or before its retry after a link
-            recovery; then nothing more is sent.
+            recovery; then nothing more is sent. An `idle` or `sleep`
+            request that a BLE queue recovery cancels before it is sent is
+            sent again after the recovery. It returns 409 instead when a
+            newer state request reached the machine, or may have, before the
+            resend: the newer request stands. A newer request that fails
+            before it is sent does not stop the resend.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/PistonPurgeUnsupportedError"
                   - $ref: "#/components/schemas/MachineStateRequestSupersededError"
+        "500":
+          description: >-
+            The write failed; `error` holds the failure text. An `idle` or
+            `sleep` request that a BLE queue recovery cancels returns 500
+            with `DeviceNotConnectedException: machine not connected` when
+            the link is gone after the recovery. It returns 500 with the text
+            of its own failure, and is not sent later, when the recovery does
+            not end within 10 seconds of that failure.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStateWriteError"
         "503":
           description: >-
             Machine write queue is full for state changes other than `idle`
             and `sleep`
+        "504":
+          description: >-
+            The machine did not confirm the write in time
+            (`BleTimeoutException`), or no frame arrived from the machine in
+            time (`EndpointUnavailableException`). The request may have
+            reached the machine. An `idle` or `sleep` request whose own BLE
+            write times out is sent again after the BLE link recovery. When
+            the recovery ends within 10 seconds of the timeout, the response
+            is the result of that resend, and 504 when the recovery fails.
+            Otherwise the response is 504 at 10
+            seconds, and the request is still sent again after the recovery,
+            unless a newer state request reached the machine, or may have,
+            before the resend. Only the log records the result of that late
+            resend.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineStateWriteError"
   /api/v1/machine/profile:
     post:
       summary: Set Machine Profile
@@ -2464,15 +2499,14 @@ paths:
         mean stop-at-weight is off: send `0` to turn it off. Every other `context` field still
         accepts an explicit `null` to clear it, so clearing is per field — there is no
         whole-object clear.
-        A `profile` object that contains `steps` is a complete profile: its `de1_emulation`
-        replaces the current value, and the flag is on only when the request sends `true`.
-        A complete profile that omits `de1_emulation` turns DE1 emulation off. A partial
-        `profile` object without `steps` is deep-merged and keeps the current `de1_emulation`
-        unless it sends the key.
-        `native_shaping` is one value and is never deep-merged. A complete profile replaces
+        The old profile key `de1_emulation` is accepted for old clients and ignored: the
+        request does not fail, and the stored workflow does not keep the key.
+        `step_shaper` is one value and is never deep-merged. A complete profile replaces
         it: the block it sends, or no block when it omits the key. A partial profile that
-        sends the key replaces the whole block, and `"native_shaping": null` removes it; a
-        partial profile without the key keeps the block. A key that is absent inside a sent
+        sends the key replaces the whole block, and `"step_shaper": null` removes it; a
+        partial profile without the key keeps the block. The old key `native_shaping` is
+        read the same way when `step_shaper` is absent; when a request sends both keys,
+        `step_shaper` wins. The response has only `step_shaper`. A key that is absent inside a sent
         block takes its default, not the value of the stored block. A block that breaks a
         rule, or that has the retired `ramp_factor` key, returns `400`.
         The server does not debounce or combine separate requests. Machine side effects from
@@ -5136,7 +5170,9 @@ paths:
         visibility, and move its child profiles (`parentId`) to the new ID. If the
         target ID already exists, the response is that existing record with `200`,
         as POST /api/v1/profiles does for an equal profile, and both records
-        remain unchanged.
+        remain unchanged. An update that keeps the execution content keeps the
+        record ID and updates the record in place, also when an older hash gave
+        that ID (a profile saved with the old `de1_emulation` key).
       tags: [Profiles]
       parameters:
         - name: id
@@ -5307,7 +5343,7 @@ paths:
       summary: Import profiles
       description: >
         Batch import profiles from JSON array (e.g., from backup). A record
-        whose `native_shaping` block has the retired `ramp_factor` key imports
+        whose `step_shaper` block has the retired `ramp_factor` key imports
         without the block, as a stored profile loads.
       tags: [Profiles]
       requestBody:
@@ -8203,6 +8239,18 @@ components:
         lastResult: none
         lastResultCode: 0
         raw: 257
+    MachineStateWriteError:
+      type: object
+      description: Failure of a state request write, with the failure text.
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: 'DeviceNotConnectedException: machine not connected'
+        st:
+          type: string
+          description: >-
+            Stack trace. Sent for a failure that has no dedicated response.
     MachineStateRequestSupersededError:
       type: object
       required: [error, message]
@@ -8669,36 +8717,43 @@ components:
           description: Required.
         de1_emulation:
           type: boolean
-          default: false
+          deprecated: true
           description: >
-            Optional. Asks a Bengle to run this profile as a DE1 would. Only
-            the JSON value `true` turns it on; a missing key or any other value
-            reads as false. Written only when true, and part of the profile
-            hash only when true, so existing profiles keep their JSON and
-            their ID. Sent to the machine only when the machine is a Bengle
-            and every step is a pressure or flow step with a fast or smooth
-            transition; otherwise the profile uploads with the flag off. The
-            stored value does not change.
-        native_shaping:
+            Ignored. Accepted from old clients and old profile files,
+            and never stored, returned or sent to the machine. It is
+            not part of the profile hash. The DE1 emulation switch is removed:
+            the profile upload always writes 0 to the reserved shot tail byte.
+        step_shaper:
           allOf:
-            - $ref: '#/components/schemas/NativeShaping'
+            - $ref: '#/components/schemas/StepShaper'
           nullable: true
           description: >
-            Optional. The native shaping block of a Bengle. On PUT
+            Optional. The Step Shaper block of a Bengle: it holds the Step
+            Shaper settings. On PUT
             /api/v1/workflow, `null` removes the block. A partial profile
             (no `steps`) that does not send the key keeps the block; a
             complete profile (with `steps`) that does not send the key has no
             block. Responses never contain `null`: a profile without a block
-            has no `native_shaping` key.
+            has no `step_shaper` key.
+        native_shaping:
+          allOf:
+            - $ref: '#/components/schemas/StepShaper'
+          nullable: true
+          deprecated: true
+          description: >
+            The old name of `step_shaper`. Accepted on input from old clients,
+            old profile files and stored data, and read as `step_shaper` when
+            that key is absent. When both keys are present, `step_shaper` wins.
+            Never returned or stored.
 
-    NativeShaping:
+    StepShaper:
       type: object
       description: >
-        Optional profile block with the native shaping settings of a Bengle:
-        the pump curve, the flow and pressure time constants and modes, the
+        Optional profile block with the Step Shaper settings of a Bengle:
+        the Pump Curve, the flow and pressure time constants and modes, the
         pressure goal filter, and the pressure and flow ramp time constants.
         An absent or null block means no block, and the JSON then has no
-        `native_shaping` key. A key that is absent inside the block takes its
+        `step_shaper` key. A key that is absent inside the block takes its
         default. Decaid rounds each number half up to its wire step first
         (0.02 for the five time constants; 0.1 for `pressure` and `flow`),
         then checks the rounded value, and stores and returns the rounded
@@ -8711,8 +8766,8 @@ components:
         profile hash only when present, so a profile without it keeps its ID
         and a change to the block makes a new profile ID. Every machine stores
         the block. The profile upload sends the block (version 2, 28 bytes) to
-        frame slots 21-24 of a Bengle only: it is skipped on a DE1 and with
-        DE1 emulation on (tail byte 1). The upload never refuses a profile
+        frame slots 21-24 of a Bengle only: it is skipped on a DE1. The
+        upload never refuses a profile
         because of the block.
       properties:
         version:
@@ -8728,7 +8783,7 @@ components:
           default: []
           description: >
             0-8 points after the fixed point 0 bar, 20 mL/s. An empty curve
-            turns the pump curve off. Each pressure is at least 0.5 bar above
+            turns the Pump Curve off. Each pressure is at least 0.5 bar above
             the previous point, and the flow never rises.
           items:
             type: object
@@ -8801,12 +8856,12 @@ components:
         pressure_ramp_tau: 1.0
         flow_ramp_tau: 0.0
 
-    NativeShapingReport:
+    StepShaperReport:
       type: object
       description: >
-        The native shaping that a Bengle reported for the shot. Decaid decodes
-        it from the 32 bytes of the machine's native shaping report. An unknown
-        source or refusal code reads as `unknown` and keeps its number in
+        The Step Shaper settings that a Bengle reported for the shot. Decaid
+        decodes them from the 32 bytes of the machine's Step Shaper report.
+        An unknown source or refusal code reads as `unknown` and keeps its number in
         `sourceCode` or `refusalCode`. Bytes 4-31 hold the version 2 block.
         A block with another version gives no `settings`.
       required: [source, sourceCode, refusal, refusalCode, latchCount, settingsRounded, acceptsBlockV2]
@@ -8817,8 +8872,9 @@ components:
           description: >
             Where the settings came from: the machine's own settings (`cli`),
             the profile block (`profile`), the machine's own settings because
-            it refused the block (`cliBlockRefused`), or no native shaping
-            because the shot ran in DE1 emulation (`inactive`).
+            it refused the block (`cliBlockRefused`), or no Step Shaper
+            because the shot ran in DE1 emulation (`inactive`; old firmware
+            and old shots only).
         sourceCode:
           type: integer
           description: Byte 0 of the report.
@@ -8847,7 +8903,7 @@ components:
             block either way, and an image that refuses it reports refusal
             `version`. False in a record from before Decaid read this bit.
         settings:
-          $ref: '#/components/schemas/NativeShaping'
+          $ref: '#/components/schemas/StepShaper'
           description: >
             The settings that the shot ran with, in the profile block format.
             Absent when the source is `inactive` (DE1 emulation: the machine
@@ -9768,16 +9824,16 @@ components:
         de1Emulation:
           type: boolean
           description: >
-            True when the shot ran in DE1 emulation: the last profile upload
-            before the shot started wrote byte 3 = 1 in the shot tail frame
-            (a Bengle, profile de1_emulation on, and only pressure or flow
-            steps with a fast or smooth transition). Absent
-            otherwise. Captured by the app and read-only: PUT /shots/{id}
-            ignores it. ShotRecord.de1Emulation mirrors it.
-        nativeShaping:
-          $ref: '#/components/schemas/NativeShapingReport'
+            Old shots only. True when an old shot ran in DE1 emulation (the
+            last profile upload before the shot wrote byte 3 = 1 in the shot
+            tail frame). The app no longer sends the DE1 emulation switch,
+            so a new shot never has the key. Absent otherwise. Read-only:
+            PUT /shots/{id} ignores it and keeps the recorded value.
+            ShotRecord.de1Emulation mirrors it.
+        stepShaper:
+          $ref: '#/components/schemas/StepShaperReport'
           description: >
-            The native shaping that the machine reported for the shot, taken
+            The Step Shaper report that the machine gave for the shot, taken
             by the app when it saves the shot. The app reads it from a Bengle
             after the machine enters espresso (one read, and one more later
             in the shot if needed). Absent when the machine gave no report: on
@@ -9790,6 +9846,14 @@ components:
             Read-only: `PUT /api/v1/shots/{id}` ignores this key and
             keeps the recorded report. A request cannot change, remove or add
             it, and a partial object is ignored as a whole.
+        nativeShaping:
+          $ref: '#/components/schemas/StepShaperReport'
+          deprecated: true
+          description: >
+            The old name of `stepShaper`. Read from stored and imported records
+            when `stepShaper` is absent; when both keys are present,
+            `stepShaper` wins. Never returned or stored. `PUT
+            /api/v1/shots/{id}` ignores it like `stepShaper`.
 
     SteamSettingsPatch:
       type: object
@@ -9991,9 +10055,10 @@ components:
           type: boolean
           enum: [true]
           description: |
-            Present and true only for a shot that ran in DE1 emulation (the
-            shot tail frame asked a Bengle to run the profile as a DE1).
-            Absent for every other shot, legacy shots included; a reader
+            Old shots only. Present and true only for an old shot that ran in
+            DE1 emulation (the shot tail frame asked a Bengle to run the
+            profile as a DE1). The app no longer sends the switch, so a new
+            shot never has the key. Absent for every other shot; a reader
             treats absent or any value other than true as false. Clients
             show the shot name as "B-DE1 · <profile title>" (space, U+00B7,
             space) when it is true, and do not add the prefix twice. The
@@ -10084,8 +10149,8 @@ components:
           type: boolean
           enum: [true]
           description: |
-            Present and true only for a shot that ran in DE1 emulation.
-            See ShotRecord.de1Emulation.
+            Old shots only. Present and true only for an old shot that ran
+            in DE1 emulation. See ShotRecord.de1Emulation.
         shotNotes:
           type: string
           nullable: true

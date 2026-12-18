@@ -22,9 +22,8 @@ import 'package:reaprime/src/models/data/workflow.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
-import 'package:reaprime/src/models/device/de1_emulation_reporter.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/realtime_shot_feature/realtime_shot_feature.dart';
@@ -73,7 +72,7 @@ class De1StateManager with WidgetsBindingObserver {
   Profile? _currentShotProfile;
   bool _currentShotLeftEspresso = false;
   bool _currentShotEspressoReentered = false;
-  NativeShapingReport? _currentShotReportAtExit;
+  StepShaperReport? _currentShotReportAtExit;
 
   MachineSnapshot? _latestSnapshot;
 
@@ -576,7 +575,7 @@ class De1StateManager with WidgetsBindingObserver {
     }
     _currentShotLeftEspresso = true;
     _currentShotReportAtExit =
-        nativeShapingReportedBy(_de1Controller.connectedDe1OrNull) ??
+        stepShaperReportedBy(_de1Controller.connectedDe1OrNull) ??
         _currentShotReportAtExit;
   }
 
@@ -904,7 +903,7 @@ class De1StateManager with WidgetsBindingObserver {
     final measurements = List<ShotSnapshot>.from(_currentShotSnapshots);
     final baseWorkflow = _workflowController.currentWorkflow;
     final startTime = _currentShotSequencer!.shotStartTime;
-    final machine = _withNativeShapingReport(_currentShotMachine);
+    final machine = _withStepShaperReport(_currentShotMachine);
 
     final workflow = baseWorkflow.copyWith(
       id: baseWorkflow.id,
@@ -929,12 +928,12 @@ class De1StateManager with WidgetsBindingObserver {
     );
   }
 
-  WorkflowMachine? _withNativeShapingReport(WorkflowMachine? machine) {
+  WorkflowMachine? _withStepShaperReport(WorkflowMachine? machine) {
     final report = _currentShotEspressoReentered
         ? _currentShotReportAtExit
-        : nativeShapingReportedBy(_de1Controller.connectedDe1OrNull);
+        : stepShaperReportedBy(_de1Controller.connectedDe1OrNull);
     if (machine == null || report == null) return machine;
-    return machine.copyWith(nativeShaping: report);
+    return machine.copyWith(stepShaper: report);
   }
 
   WorkflowMachine? _captureMachineSnapshot() {
@@ -947,7 +946,6 @@ class De1StateManager with WidgetsBindingObserver {
         serialNumber: info.serialNumber,
         model: info.model,
         firmwareVersion: info.version,
-        de1Emulation: de1EmulationSentBy(de1),
       );
     } catch (e) {
       _logger.warning('Could not read machine snapshot for shot: $e');

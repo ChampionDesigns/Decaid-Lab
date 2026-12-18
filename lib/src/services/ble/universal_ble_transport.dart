@@ -10,6 +10,7 @@ import 'package:reaprime/src/models/device/transport/data_transport.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/ble/ble_exception_mapper.dart';
 import 'package:reaprime/src/services/ble/ble_lifecycle_gate.dart';
+import 'package:reaprime/src/services/ble/ble_queue_cancellation.dart';
 import 'package:rxdart/subjects.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -28,9 +29,13 @@ class UniversalBleTransport extends BLETransport {
   int? _maintenanceGeneration;
   bool _disposed = false;
   int? _recoveringQueueGeneration;
+  Completer<void>? _queueRecoverySettled;
   Future<void>? _nativeDisconnectOperation;
   DateTime? _lastAdvertProbe;
   StreamSubscription<BleDevice>? _advertSub;
+
+  static const String _cancelledAfterTimeoutMessage =
+      'Cancelled after a preceding BLE operation timed out';
 
   static const Duration _linkProbeTimeout = Duration(seconds: 2);
   static const Duration _faultRecoveryPollInterval = Duration(milliseconds: 50);
@@ -53,6 +58,7 @@ class UniversalBleTransport extends BLETransport {
     this._bluezPostConnectDelay = const Duration(milliseconds: 500),
     this._bluezScanSettleDelay = const Duration(seconds: 2),
     this._bluezCacheRefreshScan = const Duration(seconds: 4),
+    this._newStopwatch = Stopwatch.new,
   }) : _device = device,
        _lifecycleGate = lifecycleGate ?? BleLifecycleGate() {
     _log = Logger("BLETransport-${device.deviceId}");
@@ -68,6 +74,7 @@ class UniversalBleTransport extends BLETransport {
   final Duration _bluezPostConnectDelay;
   final Duration _bluezScanSettleDelay;
   final Duration _bluezCacheRefreshScan;
+  final Stopwatch Function() _newStopwatch;
 
   Future<void> _stopScanViaOwner() =>
       _stopScan?.call() ?? UniversalBle.stopScan();
@@ -311,8 +318,21 @@ class UniversalBleTransport extends BLETransport {
       _log.warning(
         'GATT $operation($path) failed — GATT error 133 (transient): $e',
       );
-      _clearQueue(UniversalBleErrorCode.operationCancelled);
+      UniversalBle.clearQueueWithError(
+        _device.deviceId,
+        error: BleQueueCancellation.forLinkRecovery(
+          message: _cancelledAfterTimeoutMessage,
+        ),
+      );
       throw BleTimeoutException('GATT $operation($path)', e);
+    }
+    if (e.code == UniversalBleErrorCode.operationCancelled) {
+      _log.warning('GATT $operation($path) cancelled by BLE queue recovery');
+      if (e is BleQueueCancellation) throw e;
+      throw BleQueueCancellation.afterQueueFault(
+        message: e.message,
+        recovery: _queueRecovery(),
+      );
     }
     if (e.code == UniversalBleErrorCode.unknownError) {
       _log.warning(
@@ -598,13 +618,44 @@ class UniversalBleTransport extends BLETransport {
     _log.warning('GATT $operation($path) timed out — BLE queue faulted');
     final generation = _connectionGeneration;
     unawaited(_probeAndDeclareIfDead('GATT $operation timeout', generation));
+    _startQueueRecovery(generation, 'GATT $operation($path)');
+  }
+
+  Future<void> _queueRecovery() {
+    if (UniversalBle.getQueueDiagnostics(_device.deviceId).state ==
+        QueueDiagnosticsState.faulted) {
+      _startQueueRecovery(_connectionGeneration, 'cancelled BLE operation');
+    }
+    return _queueRecoverySettled?.future ?? Future<void>.value();
+  }
+
+  void _startQueueRecovery(int generation, String context) {
     if (_recoveringQueueGeneration == generation) return;
     _recoveringQueueGeneration = generation;
-    unawaited(_recoverFaultedQueue(generation, 'GATT $operation($path)'));
+    final settled = _queueRecoverySettled = Completer<void>();
+    unawaited(
+      _recoverFaultedQueue(
+        generation,
+        context,
+      ).whenComplete(() => _settle(settled)),
+    );
+  }
+
+  void _settle(Completer<void> settled) {
+    if (!settled.isCompleted) settled.complete();
+  }
+
+  Future<void> _settleAfterDisconnect(Completer<void> settled) async {
+    try {
+      await _connectionStateSubject.stream
+          .firstWhere((state) => state == device.ConnectionState.disconnected)
+          .timeout(_linkProbeTimeout);
+    } catch (_) {}
+    _settle(settled);
   }
 
   Future<void> _recoverFaultedQueue(int generation, String context) async {
-    final deadline = DateTime.now().add(_faultRecoveryGrace);
+    final sinceFault = _newStopwatch()..start();
     var disconnectAttempted = false;
     try {
       while (true) {
@@ -615,14 +666,14 @@ class UniversalBleTransport extends BLETransport {
           _clearQueue(UniversalBleErrorCode.operationCancelled);
           return;
         }
-        if (!disconnectAttempted && !DateTime.now().isBefore(deadline)) {
+        if (!disconnectAttempted && sinceFault.elapsed >= _faultRecoveryGrace) {
           disconnectAttempted = true;
           _log.warning(
             '$context native operation remained unresolved for '
             '${_faultRecoveryGrace.inMilliseconds}ms — disconnecting',
           );
           try {
-            await _disconnectNative();
+            await _disconnectNative().timeout(_faultRecoveryDisconnectTimeout);
           } catch (error, stackTrace) {
             _log.warning(
               'Failed to disconnect unresolved BLE link',
@@ -630,6 +681,8 @@ class UniversalBleTransport extends BLETransport {
               stackTrace,
             );
           }
+          final settled = _queueRecoverySettled;
+          if (settled != null) unawaited(_settleAfterDisconnect(settled));
         }
         await Future<void>.delayed(_faultRecoveryPollInterval);
       }
@@ -646,7 +699,7 @@ class UniversalBleTransport extends BLETransport {
       error: UniversalBleException(
         code: code,
         message: code == UniversalBleErrorCode.operationCancelled
-            ? 'Cancelled after a preceding BLE operation timed out'
+            ? _cancelledAfterTimeoutMessage
             : 'Cancelled because the BLE device disconnected',
       ),
     );
