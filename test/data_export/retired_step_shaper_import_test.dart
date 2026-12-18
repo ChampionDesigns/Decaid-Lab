@@ -135,9 +135,14 @@ void main() {
     expect(result.imported, 1);
     expect(workflows.currentWorkflow.id, 'wf-old');
     expect(workflows.currentWorkflow.profile.stepShaper, isNull);
+    expect(workflows.currentWorkflow.profile.retiredStepShaperJson, isNull);
     expect(
       workflows.currentWorkflow.toJson()['profile'],
       isNot(contains('native_shaping')),
+    );
+    expect(
+      workflows.currentWorkflow.toJson()['profile'],
+      isNot(contains('step_shaper')),
     );
   });
 

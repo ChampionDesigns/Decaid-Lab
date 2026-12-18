@@ -267,7 +267,9 @@ class ShotsHandler {
 
       final ShotRecord updatedShot;
       try {
-        final normalizedPatch = _normalizeLegacyAnnotationPatch(json);
+        final normalizedPatch = _withCurrentStepShaperKey(
+          _normalizeLegacyAnnotationPatch(json),
+        );
         final merged = _deepMerge(existingShot.toJson(), normalizedPatch);
         _representClearedNoteAsEmpty(normalizedPatch, merged);
         _synchronizeLegacyAnnotationAliases(merged);
@@ -370,6 +372,30 @@ class ShotsHandler {
       return 'annotations.enjoyment must be between 0 and $max, got $value';
     }
     return null;
+  }
+
+  static Map<String, dynamic> _withCurrentStepShaperKey(
+    Map<String, dynamic> patch,
+  ) {
+    final workflow = patch['workflow'];
+    if (workflow is! Map) return patch;
+    final profile = workflow['profile'];
+    if (profile is! Map || !profile.containsKey(StepShaper.legacyProfileKey)) {
+      return patch;
+    }
+    final currentProfile = Map<String, dynamic>.from(profile)
+      ..remove(StepShaper.legacyProfileKey);
+    if (!profile.containsKey(StepShaper.profileKey)) {
+      currentProfile[StepShaper.profileKey] =
+          profile[StepShaper.legacyProfileKey];
+    }
+    return {
+      ...patch,
+      'workflow': {
+        ...Map<String, dynamic>.from(workflow),
+        'profile': currentProfile,
+      },
+    };
   }
 
   Map<String, dynamic> _normalizeLegacyAnnotationPatch(

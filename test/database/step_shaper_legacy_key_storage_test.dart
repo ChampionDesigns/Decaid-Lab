@@ -294,5 +294,52 @@ void main() {
         );
       });
     }
+
+    Map<String, dynamic> profilePatch(Map<String, dynamic> profile) => {
+      'workflow': {'profile': profile},
+    };
+
+    Future<void> expectStoredFlowTau(double flowTau) async {
+      final block = (await storage.getShot('reported'))!
+          .workflow
+          .profile
+          .stepShaper!
+          .toJson();
+      expect(block, {..._block(), 'flow_tau': flowTau});
+    }
+
+    for (final key in [_oldProfileKey, _newProfileKey]) {
+      test('a PUT merges a block patch under "$key" into the block', () async {
+        await storeWithOldKeys('reported', report: _report);
+
+        final body = await send(
+          'PUT',
+          'reported',
+          profilePatch({
+            key: {'flow_tau': 1.0},
+          }),
+        );
+
+        final profile = (body['workflow'] as Map)['profile'] as Map;
+        expect(profile.containsKey(_oldProfileKey), isFalse);
+        expect(profile[_newProfileKey], {..._block(), 'flow_tau': 1.0});
+        await expectStoredFlowTau(1.0);
+      });
+    }
+
+    test('a PUT block patch under both keys takes the new key', () async {
+      await storeWithOldKeys('reported', report: _report);
+
+      await send(
+        'PUT',
+        'reported',
+        profilePatch({
+          _oldProfileKey: {'flow_tau': 2.0},
+          _newProfileKey: {'flow_tau': 1.0},
+        }),
+      );
+
+      await expectStoredFlowTau(1.0);
+    });
   });
 }
