@@ -183,7 +183,7 @@ Future<(UnifiedDe1, FakeBleTransport)> _connectDe1({required int model}) async {
 void main() {
   group('shot tail frame byte 2', () {
     for (final key in [null, true, false]) {
-      test('a Bengle writes tail byte 2 = 0 and the native shaping block for '
+      test('a Bengle writes tail byte 2 = 0 and the Step Shaper block for '
           'the old de1_emulation key $key', () async {
         final (bengle, transport) = await _connectBengle();
         transport.writes.clear();
@@ -199,7 +199,7 @@ void main() {
       });
 
       test('a Bengle writes tail byte 2 = 0 and zero MaxTotalVolume without '
-          'native shaping for the old de1_emulation key $key', () async {
+          'Step Shaper for the old de1_emulation key $key', () async {
         final (bengle, transport) = await _connectBengle();
         transport.writes.clear();
         final profile = _fromJsonWith(oldDe1EmulationKey: key);

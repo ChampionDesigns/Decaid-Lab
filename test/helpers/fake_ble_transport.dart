@@ -461,7 +461,7 @@ class FakeBleTransport extends BLETransport {
     }
     final sent = request();
     if (sent == null) {
-      throw StateError('no native shaping read after the Bengle connect');
+      throw StateError('no Step Shaper read after the Bengle connect');
     }
     final reply = Uint8List(20)..setRange(0, 4, sent.data);
     reply[4 + 2] = latchCount;

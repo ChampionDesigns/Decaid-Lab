@@ -122,7 +122,7 @@ void main() {
 
       expect(bengle.lastNativeShapingReport, isNull);
       expect(
-        log.where((l) => l.startsWith('Native shaping report read failed')),
+        log.where((l) => l.startsWith('Step Shaper report read failed')),
         hasLength(1),
       );
       expect(transport.reportRequests, hasLength(1));
@@ -149,7 +149,7 @@ void main() {
 
         expect(bengle.lastNativeShapingReport, isNull);
         expect(
-          log.where((l) => l.startsWith('Native shaping report read failed')),
+          log.where((l) => l.startsWith('Step Shaper report read failed')),
           hasLength(2),
         );
         transport.readError = null;
