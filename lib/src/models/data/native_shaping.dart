@@ -459,7 +459,7 @@ class NativeShapingReport extends Equatable {
   factory NativeShapingReport.fromBytes(List<int> bytes) {
     if (bytes.length != length) {
       throw ArgumentError(
-        'native shaping report must be $length bytes, got ${bytes.length}',
+        'Step Shaper report must be $length bytes, got ${bytes.length}',
       );
     }
     return NativeShapingReport(

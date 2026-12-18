@@ -141,7 +141,7 @@ The per-profile DE1 emulation switch is removed. A profile, a REST request or an
 imported file can still carry the old key `de1_emulation` with any value. Decaid
 accepts it, ignores it and does not store it, so `toJson` never writes it.
 Decaid always writes `0` in byte 3 of the shot tail frame, and it writes the
-native shaping block of every profile that has one.
+Step Shaper block of every profile that has one.
 
 The old key is not part of the profile hash. A stored profile that had
 `de1_emulation: true` keeps its stored ID. An update that does not change the
@@ -150,10 +150,11 @@ place, also when a plain copy of the same content exists. An update that
 changes the content gives the new hash, as for every profile. A profile
 without the key, or with `false`, keeps its ID.
 
-#### Native Shaping
+#### Step Shaper
 
-`native_shaping` is an optional profile-level block with the native shaping
-settings of a Bengle. An absent or `null` block means no block, and `toJson`
+The profile key `native_shaping` is an optional profile-level block that holds
+the Step Shaper settings of a Bengle. Its key `pump_curve` holds the Pump Curve.
+An absent or `null` block means no block, and `toJson`
 then writes no key. Every machine parses and stores the block.
 
 | Key | Type | Unit | Range | Step | Default |
@@ -168,7 +169,7 @@ then writes no key. Every machine parses and stores the block.
 | `pressure_ramp_tau` | number | s | 0-5 | 0.02 | 0 |
 | `flow_ramp_tau` | number | s | 0-5 | 0.02 | 0 |
 
-The curve starts at a fixed point of 0 bar and 20 mL/s, which is not in the
+The Pump Curve starts at a fixed point of 0 bar and 20 mL/s, which is not in the
 array. A key that is absent inside the block takes its default.
 
 `pressure_filter_tau` is the time constant of a second filter on the native
@@ -229,7 +230,7 @@ machine's own settings.
 
 A shot records what the machine reported that it ran in
 `workflow.machine.nativeShaping` (see `doc/Api.md`, Shots). Decaid reads the
-machine's native shaping report (MMR `NativeShapeLatched`, 32 bytes) after the
+machine's Step Shaper report (MMR `NativeShapeLatched`, 32 bytes) after the
 machine enters espresso. Bytes 4-31 hold the latched version 2 block. A block
 with another version gives a report with no settings. The read takes bytes 0-15 and 16-31, then bytes 0-15
 again; the latch count (byte 2) of the first and the last read must agree, or

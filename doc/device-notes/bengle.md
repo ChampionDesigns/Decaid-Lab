@@ -82,9 +82,9 @@ endpoints 404 only on non-Bengle machines.
 - On a firmware image with DE1 emulation, 0 means off (native). On an image
   without it, the firmware does not read the byte. So 0 is safe on every
   image.
-- Decaid writes the native shaping block of a profile on every Bengle
+- Decaid writes the Step Shaper block of a profile on every Bengle
   upload. Decaid ignores FeatureCaps bit 0.
-- The native shaping report can still give source 3 (`inactive`) from old
+- The Step Shaper report can still give source 3 (`inactive`) from old
   firmware. Old shots keep `de1Emulation` as recorded.
 
 ## Piston Purge (rows 29, 63, 67; state 0x17)
