@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/controllers/profile_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/shot_record.dart' as domain;
 import 'package:reaprime/src/models/data/workflow.dart' as domain_workflow;
 import 'package:reaprime/src/services/database/database.dart';
@@ -44,7 +44,7 @@ Map<String, dynamic> _profileJson() =>
           as Map<String, dynamic>
       ..['title'] = 'Old key';
 
-final _report = NativeShapingReport.fromBytes([
+final _report = StepShaperReport.fromBytes([
   1, 0, 3, 0, //
   0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8, //
   0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78, //
@@ -52,7 +52,7 @@ final _report = NativeShapingReport.fromBytes([
   0, 0, 0, 0, 0, 0, 0,
 ]);
 
-final _otherReport = NativeShapingReport.fromBytes([
+final _otherReport = StepShaperReport.fromBytes([
   0, 0, 9, 0, //
   0x02, 0x01, 0x0A, 0x0A, 0x32, 0x0A, 0xC8, //
   0, 0, 0, 0, 0, 0, 0, //
@@ -117,7 +117,7 @@ void main() {
     test('loads the block into the profile', () async {
       final record = await storage.get(_storedProfileId);
 
-      expect(record!.profile.nativeShaping?.toJson(), _block());
+      expect(record!.profile.stepShaper?.toJson(), _block());
     });
 
     test('GET /api/v1/profiles/<id> answers with only the new key', () async {
@@ -144,7 +144,7 @@ void main() {
       expect(row.metadata, {'note': 'edited'});
       expect(row.profileJson[_oldProfileKey], _block());
       final record = await storage.get(_storedProfileId);
-      expect(record!.profile.nativeShaping?.toJson(), _block());
+      expect(record!.profile.stepShaper?.toJson(), _block());
     });
   });
 
@@ -165,10 +165,7 @@ void main() {
     });
     tearDown(() => persistence.dispose());
 
-    Future<void> storeWithOldKeys(
-      String id, {
-      NativeShapingReport? report,
-    }) async {
+    Future<void> storeWithOldKeys(String id, {StepShaperReport? report}) async {
       final workflow = WorkflowController().currentWorkflow;
       await storage.storeShot(
         domain.ShotRecord(
@@ -181,7 +178,7 @@ void main() {
               provenanceStatus:
                   domain_workflow.WorkflowMachineProvenanceStatus.captured,
               model: '128',
-              nativeShaping: report,
+              stepShaper: report,
             ),
           ),
         ),
@@ -225,8 +222,8 @@ void main() {
 
       final shot = await storage.getShot('reported');
 
-      expect(shot!.workflow.machine?.nativeShaping, _report);
-      expect(shot.workflow.profile.nativeShaping?.toJson(), _block());
+      expect(shot!.workflow.machine?.stepShaper, _report);
+      expect(shot.workflow.profile.stepShaper?.toJson(), _block());
     });
 
     test('GET /api/v1/shots/<id> answers with only the new keys', () async {
@@ -253,7 +250,7 @@ void main() {
         _report.toJson(),
       );
       expect(
-        (await storage.getShot('reported'))!.workflow.machine?.nativeShaping,
+        (await storage.getShot('reported'))!.workflow.machine?.stepShaper,
         _report,
       );
     });
@@ -273,7 +270,7 @@ void main() {
           _report.toJson(),
         );
         expect(
-          (await storage.getShot('reported'))!.workflow.machine?.nativeShaping,
+          (await storage.getShot('reported'))!.workflow.machine?.stepShaper,
           _report,
         );
       });
@@ -292,10 +289,7 @@ void main() {
         expect(machine.containsKey(_newMachineKey), isFalse);
         expect(machine.containsKey(_oldMachineKey), isFalse);
         expect(
-          (await storage.getShot('unreported'))!
-              .workflow
-              .machine
-              ?.nativeShaping,
+          (await storage.getShot('unreported'))!.workflow.machine?.stepShaper,
           isNull,
         );
       });

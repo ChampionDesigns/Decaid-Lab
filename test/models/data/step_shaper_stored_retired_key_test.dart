@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/workflow.dart' as domain;
 import 'package:reaprime/src/services/database/database.dart' as db;
@@ -53,7 +53,7 @@ void main() {
 
       final profile = Profile.fromStoredJson(_profileWith(_retiredBlock()));
 
-      expect(profile.nativeShaping, isNull);
+      expect(profile.stepShaper, isNull);
       expect(profile.steps, isNotEmpty);
       expect(log, hasLength(1));
       expect(log.single.level, Level.WARNING);
@@ -69,11 +69,11 @@ void main() {
 
     test('a stored version 2 block without ramp_factor keeps the block', () {
       final log = _captureProfileLog();
-      final block = NativeShaping.fromJson({'flow_ramp_tau': 0.5}).toJson();
+      final block = StepShaper.fromJson({'flow_ramp_tau': 0.5}).toJson();
 
       final profile = Profile.fromStoredJson(_profileWith(block));
 
-      expect(profile.nativeShaping, NativeShaping.fromJson(block));
+      expect(profile.stepShaper, StepShaper.fromJson(block));
       expect(log, isEmpty);
     });
 
@@ -93,7 +93,7 @@ void main() {
 
       final record = ProfileMapper.fromRow(row);
 
-      expect(record.profile.nativeShaping, isNull);
+      expect(record.profile.stepShaper, isNull);
       expect(log, hasLength(1));
     });
 
@@ -108,7 +108,7 @@ void main() {
 
       final workflow = WorkflowMapper.fromRow(row);
 
-      expect(workflow.profile.nativeShaping, isNull);
+      expect(workflow.profile.stepShaper, isNull);
       expect(log, hasLength(1));
     });
 
@@ -117,7 +117,7 @@ void main() {
         _workflowWith(_retiredBlock()),
       );
 
-      expect(workflow.profile.nativeShaping, isNull);
+      expect(workflow.profile.stepShaper, isNull);
     });
 
     test('Workflow.fromJson still refuses it', () {
@@ -135,8 +135,8 @@ void main() {
 
       final profile = Profile.fromRecordedJson(_profileWith(_retiredBlock()));
 
-      expect(profile.nativeShaping, isNull);
-      expect(profile.retiredNativeShapingJson, _retiredBlock());
+      expect(profile.stepShaper, isNull);
+      expect(profile.retiredStepShaperJson, _retiredBlock());
       expect(profile.toJson()['step_shaper'], _retiredBlock());
       expect(log, isEmpty);
     });
@@ -151,18 +151,18 @@ void main() {
     test('copyWith keeps the raw block until a new block replaces it or it '
         'is cleared', () {
       final kept = Profile.fromRecordedJson(_profileWith(_retiredBlock()));
-      final block = NativeShaping.fromJson({'flow_ramp_tau': 0.5});
+      final block = StepShaper.fromJson({'flow_ramp_tau': 0.5});
 
       expect(
         kept.copyWith(title: 'x').toJson()['step_shaper'],
         _retiredBlock(),
       );
       expect(
-        kept.copyWith(nativeShaping: block).toJson()['step_shaper'],
+        kept.copyWith(stepShaper: block).toJson()['step_shaper'],
         block.toJson(),
       );
       expect(
-        kept.copyWith(clearNativeShaping: true).toJson(),
+        kept.copyWith(clearStepShaper: true).toJson(),
         isNot(contains('step_shaper')),
       );
     });
@@ -191,13 +191,13 @@ void main() {
         'settings': _retiredBlock(),
       };
 
-      final report = NativeShapingReport.fromJson(json);
+      final report = StepShaperReport.fromJson(json);
 
       expect(report.settings, isNull);
       expect(report.retiredSettingsJson, _retiredBlock());
       expect(report.toJson()['settings'], _retiredBlock());
       expect(
-        NativeShapingReport.fromJson(
+        StepShaperReport.fromJson(
           jsonDecode(jsonEncode(report.toJson())) as Map<String, dynamic>,
         ),
         report,
@@ -205,7 +205,7 @@ void main() {
     });
 
     test('an inactive report drops its settings, as fromBytes does', () {
-      final report = NativeShapingReport.fromJson({
+      final report = StepShaperReport.fromJson({
         'sourceCode': 3,
         'refusalCode': 0,
         'latchCount': 3,

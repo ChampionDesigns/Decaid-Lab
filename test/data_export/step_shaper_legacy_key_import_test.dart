@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/controllers/profile_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/profile_record.dart';
 import 'package:reaprime/src/services/database/database.dart'
@@ -41,7 +41,7 @@ Map<String, dynamic> _block() => {
   'flow_ramp_tau': 0.0,
 };
 
-Map<String, dynamic> _report() => NativeShapingReport.fromBytes([
+Map<String, dynamic> _report() => StepShaperReport.fromBytes([
   1, 0, 3, 0, //
   0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8, //
   0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78, //
@@ -100,7 +100,7 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     final stored = await storage.get(record.id);
-    expect(stored!.profile.nativeShaping?.toJson(), _block());
+    expect(stored!.profile.stepShaper?.toJson(), _block());
     final row = await db.select(db.profileRecords).getSingle();
     _expectOnlyNewProfileKey(row.profileJson);
   });
@@ -117,7 +117,7 @@ void main() {
     );
 
     expect(result.errors, isEmpty);
-    expect(workflows.currentWorkflow.profile.nativeShaping?.toJson(), _block());
+    expect(workflows.currentWorkflow.profile.stepShaper?.toJson(), _block());
     _expectOnlyNewProfileKey(workflows.currentWorkflow.toJson()['profile']);
   });
 
@@ -149,8 +149,8 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     final shot = await persistence.storageService.getShot('shot-old');
-    expect(shot!.workflow.machine?.nativeShaping?.toJson(), _report());
-    expect(shot.workflow.profile.nativeShaping?.toJson(), _block());
+    expect(shot!.workflow.machine?.stepShaper?.toJson(), _report());
+    expect(shot.workflow.profile.stepShaper?.toJson(), _block());
     final row = await db.select(db.shotRecords).getSingle();
     _expectOnlyNewProfileKey(row.workflowJson['profile'] as Map);
     _expectOnlyNewMachineKey(row.workflowJson['machine'] as Map);

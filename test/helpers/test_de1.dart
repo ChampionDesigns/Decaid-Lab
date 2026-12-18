@@ -1,18 +1,18 @@
 import 'dart:typed_data';
 
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/machine.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
 import 'package:rxdart/rxdart.dart';
 
-class TestDe1 implements De1Interface, NativeShapingReporter {
+class TestDe1 implements De1Interface, StepShaperReporter {
   final String _deviceId;
   final String _name;
   final String serialNumber;
@@ -23,7 +23,7 @@ class TestDe1 implements De1Interface, NativeShapingReporter {
     this.serialNumber = '1',
   });
   @override
-  NativeShapingReport? lastNativeShapingReport;
+  StepShaperReport? lastStepShaperReport;
   final BehaviorSubject<MachineSnapshot> snapshotSubject =
       BehaviorSubject.seeded(
         MachineSnapshot(

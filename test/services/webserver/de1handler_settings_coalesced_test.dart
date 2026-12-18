@@ -59,7 +59,7 @@ void main() {
     await controller.connectToDe1(
       bengle ? Bengle(transport: transport) : UnifiedDe1(transport: transport),
     );
-    if (bengle) await transport.completeNativeShapeConnectRead();
+    if (bengle) await transport.completeStepShaperConnectRead();
 
     final settingsController = SettingsController(MockSettingsService());
     await settingsController.loadSettings();

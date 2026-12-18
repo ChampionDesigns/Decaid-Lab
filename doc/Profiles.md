@@ -195,7 +195,7 @@ block and the report `settings` read with no decoded settings, but an edit of
 the record (for example its notes) writes them back unchanged. When a recorded
 workflow becomes the current workflow (repeat a shot), it loses the block.
 
-`NativeShaping.fromJson` rounds each number half up to its wire step first
+`StepShaper.fromJson` rounds each number half up to its wire step first
 (a decimal half step such as `0.29` s rounds up to `0.30` s),
 then checks the rounded value. So the stored value is the value the machine
 runs, and two blocks that round to the same bytes are equal. A PUT

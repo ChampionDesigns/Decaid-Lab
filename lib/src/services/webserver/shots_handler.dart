@@ -4,7 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/import/parsers/enjoyment_scale.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
 import 'package:reaprime/src/services/storage/bean_storage_service.dart';
 import 'package:reaprime/src/services/webserver/bounded_request_body.dart';
@@ -272,9 +272,9 @@ class ShotsHandler {
         _representClearedNoteAsEmpty(normalizedPatch, merged);
         _synchronizeLegacyAnnotationAliases(merged);
         _keepRecordedDe1Emulation(merged, existingShot.de1Emulation);
-        _keepRecordedNativeShaping(
+        _keepRecordedStepShaper(
           merged,
-          existingShot.workflow.machine?.nativeShaping,
+          existingShot.workflow.machine?.stepShaper,
         );
         merged['id'] = id;
 
@@ -323,22 +323,22 @@ class ShotsHandler {
     }
   }
 
-  static void _keepRecordedNativeShaping(
+  static void _keepRecordedStepShaper(
     Map<String, dynamic> merged,
-    NativeShapingReport? recorded,
+    StepShaperReport? recorded,
   ) {
     final workflow = merged['workflow'];
     if (workflow is! Map) return;
     final machine = workflow['machine'];
     if (machine is Map) {
-      machine.remove(NativeShapingReport.legacyMachineKey);
+      machine.remove(StepShaperReport.legacyMachineKey);
       if (recorded != null) {
-        machine[NativeShapingReport.machineKey] = recorded.toJson();
+        machine[StepShaperReport.machineKey] = recorded.toJson();
       } else {
-        machine.remove(NativeShapingReport.machineKey);
+        machine.remove(StepShaperReport.machineKey);
       }
     } else if (recorded != null) {
-      workflow['machine'] = {NativeShapingReport.machineKey: recorded.toJson()};
+      workflow['machine'] = {StepShaperReport.machineKey: recorded.toJson()};
     }
   }
 

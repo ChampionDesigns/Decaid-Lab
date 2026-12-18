@@ -7,15 +7,15 @@ import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 
 import '../../helpers/fake_ble_transport.dart';
-import '../../helpers/native_shape_machine_transport.dart';
-import '../../helpers/native_shape_report_harness.dart';
+import '../../helpers/step_shaper_machine_transport.dart';
+import '../../helpers/step_shaper_report_harness.dart';
 
 const _shortReplyLength = 8;
 
-class _ShortReplyTransport extends NativeShapeMachineTransport {
+class _ShortReplyTransport extends StepShaperMachineTransport {
   bool shortReply = true;
 
   @override
@@ -35,8 +35,8 @@ class _ShortReplyTransport extends NativeShapeMachineTransport {
     );
     if (!shortReply || characteristicUUID != Endpoint.readFromMMR.uuid) return;
     final address = data[1] << 16 | data[2] << 8 | data[3];
-    if (address != nativeShapeReportAddress &&
-        address != nativeShapeReportAddress + 16) {
+    if (address != stepShaperReportAddress &&
+        address != stepShaperReportAddress + 16) {
       return;
     }
     final reply = Uint8List(_shortReplyLength)..setRange(0, 4, data);
@@ -44,7 +44,7 @@ class _ShortReplyTransport extends NativeShapeMachineTransport {
   }
 }
 
-class _FakeAsyncMachineTransport extends NativeShapeMachineTransport {
+class _FakeAsyncMachineTransport extends StepShaperMachineTransport {
   @override
   Stream<ConnectionState> get connectionState => Stream.multi((controller) {
     controller.add(ConnectionState.connected);
@@ -52,7 +52,7 @@ class _FakeAsyncMachineTransport extends NativeShapeMachineTransport {
   });
 }
 
-Future<(Bengle, NativeShapeMachineTransport)> _connectSilentBengle() =>
+Future<(Bengle, StepShaperMachineTransport)> _connectSilentBengle() =>
     nsConnectBengle(connectLatch: null);
 
 Future<void> _afterBothShotReads() => Future<void>.delayed(
@@ -87,7 +87,7 @@ void main() {
       await bengle.setProfile(nsProfile(title: 'after the shot'));
       expect(transport.reportRequests, isEmpty);
 
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
       expect(
         log.where((l) => l.contains('reg 66 did not answer')),
         hasLength(1),
@@ -115,23 +115,23 @@ void main() {
       await nsConnect(bengle, transport, connectLatch: 4);
       transport.image = nsImage(latch: 5);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 5);
+      expect(bengle.lastStepShaperReport!.latchCount, 5);
     });
 
     test('a no-reply timeout of the old link does not stop reg 66 reads on '
         'the new link', () async {
-      const slowTimings = NativeShapingReadTimings(
+      const slowTimings = StepShaperReadTimings(
         firstReadDelay: Duration(milliseconds: 20),
         retryDelay: Duration(milliseconds: 150),
         requestTimeout: Duration(milliseconds: 400),
       );
-      final transport = NativeShapeMachineTransport();
+      final transport = StepShaperMachineTransport();
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
-        nativeShapingReadTimings: slowTimings,
+        stepShaperReadTimings: slowTimings,
       );
       addTearDown(bengle.onDisconnect);
       final log = nsCapture('DE1');
@@ -152,8 +152,8 @@ void main() {
 
       transport.image = nsImage(latch: 5);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
-      expect(bengle.lastNativeShapingReport!.latchCount, 5);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
+      expect(bengle.lastStepShaperReport!.latchCount, 5);
     });
 
     test('a reconnect sends one connect read for 0x00803974', () async {
@@ -180,7 +180,7 @@ void main() {
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
-        nativeShapingReadTimings: nsTimings,
+        stepShaperReadTimings: nsTimings,
       );
       addTearDown(bengle.onDisconnect);
       final log = nsCapture('DE1');
@@ -197,8 +197,8 @@ void main() {
       transport.image = nsImage(latch: 5);
       transport.enterState(nsIdle);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
-      expect(bengle.lastNativeShapingReport!.latchCount, 5);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
+      expect(bengle.lastStepShaperReport!.latchCount, 5);
     });
 
     test('a pour tare at espresso entry + 1.2 s is written before entry + '

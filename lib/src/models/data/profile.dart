@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:equatable/equatable.dart';
 import 'package:logging/logging.dart';
 
-import 'native_shaping.dart';
+import 'step_shaper.dart';
 import 'utils.dart';
 
 @immutable
@@ -17,8 +17,8 @@ class Profile extends Equatable {
   final double? targetWeight;
   final int targetVolumeCountStart;
   final double tankTemperature;
-  final NativeShaping? nativeShaping;
-  final Map<String, dynamic>? retiredNativeShapingJson;
+  final StepShaper? stepShaper;
+  final Map<String, dynamic>? retiredStepShaperJson;
 
   const Profile({
     required this.version,
@@ -31,8 +31,8 @@ class Profile extends Equatable {
     this.targetWeight,
     required this.targetVolumeCountStart,
     required this.tankTemperature,
-    this.nativeShaping,
-    this.retiredNativeShapingJson,
+    this.stepShaper,
+    this.retiredStepShaperJson,
   });
 
   @override
@@ -47,8 +47,8 @@ class Profile extends Equatable {
     targetWeight,
     targetVolumeCountStart,
     tankTemperature,
-    nativeShaping,
-    retiredNativeShapingJson,
+    stepShaper,
+    retiredStepShaperJson,
   ];
 
   static const unknownTitle = 'Unknown profile';
@@ -83,7 +83,7 @@ class Profile extends Equatable {
         throw ArgumentError('Profile must have "target_volume_count_start"');
       }
     }
-    final rawBlock = NativeShaping.profileBlockIn(json);
+    final rawBlock = StepShaper.profileBlockIn(json);
     final retired = mode != _BlockMode.strict && _isRetiredBlock(rawBlock);
     if (retired && mode == _BlockMode.drop) _logDroppedBlock(title);
     return Profile(
@@ -106,8 +106,8 @@ class Profile extends Equatable {
         'target_volume_count_start',
       ),
       tankTemperature: _requireFiniteProfileNumber(json, 'tank_temperature'),
-      nativeShaping: retired ? null : _parseNativeShaping(rawBlock),
-      retiredNativeShapingJson: retired && mode == _BlockMode.keep
+      stepShaper: retired ? null : _parseStepShaper(rawBlock),
+      retiredStepShaperJson: retired && mode == _BlockMode.keep
           ? Map<String, dynamic>.from(rawBlock as Map)
           : null,
     );
@@ -125,10 +125,10 @@ class Profile extends Equatable {
       'target_weight': targetWeight,
       'target_volume_count_start': targetVolumeCountStart,
       'tank_temperature': tankTemperature,
-      if (nativeShaping != null)
-        NativeShaping.profileKey: nativeShaping!.toJson()
-      else if (retiredNativeShapingJson != null)
-        NativeShaping.profileKey: retiredNativeShapingJson,
+      if (stepShaper != null)
+        StepShaper.profileKey: stepShaper!.toJson()
+      else if (retiredStepShaperJson != null)
+        StepShaper.profileKey: retiredStepShaperJson,
     };
   }
 
@@ -143,8 +143,8 @@ class Profile extends Equatable {
     double? targetWeight,
     int? targetVolumeCountStart,
     double? tankTemperature,
-    NativeShaping? nativeShaping,
-    bool clearNativeShaping = false,
+    StepShaper? stepShaper,
+    bool clearStepShaper = false,
   }) {
     return Profile(
       version: version ?? this.version,
@@ -158,12 +158,10 @@ class Profile extends Equatable {
       targetVolumeCountStart:
           targetVolumeCountStart ?? this.targetVolumeCountStart,
       tankTemperature: tankTemperature ?? this.tankTemperature,
-      nativeShaping: clearNativeShaping
+      stepShaper: clearStepShaper ? null : stepShaper ?? this.stepShaper,
+      retiredStepShaperJson: clearStepShaper || stepShaper != null
           ? null
-          : nativeShaping ?? this.nativeShaping,
-      retiredNativeShapingJson: clearNativeShaping || nativeShaping != null
-          ? null
-          : retiredNativeShapingJson,
+          : retiredStepShaperJson,
     );
   }
 
@@ -200,24 +198,22 @@ final _profileLog = Logger('Profile');
 enum _BlockMode { strict, drop, keep }
 
 bool _isRetiredBlock(Object? raw) =>
-    raw is Map && NativeShaping.hasRetiredKey(raw);
+    raw is Map && StepShaper.hasRetiredKey(raw);
 
 void _logDroppedBlock(String? title) {
   _profileLog.warning(
     'Profile "${title ?? Profile.unknownTitle}": the stored Step Shaper '
-    'block has "${NativeShaping.retiredKey}", a retired format; the profile '
+    'block has "${StepShaper.retiredKey}", a retired format; the profile '
     'loads without the block',
   );
 }
 
-NativeShaping? _parseNativeShaping(Object? raw) {
+StepShaper? _parseStepShaper(Object? raw) {
   if (raw == null) return null;
   if (raw is! Map) {
-    throw ArgumentError(
-      'Profile "${NativeShaping.profileKey}" must be an object',
-    );
+    throw ArgumentError('Profile "${StepShaper.profileKey}" must be an object');
   }
-  return NativeShaping.fromJson(Map<String, dynamic>.from(raw));
+  return StepShaper.fromJson(Map<String, dynamic>.from(raw));
 }
 
 double _requireLimiterNumber(Map<String, dynamic> json, String field) {

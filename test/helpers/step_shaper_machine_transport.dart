@@ -5,23 +5,23 @@ import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 
 import 'fake_ble_transport.dart';
 
-const nativeShapeReportAddress = 0x00803974;
+const stepShaperReportAddress = 0x00803974;
 const espressoStateByte = 0x04;
 const idleStateByte = 0x02;
 
-const exampleNativeShapingBlock = [
+const exampleStepShaperBlock = [
   0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8, //
   0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78, //
   0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
-List<int> nativeShapeReportImage({
+List<int> stepShaperReportImage({
   int source = 1,
   int rule = 0,
   required int latch,
   int flags = 0,
-  List<int> block = exampleNativeShapingBlock,
+  List<int> block = exampleStepShaperBlock,
 }) => [
   source,
   rule,
@@ -31,7 +31,7 @@ List<int> nativeShapeReportImage({
   ...List.filled(28 - block.length, 0),
 ];
 
-class NativeShapeMachineTransport extends FakeBleTransport {
+class StepShaperMachineTransport extends FakeBleTransport {
   List<int>? image;
   Object? readError;
   void Function(int readIndex)? afterRead;
@@ -42,8 +42,8 @@ class NativeShapeMachineTransport extends FakeBleTransport {
   bool _isReportRead(String uuid, Uint8List data) {
     if (uuid != Endpoint.readFromMMR.uuid || data.length < 4) return false;
     final address = data[1] << 16 | data[2] << 8 | data[3];
-    return address == nativeShapeReportAddress ||
-        address == nativeShapeReportAddress + 16;
+    return address == stepShaperReportAddress ||
+        address == stepShaperReportAddress + 16;
   }
 
   List<FakeBleWrite> get reportRequests =>
@@ -75,7 +75,7 @@ class NativeShapeMachineTransport extends FakeBleTransport {
     final readIndex = reportReads++;
     if (current != null) {
       final offset =
-          (data[1] << 16 | data[2] << 8 | data[3]) - nativeShapeReportAddress;
+          (data[1] << 16 | data[2] << 8 | data[3]) - stepShaperReportAddress;
       final reply = Uint8List(20)
         ..setRange(0, 4, data)
         ..setRange(4, 20, current, offset);

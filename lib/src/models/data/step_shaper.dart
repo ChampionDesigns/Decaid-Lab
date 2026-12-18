@@ -1,24 +1,24 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 
-enum NativeShapingMode {
+enum StepShaperMode {
   both(0),
   rise(1),
   fall(2);
 
-  const NativeShapingMode(this.code);
+  const StepShaperMode(this.code);
 
   final int code;
 
-  static NativeShapingMode parse(Object? value, String field) {
-    if (value == null) return NativeShapingMode.both;
+  static StepShaperMode parse(Object? value, String field) {
+    if (value == null) return StepShaperMode.both;
     for (final mode in values) {
       if (mode.name == value) return mode;
     }
     throw ArgumentError('step_shaper "$field" must be one of both, rise, fall');
   }
 
-  static NativeShapingMode? fromCode(int code) {
+  static StepShaperMode? fromCode(int code) {
     for (final mode in values) {
       if (mode.code == code) return mode;
     }
@@ -40,7 +40,7 @@ class PumpCurvePoint extends Equatable {
 }
 
 @immutable
-class NativeShaping extends Equatable {
+class StepShaper extends Equatable {
   static const version = 2;
   static const maxPumpCurvePoints = 8;
   static const blockLength = 28;
@@ -64,14 +64,14 @@ class NativeShaping extends Equatable {
 
   final List<PumpCurvePoint> pumpCurve;
   final double flowTau;
-  final NativeShapingMode flowMode;
+  final StepShaperMode flowMode;
   final double pressureTau;
-  final NativeShapingMode pressureMode;
+  final StepShaperMode pressureMode;
   final double pressureFilterTau;
   final double pressureRampTau;
   final double flowRampTau;
 
-  const NativeShaping._({
+  const StepShaper._({
     required this.pumpCurve,
     required this.flowTau,
     required this.flowMode,
@@ -94,7 +94,7 @@ class NativeShaping extends Equatable {
       ? profileJson[profileKey]
       : profileJson[legacyProfileKey];
 
-  factory NativeShaping.fromJson(Map<String, dynamic> json) {
+  factory StepShaper.fromJson(Map<String, dynamic> json) {
     if (hasRetiredKey(json)) {
       throw ArgumentError(
         'step_shaper "$retiredKey" is not supported; use '
@@ -140,9 +140,9 @@ class NativeShaping extends Equatable {
       pressureBytes: pressureBytes,
       flowBytes: flowBytes,
       flowTauByte: _tauByte(json, 'flow_tau'),
-      flowMode: NativeShapingMode.parse(json['flow_mode'], 'flow_mode'),
+      flowMode: StepShaperMode.parse(json['flow_mode'], 'flow_mode'),
       pressureTauByte: _tauByte(json, 'pressure_tau'),
-      pressureMode: NativeShapingMode.parse(
+      pressureMode: StepShaperMode.parse(
         json['pressure_mode'],
         'pressure_mode',
       ),
@@ -152,7 +152,7 @@ class NativeShaping extends Equatable {
     );
   }
 
-  factory NativeShaping.fromBlockBytes(List<int> bytes) {
+  factory StepShaper.fromBlockBytes(List<int> bytes) {
     if (bytes.isEmpty || bytes[0] != version) {
       throw ArgumentError(
         'step_shaper block version '
@@ -164,8 +164,8 @@ class NativeShaping extends Equatable {
         'step_shaper block must be $blockLength bytes, got ${bytes.length}',
       );
     }
-    final flowMode = NativeShapingMode.fromCode(bytes[1] >> 6 & 0x3);
-    final pressureMode = NativeShapingMode.fromCode(bytes[1] >> 4 & 0x3);
+    final flowMode = StepShaperMode.fromCode(bytes[1] >> 6 & 0x3);
+    final pressureMode = StepShaperMode.fromCode(bytes[1] >> 4 & 0x3);
     if (flowMode == null || pressureMode == null) {
       throw ArgumentError('step_shaper block has an unknown mode code');
     }
@@ -261,13 +261,13 @@ class NativeShaping extends Equatable {
     }
   }
 
-  static NativeShaping _checked({
+  static StepShaper _checked({
     required List<int> pressureBytes,
     required List<int> flowBytes,
     required int flowTauByte,
-    required NativeShapingMode flowMode,
+    required StepShaperMode flowMode,
     required int pressureTauByte,
-    required NativeShapingMode pressureMode,
+    required StepShaperMode pressureMode,
     required int pressureFilterTauByte,
     required int pressureRampTauByte,
     required int flowRampTauByte,
@@ -282,7 +282,7 @@ class NativeShaping extends Equatable {
     for (var i = 0; i < pressureBytes.length; i++) {
       _checkPoint(pressureBytes, flowBytes, i);
     }
-    return NativeShaping._(
+    return StepShaper._(
       pumpCurve: List.unmodifiable([
         for (var i = 0; i < pressureBytes.length; i++)
           PumpCurvePoint._(
@@ -394,22 +394,22 @@ class NativeShaping extends Equatable {
   ];
 }
 
-enum NativeShapingSource {
+enum StepShaperSource {
   cli(0),
   profile(1),
   cliBlockRefused(2),
   inactive(3),
   unknown(-1);
 
-  const NativeShapingSource(this.code);
+  const StepShaperSource(this.code);
 
   final int code;
 
-  static NativeShapingSource fromCode(int code) =>
+  static StepShaperSource fromCode(int code) =>
       values.firstWhere((s) => s.code == code, orElse: () => unknown);
 }
 
-enum NativeShapingRefusal {
+enum StepShaperRefusal {
   none(0),
   version(1),
   modeCode(2),
@@ -423,16 +423,16 @@ enum NativeShapingRefusal {
   flowRise(10),
   unknown(-1);
 
-  const NativeShapingRefusal(this.code);
+  const StepShaperRefusal(this.code);
 
   final int code;
 
-  static NativeShapingRefusal fromCode(int code) =>
+  static StepShaperRefusal fromCode(int code) =>
       values.firstWhere((r) => r.code == code, orElse: () => unknown);
 }
 
 @immutable
-class NativeShapingReport extends Equatable {
+class StepShaperReport extends Equatable {
   static const length = 32;
   static const machineKey = 'stepShaper';
   static const legacyMachineKey = 'nativeShaping';
@@ -445,10 +445,10 @@ class NativeShapingReport extends Equatable {
   final int latchCount;
   final bool settingsRounded;
   final bool acceptsBlockV2;
-  final NativeShaping? settings;
+  final StepShaper? settings;
   final Map<String, dynamic>? retiredSettingsJson;
 
-  const NativeShapingReport({
+  const StepShaperReport({
     required this.sourceCode,
     required this.refusalCode,
     required this.latchCount,
@@ -458,33 +458,31 @@ class NativeShapingReport extends Equatable {
     this.retiredSettingsJson,
   });
 
-  NativeShapingSource get source => NativeShapingSource.fromCode(sourceCode);
+  StepShaperSource get source => StepShaperSource.fromCode(sourceCode);
 
-  NativeShapingRefusal get refusal =>
-      NativeShapingRefusal.fromCode(refusalCode);
+  StepShaperRefusal get refusal => StepShaperRefusal.fromCode(refusalCode);
 
-  factory NativeShapingReport.fromBytes(List<int> bytes) {
+  factory StepShaperReport.fromBytes(List<int> bytes) {
     if (bytes.length != length) {
       throw ArgumentError(
         'Step Shaper report must be $length bytes, got ${bytes.length}',
       );
     }
-    return NativeShapingReport(
+    return StepShaperReport(
       sourceCode: bytes[0],
       refusalCode: bytes[1],
       latchCount: bytes[2],
       settingsRounded: bytes[3] & _roundedFlag != 0,
       acceptsBlockV2: bytes[3] & _acceptsBlockV2Flag != 0,
-      settings:
-          NativeShapingSource.fromCode(bytes[0]) == NativeShapingSource.inactive
+      settings: StepShaperSource.fromCode(bytes[0]) == StepShaperSource.inactive
           ? null
           : _settingsOrNull(bytes.sublist(_settingsOffset)),
     );
   }
 
-  static NativeShaping? _settingsOrNull(List<int> registerBlock) {
+  static StepShaper? _settingsOrNull(List<int> registerBlock) {
     try {
-      return NativeShaping.fromBlockBytes(registerBlock);
+      return StepShaper.fromBlockBytes(registerBlock);
     } on ArgumentError {
       return null;
     }
@@ -495,10 +493,10 @@ class NativeShapingReport extends Equatable {
       ? machineJson[machineKey]
       : machineJson[legacyMachineKey];
 
-  static NativeShapingReport? tryFromJson(Object? json) {
+  static StepShaperReport? tryFromJson(Object? json) {
     if (json is! Map) return null;
     try {
-      return NativeShapingReport.fromJson(Map<String, dynamic>.from(json));
+      return StepShaperReport.fromJson(Map<String, dynamic>.from(json));
     } on ArgumentError {
       return null;
     } on TypeError {
@@ -506,17 +504,16 @@ class NativeShapingReport extends Equatable {
     }
   }
 
-  factory NativeShapingReport.fromJson(Map<String, dynamic> json) {
+  factory StepShaperReport.fromJson(Map<String, dynamic> json) {
     final sourceCode = json['sourceCode'] as int;
     final settings = json['settings'];
     final readSettings =
-        NativeShapingSource.fromCode(sourceCode) !=
-            NativeShapingSource.inactive &&
+        StepShaperSource.fromCode(sourceCode) != StepShaperSource.inactive &&
         settings is Map;
     final decoded = readSettings
         ? _jsonSettingsOrNull(Map<String, dynamic>.from(settings))
         : null;
-    return NativeShapingReport(
+    return StepShaperReport(
       sourceCode: sourceCode,
       refusalCode: json['refusalCode'] as int,
       latchCount: json['latchCount'] as int,
@@ -529,9 +526,9 @@ class NativeShapingReport extends Equatable {
     );
   }
 
-  static NativeShaping? _jsonSettingsOrNull(Map<String, dynamic> settings) {
+  static StepShaper? _jsonSettingsOrNull(Map<String, dynamic> settings) {
     try {
-      return NativeShaping.fromJson(settings);
+      return StepShaper.fromJson(settings);
     } on ArgumentError {
       return null;
     } on TypeError {

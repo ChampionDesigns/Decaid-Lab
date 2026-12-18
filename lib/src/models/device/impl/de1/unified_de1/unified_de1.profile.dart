@@ -10,8 +10,8 @@ const double _bengleMaxFlowMlPerSec = 20.0;
 const double _maxStepTemperature = 127.5;
 const int _maxStepVolume = 1023;
 const double _maxPowerExitWatts = 25.5;
-const _nativeShapingSlots = [21, 22, 23, 24];
-const _nativeShapingSlotLength = 7;
+const _stepShaperSlots = [21, 22, 23, 24];
+const _stepShaperSlotLength = 7;
 const _maxProfileSteps = 20;
 const double _kDefaultPressureFlowLimit = 8.0;
 const double _kDefaultPressureFlowRange = 1.0;
@@ -47,7 +47,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     _assertProfileEncodable(profile);
     await _writeHeader(profile);
     await _writeSteps(profile, policy);
-    await _writeNativeShapingBlock(profile);
+    await _writeStepShaperBlock(profile);
     await _writeTail(profile);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
   }
@@ -363,14 +363,14 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return range;
   }
 
-  Future<void> _writeNativeShapingBlock(Profile profile) async {
-    final shaping = profile.nativeShaping;
+  Future<void> _writeStepShaperBlock(Profile profile) async {
+    final shaping = profile.stepShaper;
     if (!isBengle || shaping == null) return;
     final block = shaping.toBlockBytes();
-    for (final (i, slot) in _nativeShapingSlots.indexed) {
+    for (final (i, slot) in _stepShaperSlots.indexed) {
       final data = Uint8List(8);
       data[0] = slot;
-      data.setRange(1, 8, block, i * _nativeShapingSlotLength);
+      data.setRange(1, 8, block, i * _stepShaperSlotLength);
       await _transport.writeWithResponse(Endpoint.frameWrite, data);
     }
   }

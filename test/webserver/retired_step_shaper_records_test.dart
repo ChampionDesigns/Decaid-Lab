@@ -127,8 +127,8 @@ void main() {
     test('reads with no decoded settings and no profile block', () async {
       final shot = await persistence.storageService.getShot('old');
 
-      expect(shot!.workflow.profile.nativeShaping, isNull);
-      expect(shot.workflow.machine!.nativeShaping!.settings, isNull);
+      expect(shot!.workflow.profile.stepShaper, isNull);
+      expect(shot.workflow.machine!.stepShaper!.settings, isNull);
     });
   });
 

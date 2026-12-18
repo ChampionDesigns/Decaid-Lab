@@ -70,7 +70,7 @@ void main() {
       );
     }
     await bengle.onConnect();
-    await transport.completeNativeShapeConnectRead();
+    await transport.completeStepShaperConnectRead();
     addTearDown(bengle.onDisconnect);
     return bengle;
   }
@@ -287,7 +287,7 @@ void main() {
       await bengle.onDisconnect();
       answerPurgeRead(_purgeNeeded);
       await connecting;
-      await transport.completeNativeShapeConnectRead();
+      await transport.completeStepShaperConnectRead();
       transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
@@ -303,7 +303,7 @@ void main() {
         await bengle.dispose();
         answerPurgeRead(_purgeNeeded);
         await connecting;
-        await transport.completeNativeShapeConnectRead();
+        await transport.completeStepShaperConnectRead();
         transport.emitNotification(Endpoint.stateInfo, [0x02, 26]);
         await Future<void>.delayed(const Duration(milliseconds: 100));
 
@@ -353,7 +353,7 @@ void main() {
         transport.queuePaletteHydrationResponses();
         transport.queueMmrResponseInt(MMRItem.pumpPurgeStatus, _purgeNeeded);
         await bengle.onConnect();
-        await transport.completeNativeShapeConnectRead();
+        await transport.completeStepShaperConnectRead();
 
         expect(_mmrReads(transport, MMRItem.featureCaps), hasLength(1));
         expect(bengle.pistonPurgeSupported, isTrue);
@@ -371,7 +371,7 @@ void main() {
       transport.queueMmrResponseInt(MMRItem.calFlowEst, 1000);
       transport.queuePaletteHydrationResponses();
       await bengle.onConnect();
-      await transport.completeNativeShapeConnectRead();
+      await transport.completeStepShaperConnectRead();
 
       expect(bengle.pistonPurgeSupported, isTrue);
       expect(bengle.latestPistonPurgeStatus, isNull);

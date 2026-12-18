@@ -7,7 +7,7 @@ import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/controllers/workflow_device_sync.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/profile_hash.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
@@ -1096,7 +1096,7 @@ void main() {
       workflowController.setWorkflow(
         current.copyWith(
           profile: current.profile.copyWith(
-            nativeShaping: NativeShaping.fromJson(storedBlock),
+            stepShaper: StepShaper.fromJson(storedBlock),
           ),
         ),
       );
@@ -1104,11 +1104,11 @@ void main() {
     }
 
     Map<String, dynamic>? storedJson() =>
-        workflowController.currentWorkflow.profile.nativeShaping?.toJson();
+        workflowController.currentWorkflow.profile.stepShaper?.toJson();
 
     Map<String, dynamic> completeProfileJson() {
       final json = workflowController.currentWorkflow.profile
-          .copyWith(clearNativeShaping: true)
+          .copyWith(clearStepShaper: true)
           .toJson();
       expect(json.containsKey('step_shaper'), isFalse);
       return json;
@@ -1155,7 +1155,7 @@ void main() {
         },
       });
 
-      final expected = NativeShaping.fromJson({
+      final expected = StepShaper.fromJson({
         'pump_curve': [
           {'pressure': 1.0, 'flow': 20.0},
         ],
@@ -1218,7 +1218,7 @@ void main() {
         },
       });
 
-      final defaults = NativeShaping.fromJson(const {});
+      final defaults = StepShaper.fromJson(const {});
       final block = body['profile']['step_shaper'] as Map<String, dynamic>;
       expect(block['flow_tau'], 1.0);
       expect(block['pressure_tau'], defaults.pressureTau);
@@ -1242,7 +1242,7 @@ void main() {
       });
 
       final expected = {
-        ...NativeShaping.fromJson(const {}).toJson(),
+        ...StepShaper.fromJson(const {}).toJson(),
         'pressure_filter_tau': 0.5,
       };
       expect(body['profile']['step_shaper'], expected);
@@ -1262,7 +1262,7 @@ void main() {
       });
 
       final expected = {
-        ...NativeShaping.fromJson(const {}).toJson(),
+        ...StepShaper.fromJson(const {}).toJson(),
         'pressure_ramp_tau': 0.52,
         'flow_ramp_tau': 2.0,
       };
@@ -1328,7 +1328,7 @@ void main() {
       workflowController.setWorkflow(
         workflowController.currentWorkflow.copyWith(
           profile: workflowController.currentWorkflow.profile.copyWith(
-            nativeShaping: NativeShaping.fromJson({
+            stepShaper: StepShaper.fromJson({
               ...storedBlock,
               'pressure_filter_tau': 1.0,
             }),
@@ -1348,7 +1348,7 @@ void main() {
         workflowController
             .currentWorkflow
             .profile
-            .nativeShaping!
+            .stepShaper!
             .pressureFilterTau,
         0.0,
       );

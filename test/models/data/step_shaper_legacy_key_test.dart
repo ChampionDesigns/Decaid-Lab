@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/import/parsers/profile_v2_parser.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/profile_hash.dart';
 import 'package:reaprime/src/models/data/profile_record.dart';
@@ -54,7 +54,7 @@ const _retiredBlock = <String, dynamic>{
   'ramp_factor': 1.0,
 };
 
-Map<String, dynamic> _report() => NativeShapingReport.fromBytes([
+Map<String, dynamic> _report() => StepShaperReport.fromBytes([
   1, 0, 3, 0, //
   0x02, 0x05, 0x19, 0x19, 0x32, 0x0A, 0xC8, //
   0x1E, 0x78, 0x3C, 0x3C, 0x5A, 0x32, 0x78, //
@@ -62,7 +62,7 @@ Map<String, dynamic> _report() => NativeShapingReport.fromBytes([
   0, 0, 0, 0, 0, 0, 0,
 ]).toJson();
 
-Map<String, dynamic> _otherReport() => NativeShapingReport.fromBytes([
+Map<String, dynamic> _otherReport() => StepShaperReport.fromBytes([
   0, 0, 9, 0, //
   0x02, 0x01, 0x0A, 0x0A, 0x32, 0x0A, 0xC8, //
   0, 0, 0, 0, 0, 0, 0, //
@@ -99,7 +99,7 @@ void main() {
           'key', () {
         final profile = parse(_bundledJson()..[_oldProfileKey] = _block());
 
-        expect(profile.nativeShaping?.toJson(), _block());
+        expect(profile.stepShaper?.toJson(), _block());
         _expectOnlyNewProfileKey(profile.toJson(), _block());
       });
 
@@ -107,7 +107,7 @@ void main() {
           'key', () {
         final profile = parse(_bundledJson()..[_newProfileKey] = _block());
 
-        expect(profile.nativeShaping?.toJson(), _block());
+        expect(profile.stepShaper?.toJson(), _block());
         _expectOnlyNewProfileKey(profile.toJson(), _block());
       });
 
@@ -119,7 +119,7 @@ void main() {
             ..[_newProfileKey] = _block(),
         );
 
-        expect(profile.nativeShaping?.toJson(), _block());
+        expect(profile.stepShaper?.toJson(), _block());
         _expectOnlyNewProfileKey(profile.toJson(), _block());
       });
     }
@@ -139,7 +139,7 @@ void main() {
         _bundledJson()..[_oldProfileKey] = _retiredBlock,
       );
 
-      expect(profile.nativeShaping, isNull);
+      expect(profile.stepShaper, isNull);
       _expectOnlyNewProfileKey(profile.toJson(), _retiredBlock);
     });
 
@@ -149,7 +149,7 @@ void main() {
         _bundledJson()..[_oldProfileKey] = _retiredBlock,
       );
 
-      expect(profile.nativeShaping, isNull);
+      expect(profile.stepShaper, isNull);
       expect(profile.toJson().containsKey(_oldProfileKey), isFalse);
       expect(profile.toJson().containsKey(_newProfileKey), isFalse);
     });
@@ -159,7 +159,7 @@ void main() {
         _bundledJson()..[_oldProfileKey] = _block(),
       );
 
-      expect(record.profile.nativeShaping?.toJson(), _block());
+      expect(record.profile.stepShaper?.toJson(), _block());
       _expectOnlyNewProfileKey(record.toJson()['profile'], _block());
     });
 
@@ -174,7 +174,7 @@ void main() {
 
       final record = ProfileRecord.fromJson({...json, 'profile': profileJson});
 
-      expect(record.profile.nativeShaping?.toJson(), _block());
+      expect(record.profile.stepShaper?.toJson(), _block());
       expect(record.id, created.id);
       _expectOnlyNewProfileKey(record.toJson()['profile'], _block());
     });
@@ -218,14 +218,14 @@ void main() {
         'new key', () {
       final machine = WorkflowMachine.fromJson({_oldMachineKey: _report()});
 
-      expect(machine.nativeShaping?.toJson(), _report());
+      expect(machine.stepShaper?.toJson(), _report());
       _expectOnlyNewMachineKey(machine.toJson(), _report());
     });
 
     test('WorkflowMachine.fromJson reads the new key', () {
       final machine = WorkflowMachine.fromJson({_newMachineKey: _report()});
 
-      expect(machine.nativeShaping?.toJson(), _report());
+      expect(machine.stepShaper?.toJson(), _report());
       _expectOnlyNewMachineKey(machine.toJson(), _report());
     });
 
@@ -236,7 +236,7 @@ void main() {
         _newMachineKey: _report(),
       });
 
-      expect(machine.nativeShaping?.toJson(), _report());
+      expect(machine.stepShaper?.toJson(), _report());
       _expectOnlyNewMachineKey(machine.toJson(), _report());
     });
 
@@ -249,8 +249,8 @@ void main() {
           'keys', () {
         final shot = parse(shotJson({_oldMachineKey: _report()}));
 
-        expect(shot.workflow.machine?.nativeShaping?.toJson(), _report());
-        expect(shot.workflow.profile.nativeShaping?.toJson(), _block());
+        expect(shot.workflow.machine?.stepShaper?.toJson(), _report());
+        expect(shot.workflow.profile.stepShaper?.toJson(), _block());
         final workflow = shot.toJson()['workflow'] as Map<String, dynamic>;
         _expectOnlyNewMachineKey(
           workflow['machine'] as Map<String, dynamic>,
@@ -272,7 +272,7 @@ void main() {
       test('Workflow.$name reads the old profile key', () {
         final workflow = parse(workflowJson({}));
 
-        expect(workflow.profile.nativeShaping?.toJson(), _block());
+        expect(workflow.profile.stepShaper?.toJson(), _block());
         _expectOnlyNewProfileKey(
           workflow.toJson()['profile'] as Map<String, dynamic>,
           _block(),

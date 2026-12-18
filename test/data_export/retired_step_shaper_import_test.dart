@@ -85,7 +85,7 @@ void main() {
       expect(result.imported, 1);
       final stored = await storage.get('profile:archived-with-retired-block');
       expect(stored!.profile.title, 'Old shaped');
-      expect(stored.profile.nativeShaping, isNull);
+      expect(stored.profile.stepShaper, isNull);
     });
 
     test('overwrite of the same stored profile keeps its id and stored '
@@ -134,7 +134,7 @@ void main() {
     expect(result.errors, isEmpty);
     expect(result.imported, 1);
     expect(workflows.currentWorkflow.id, 'wf-old');
-    expect(workflows.currentWorkflow.profile.nativeShaping, isNull);
+    expect(workflows.currentWorkflow.profile.stepShaper, isNull);
     expect(
       workflows.currentWorkflow.toJson()['profile'],
       isNot(contains('native_shaping')),

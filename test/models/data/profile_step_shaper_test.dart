@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/profile_hash.dart';
 
@@ -55,23 +55,23 @@ List<int> _report({
 }) => [source, rule, latch, flags, ...block];
 
 void main() {
-  group('NativeShaping.fromJson', () {
+  group('StepShaper.fromJson', () {
     test('round-trips the example and encodes the example bytes', () {
-      final shaping = NativeShaping.fromJson(_example());
+      final shaping = StepShaper.fromJson(_example());
 
       expect(shaping.toJson(), _example());
       expect(
-        NativeShaping.fromJson(
+        StepShaper.fromJson(
           jsonDecode(jsonEncode(shaping.toJson())) as Map<String, dynamic>,
         ),
         shaping,
       );
       expect(shaping.toBlockBytes(), _exampleBlock);
-      expect(NativeShaping.fromBlockBytes(_exampleBlock), shaping);
+      expect(StepShaper.fromBlockBytes(_exampleBlock), shaping);
     });
 
     test('absent keys inside the block take the defaults', () {
-      final shaping = NativeShaping.fromJson({});
+      final shaping = StepShaper.fromJson({});
 
       expect(shaping.toJson(), {
         'version': 2,
@@ -85,7 +85,7 @@ void main() {
         'flow_ramp_tau': 0.0,
       });
       expect(
-        NativeShaping.fromJson({'flow_tau': 0.4, 'pressure_mode': 'rise'})
+        StepShaper.fromJson({'flow_tau': 0.4, 'pressure_mode': 'rise'})
             .toJson(),
         {
           'version': 2,
@@ -102,7 +102,7 @@ void main() {
     });
 
     test('rounds each number to its wire step, half up', () {
-      final shaping = NativeShaping.fromJson({
+      final shaping = StepShaper.fromJson({
         ..._withCurve([
           [2.96, 19.94],
           [5.04, 11.96],
@@ -133,7 +133,7 @@ void main() {
         (2.03, 2.04),
         (0.01, 0.02),
       ]) {
-        final shaping = NativeShaping.fromJson({
+        final shaping = StepShaper.fromJson({
           'flow_tau': raw,
           'pressure_tau': raw,
           'pressure_filter_tau': raw,
@@ -156,7 +156,7 @@ void main() {
       }
       for (var tenths = 5; tenths < 135; tenths++) {
         final raw = tenths / 10 + 0.05;
-        final shaping = NativeShaping.fromJson(
+        final shaping = StepShaper.fromJson(
           _withCurve([
             [raw, raw > 20 ? 20 : raw],
           ]),
@@ -167,11 +167,11 @@ void main() {
           reason: 'pressure $raw',
         );
       }
-      expect(NativeShaping.fromJson({'flow_tau': 0.2899}).flowTau, 0.28);
+      expect(StepShaper.fromJson({'flow_tau': 0.2899}).flowTau, 0.28);
     });
 
     test('accepts a value that passes its rule only after rounding', () {
-      final shaping = NativeShaping.fromJson({
+      final shaping = StepShaper.fromJson({
         ..._withCurve([
           [0.46, 20.04],
           [0.96, 12.0],
@@ -190,7 +190,7 @@ void main() {
 
     test('checks the rounded value, not the raw value, at each limit', () {
       expect(
-        NativeShaping.fromJson(
+        StepShaper.fromJson(
           _withCurve([
             [1.0, 20.0],
             [1.45, 12.0],
@@ -199,7 +199,7 @@ void main() {
         1.5,
       );
       expect(
-        () => NativeShaping.fromJson(
+        () => StepShaper.fromJson(
           _withCurve([
             [1.0, 20.0],
             [1.44, 12.0],
@@ -207,13 +207,13 @@ void main() {
         ),
         _refuses('pump_curve[1].pressure'),
       );
-      expect(NativeShaping.fromJson({'flow_tau': 5.009}).flowTau, 5.0);
+      expect(StepShaper.fromJson({'flow_tau': 5.009}).flowTau, 5.0);
       expect(
-        () => NativeShaping.fromJson({'flow_tau': 5.01}),
+        () => StepShaper.fromJson({'flow_tau': 5.01}),
         _refuses('flow_tau'),
       );
       expect(
-        () => NativeShaping.fromJson(
+        () => StepShaper.fromJson(
           _withCurve([
             [1.0, 20.05],
           ]),
@@ -342,20 +342,20 @@ void main() {
       };
       for (final MapEntry(key: name, value: (json, field)) in cases.entries) {
         test(name, () {
-          expect(() => NativeShaping.fromJson(json), _refuses(field));
+          expect(() => StepShaper.fromJson(json), _refuses(field));
         });
       }
     });
   });
 
-  group('NativeShaping.fromBlockBytes', () {
+  group('StepShaper.fromBlockBytes', () {
     List<int> withByte(int index, int value) =>
         List.of(_exampleBlock)..[index] = value;
 
     test('refuses a version that is not 2', () {
       for (final version in [0, 1, 3, 255]) {
         expect(
-          () => NativeShaping.fromBlockBytes(withByte(0, version)),
+          () => StepShaper.fromBlockBytes(withByte(0, version)),
           _refuses('version'),
           reason: 'version $version',
         );
@@ -364,53 +364,53 @@ void main() {
 
     test('refuses mode code 3 and a point count above 8', () {
       expect(
-        () => NativeShaping.fromBlockBytes(withByte(1, 0xC5)),
+        () => StepShaper.fromBlockBytes(withByte(1, 0xC5)),
         throwsArgumentError,
       );
       expect(
-        () => NativeShaping.fromBlockBytes(withByte(1, 0x39)),
+        () => StepShaper.fromBlockBytes(withByte(1, 0x39)),
         throwsArgumentError,
       );
     });
 
     test('refuses unused point bytes that are not 0', () {
       expect(
-        () => NativeShaping.fromBlockBytes(withByte(15, 1)),
+        () => StepShaper.fromBlockBytes(withByte(15, 1)),
         throwsArgumentError,
       );
     });
 
     test('refuses the firmware vector with a flow that rises', () {
       expect(
-        () => NativeShaping.fromBlockBytes(withByte(10, 0x82)),
+        () => StepShaper.fromBlockBytes(withByte(10, 0x82)),
         _refuses('pump_curve[2].flow'),
       );
     });
 
     test('decodes the modes from their bits', () {
-      final shaping = NativeShaping.fromBlockBytes(withByte(1, 0x65));
+      final shaping = StepShaper.fromBlockBytes(withByte(1, 0x65));
 
-      expect(shaping.flowMode, NativeShapingMode.rise);
-      expect(shaping.pressureMode, NativeShapingMode.fall);
+      expect(shaping.flowMode, StepShaperMode.rise);
+      expect(shaping.pressureMode, StepShaperMode.fall);
       expect(shaping.toBlockBytes()[1], 0x65);
     });
   });
 
-  group('Profile.nativeShaping', () {
+  group('Profile.stepShaper', () {
     test('an absent block stays absent and toJson writes no key', () {
       final profile = Profile.fromJson(_bundledJson());
-      expect(profile.nativeShaping, isNull);
+      expect(profile.stepShaper, isNull);
       expect(profile.toJson().containsKey('step_shaper'), isFalse);
 
       final nullJson = _bundledJson()..['step_shaper'] = null;
-      expect(Profile.fromJson(nullJson).nativeShaping, isNull);
+      expect(Profile.fromJson(nullJson).stepShaper, isNull);
     });
 
     test('round-trips through toJson and fromJson', () {
       final json = _bundledJson()..['step_shaper'] = _example();
       final profile = Profile.fromJson(json);
 
-      expect(profile.nativeShaping, NativeShaping.fromJson(_example()));
+      expect(profile.stepShaper, StepShaper.fromJson(_example()));
       expect(profile.toJson()['step_shaper'], _example());
       expect(
         Profile.fromJson(
@@ -432,10 +432,10 @@ void main() {
     test('two profiles that differ only in the block are not equal', () {
       final plain = Profile.fromJson(_bundledJson());
       final shaped = plain.copyWith(
-        nativeShaping: NativeShaping.fromJson(_example()),
+        stepShaper: StepShaper.fromJson(_example()),
       );
       final otherShape = plain.copyWith(
-        nativeShaping: NativeShaping.fromJson({..._example(), 'flow_tau': 1}),
+        stepShaper: StepShaper.fromJson({..._example(), 'flow_tau': 1}),
       );
 
       expect(shaped, isNot(plain));
@@ -447,9 +447,9 @@ void main() {
         _bundledJson()..['step_shaper'] = _example(),
       );
 
-      expect(shaped.copyWith(title: 'Other').nativeShaping, isNotNull);
-      final cleared = shaped.copyWith(clearNativeShaping: true);
-      expect(cleared.nativeShaping, isNull);
+      expect(shaped.copyWith(title: 'Other').stepShaper, isNotNull);
+      final cleared = shaped.copyWith(clearStepShaper: true);
+      expect(cleared.stepShaper, isNull);
       expect(cleared, Profile.fromJson(_bundledJson()));
     });
   });
@@ -465,11 +465,9 @@ void main() {
     test('a profile that differs only in the block has a new hash', () {
       final plain = Profile.fromJson(_bundledJson());
       final shaped = plain.copyWith(
-        nativeShaping: NativeShaping.fromJson(_example()),
+        stepShaper: StepShaper.fromJson(_example()),
       );
-      final allDefaults = plain.copyWith(
-        nativeShaping: NativeShaping.fromJson({}),
-      );
+      final allDefaults = plain.copyWith(stepShaper: StepShaper.fromJson({}));
 
       final hashes = {
         ProfileHash.calculateProfileHash(plain),
@@ -505,64 +503,62 @@ void main() {
       expect(
         ProfileHash.calculateProfileHash(shapedWith({})),
         ProfileHash.calculateProfileHash(
-          shapedWith(NativeShaping.fromJson({}).toJson()),
+          shapedWith(StepShaper.fromJson({}).toJson()),
         ),
       );
     });
   });
 
-  group('NativeShapingReport.fromBytes', () {
+  group('StepShaperReport.fromBytes', () {
     test('decodes a profile source with the example settings', () {
-      final report = NativeShapingReport.fromBytes(_report());
+      final report = StepShaperReport.fromBytes(_report());
 
-      expect(report.source, NativeShapingSource.profile);
-      expect(report.refusal, NativeShapingRefusal.none);
+      expect(report.source, StepShaperSource.profile);
+      expect(report.refusal, StepShaperRefusal.none);
       expect(report.latchCount, 7);
       expect(report.settingsRounded, isFalse);
-      expect(report.settings, NativeShaping.fromJson(_example()));
+      expect(report.settings, StepShaper.fromJson(_example()));
     });
 
     test('decodes a CLI source', () {
-      final report = NativeShapingReport.fromBytes(_report(source: 0));
+      final report = StepShaperReport.fromBytes(_report(source: 0));
 
-      expect(report.source, NativeShapingSource.cli);
-      expect(report.settings, NativeShaping.fromJson(_example()));
+      expect(report.source, StepShaperSource.cli);
+      expect(report.settings, StepShaper.fromJson(_example()));
     });
 
     test('decodes a refused block with its rule', () {
-      final report = NativeShapingReport.fromBytes(
-        _report(source: 2, rule: 10),
-      );
+      final report = StepShaperReport.fromBytes(_report(source: 2, rule: 10));
 
-      expect(report.source, NativeShapingSource.cliBlockRefused);
-      expect(report.refusal, NativeShapingRefusal.flowRise);
+      expect(report.source, StepShaperSource.cliBlockRefused);
+      expect(report.refusal, StepShaperRefusal.flowRise);
       expect(report.toJson()['refusal'], 'flowRise');
     });
 
     test('decodes DE1 emulation with no settings', () {
-      final report = NativeShapingReport.fromBytes(
+      final report = StepShaperReport.fromBytes(
         _report(source: 3, block: List.filled(28, 0)),
       );
 
-      expect(report.source, NativeShapingSource.inactive);
+      expect(report.source, StepShaperSource.inactive);
       expect(report.settings, isNull);
       expect(report.toJson().containsKey('settings'), isFalse);
     });
 
     test('gives no settings in DE1 emulation even for a valid block', () {
-      final report = NativeShapingReport.fromBytes(_report(source: 3));
+      final report = StepShaperReport.fromBytes(_report(source: 3));
 
-      expect(report.source, NativeShapingSource.inactive);
+      expect(report.source, StepShaperSource.inactive);
       expect(report.settings, isNull);
     });
 
     test('reads bit 0 of the flags as rounded settings', () {
       expect(
-        NativeShapingReport.fromBytes(_report(flags: 1)).settingsRounded,
+        StepShaperReport.fromBytes(_report(flags: 1)).settingsRounded,
         isTrue,
       );
       expect(
-        NativeShapingReport.fromBytes(_report(flags: 0xFE)).settingsRounded,
+        StepShaperReport.fromBytes(_report(flags: 0xFE)).settingsRounded,
         isFalse,
       );
     });
@@ -572,7 +568,7 @@ void main() {
         ..[21] = 0x19
         ..[22] = 0x32;
 
-      final settings = NativeShapingReport.fromBytes(_report(block: block))
+      final settings = StepShaperReport.fromBytes(_report(block: block))
           .settings!;
 
       expect(settings.pressureFilterTau, 0.5);
@@ -583,7 +579,7 @@ void main() {
       for (var index = 23; index < 28; index++) {
         final block = List.of(_exampleBlock)..[index] = 1;
         expect(
-          NativeShapingReport.fromBytes(_report(block: block)).settings,
+          StepShaperReport.fromBytes(_report(block: block)).settings,
           isNull,
           reason: 'report byte ${index + 4}',
         );
@@ -593,37 +589,35 @@ void main() {
     test('gives no settings for a version 1 block', () {
       final v1Block = List.of(_exampleBlock)..[0] = 1;
 
-      final report = NativeShapingReport.fromBytes(_report(block: v1Block));
+      final report = StepShaperReport.fromBytes(_report(block: v1Block));
 
-      expect(report.source, NativeShapingSource.profile);
+      expect(report.source, StepShaperSource.profile);
       expect(report.settings, isNull);
       expect(report.toJson().containsKey('settings'), isFalse);
     });
 
     test('keeps an unknown source or rule code as unknown', () {
-      final report = NativeShapingReport.fromBytes(
-        _report(source: 9, rule: 42),
-      );
+      final report = StepShaperReport.fromBytes(_report(source: 9, rule: 42));
 
-      expect(report.source, NativeShapingSource.unknown);
+      expect(report.source, StepShaperSource.unknown);
       expect(report.sourceCode, 9);
-      expect(report.refusal, NativeShapingRefusal.unknown);
+      expect(report.refusal, StepShaperRefusal.unknown);
       expect(report.refusalCode, 42);
-      expect(report.settings, NativeShaping.fromJson(_example()));
+      expect(report.settings, StepShaper.fromJson(_example()));
     });
 
     test('gives no settings for a block it cannot decode', () {
       final badBlock = List.of(_exampleBlock)..[0] = 3;
 
       expect(
-        NativeShapingReport.fromBytes(_report(block: badBlock)).settings,
+        StepShaperReport.fromBytes(_report(block: badBlock)).settings,
         isNull,
       );
     });
 
     test('refuses a length that is not 32 bytes', () {
       expect(
-        () => NativeShapingReport.fromBytes(_report().sublist(0, 31)),
+        () => StepShaperReport.fromBytes(_report().sublist(0, 31)),
         throwsArgumentError,
       );
     });
@@ -635,12 +629,12 @@ void main() {
         _report(source: 3, block: List.filled(28, 0)),
         _report(source: 9, rule: 42),
       ]) {
-        final report = NativeShapingReport.fromBytes(bytes);
+        final report = StepShaperReport.fromBytes(bytes);
         final json =
             jsonDecode(jsonEncode(report.toJson())) as Map<String, dynamic>;
-        expect(NativeShapingReport.fromJson(json), report);
+        expect(StepShaperReport.fromJson(json), report);
       }
-      expect(NativeShapingReport.fromBytes(_report()).toJson(), {
+      expect(StepShaperReport.fromBytes(_report()).toJson(), {
         'source': 'profile',
         'sourceCode': 1,
         'refusal': 'none',
@@ -653,13 +647,13 @@ void main() {
     });
 
     test('tryFromJson gives null for a value it cannot read', () {
-      expect(NativeShapingReport.tryFromJson(null), isNull);
-      expect(NativeShapingReport.tryFromJson(true), isNull);
-      expect(NativeShapingReport.tryFromJson({'sourceCode': 'x'}), isNull);
+      expect(StepShaperReport.tryFromJson(null), isNull);
+      expect(StepShaperReport.tryFromJson(true), isNull);
+      expect(StepShaperReport.tryFromJson({'sourceCode': 'x'}), isNull);
     });
   });
 
-  group('NativeShapingReport.fromJson', () {
+  group('StepShaperReport.fromJson', () {
     Map<String, dynamic> json({int source = 1, Object? settings}) => {
       'sourceCode': source,
       'refusalCode': 0,
@@ -669,13 +663,13 @@ void main() {
     };
 
     test('gives no settings for source 3, as fromBytes does', () {
-      final report = NativeShapingReport.fromJson(json(source: 3));
+      final report = StepShaperReport.fromJson(json(source: 3));
 
-      expect(report.source, NativeShapingSource.inactive);
+      expect(report.source, StepShaperSource.inactive);
       expect(report.settings, isNull);
       expect(
         report,
-        NativeShapingReport.fromBytes(_report(source: 3, latch: 4, flags: 1)),
+        StepShaperReport.fromBytes(_report(source: 3, latch: 4, flags: 1)),
       );
     });
 
@@ -687,7 +681,7 @@ void main() {
           {'pump_curve': 'x'},
           {'flow_mode': 7},
         ]) {
-          final report = NativeShapingReport.fromJson(json(settings: settings));
+          final report = StepShaperReport.fromJson(json(settings: settings));
 
           expect(report.sourceCode, 1, reason: '$settings');
           expect(report.refusalCode, 0);
@@ -695,7 +689,7 @@ void main() {
           expect(report.settingsRounded, isTrue);
           expect(report.settings, isNull);
           expect(
-            NativeShapingReport.tryFromJson(json(settings: settings)),
+            StepShaperReport.tryFromJson(json(settings: settings)),
             report,
           );
         }

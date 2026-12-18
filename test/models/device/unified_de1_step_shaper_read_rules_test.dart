@@ -1,25 +1,25 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reaprime/src/models/data/native_shaping.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
-import 'package:reaprime/src/models/device/native_shaping_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 
 import '../../helpers/fake_ble_transport.dart';
-import '../../helpers/native_shape_machine_transport.dart';
-import '../../helpers/native_shape_report_harness.dart';
+import '../../helpers/step_shaper_machine_transport.dart';
+import '../../helpers/step_shaper_report_harness.dart';
 
 void main() {
   group('re-latch after an upload during the shot', () {
-    Future<(Bengle, NativeShapeMachineTransport)> shotWithReport() async {
+    Future<(Bengle, StepShaperMachineTransport)> shotWithReport() async {
       final (bengle, transport) = await nsConnectBengle(connectLatch: 4);
       transport.image = nsImage(latch: 5);
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
-      expect(bengle.lastNativeShapingReport!.latchCount, 5);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
+      expect(bengle.lastStepShaperReport!.latchCount, 5);
       return (bengle, transport);
     }
 
@@ -32,29 +32,29 @@ void main() {
       await bengle.setProfile(nsProfile(title: 'during the shot'));
 
       expect(transport.reportReads - readsBefore, 3);
-      final report = bengle.lastNativeShapingReport!;
+      final report = bengle.lastStepShaperReport!;
       expect(report.latchCount, 6);
-      expect(report.settings, NativeShaping.fromBlockBytes(nsOtherBlock));
+      expect(report.settings, StepShaper.fromBlockBytes(nsOtherBlock));
       expect(log.where((l) => l.contains('re-latched')), hasLength(1));
     });
 
     test('the same count at the post-upload read keeps the report', () async {
       final (bengle, transport) = await shotWithReport();
-      final accepted = bengle.lastNativeShapingReport;
+      final accepted = bengle.lastStepShaperReport;
       final readsBefore = transport.reportReads;
 
       await bengle.setProfile(nsProfile(title: 'during the shot'));
 
       expect(transport.reportReads - readsBefore, 3);
-      expect(bengle.lastNativeShapingReport, same(accepted));
+      expect(bengle.lastStepShaperReport, same(accepted));
     });
 
-    Future<(Bengle, NativeShapeMachineTransport)> shotWithNoLatch() async {
+    Future<(Bengle, StepShaperMachineTransport)> shotWithNoLatch() async {
       final (bengle, transport) = await nsConnectBengle(connectLatch: 4);
       transport.enterState(nsEspresso);
       await nsUntil(() => transport.reportReads >= 6);
       await nsSettle();
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
       return (bengle, transport);
     }
 
@@ -65,9 +65,9 @@ void main() {
 
       await bengle.setProfile(nsProfile(title: 'during the shot'));
 
-      final report = bengle.lastNativeShapingReport!;
+      final report = bengle.lastStepShaperReport!;
       expect(report.latchCount, 5);
-      expect(report.settings, NativeShaping.fromBlockBytes(nsOtherBlock));
+      expect(report.settings, StepShaper.fromBlockBytes(nsOtherBlock));
     });
 
     test('a post-upload read that a new shot start overtakes gives the new '
@@ -87,7 +87,7 @@ void main() {
       await bengle.setProfile(nsProfile(title: 'during the shot'));
       await nsSettle();
 
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
       expect(log.where((l) => l.contains('re-latched')), isEmpty);
     });
 
@@ -99,13 +99,13 @@ void main() {
       await bengle.setProfile(nsProfile(title: 'during the shot'));
 
       expect(transport.reportReads - readsBefore, 3);
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
     });
 
     test('an upload after the machine left espresso does not replace the '
         'report', () async {
       final (bengle, transport) = await shotWithReport();
-      final accepted = bengle.lastNativeShapingReport;
+      final accepted = bengle.lastStepShaperReport;
       transport.enterState(nsIdle);
       await pumpEventQueue();
       transport.image = nsImage(latch: 6, block: nsOtherBlock);
@@ -113,7 +113,7 @@ void main() {
 
       await bengle.setProfile(nsProfile(title: 'after the shot'));
 
-      expect(bengle.lastNativeShapingReport, same(accepted));
+      expect(bengle.lastStepShaperReport, same(accepted));
       expect(transport.reportRequests.map((w) => w.data[3]), [0x74]);
     });
   });
@@ -128,9 +128,9 @@ void main() {
       };
 
       transport.enterState(nsEspresso);
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 8);
+      expect(bengle.lastStepShaperReport!.latchCount, 8);
       expect(transport.reportReads, 6);
       expect(log.where((l) => l.contains('equals the baseline')), hasLength(1));
       expect(log.where((l) => l.contains('no baseline')), isEmpty);
@@ -138,13 +138,13 @@ void main() {
 
     test('a Bengle with no reg 66 reply ends its connect without waiting for '
         'the read, and reads its palette first', () async {
-      final transport = NativeShapeMachineTransport();
+      final transport = StepShaperMachineTransport();
       addTearDown(transport.dispose);
       transport.queuePaletteHydrationResponses();
       transport.queueOnConnectResponses(v13Model: 128);
       final bengle = Bengle(
         transport: transport,
-        nativeShapingReadTimings: const NativeShapingReadTimings(
+        stepShaperReadTimings: const StepShaperReadTimings(
           requestTimeout: Duration(seconds: 3),
         ),
       );
@@ -168,23 +168,23 @@ void main() {
     });
 
     test('reads one head on a Bengle connect and none on a DE1', () async {
-      final bengleTransport = NativeShapeMachineTransport();
+      final bengleTransport = StepShaperMachineTransport();
       addTearDown(bengleTransport.dispose);
       bengleTransport.queuePaletteHydrationResponses();
       bengleTransport.queueOnConnectResponses(v13Model: 128);
       bengleTransport.image = nsImage(latch: 3);
       final bengle = Bengle(
         transport: bengleTransport,
-        nativeShapingReadTimings: nsTimings,
+        stepShaperReadTimings: nsTimings,
       );
       addTearDown(bengle.onDisconnect);
-      final de1Transport = NativeShapeMachineTransport();
+      final de1Transport = StepShaperMachineTransport();
       addTearDown(de1Transport.dispose);
       de1Transport.queueOnConnectResponses(v13Model: 1);
       de1Transport.image = nsImage(latch: 3);
       final de1 = UnifiedDe1(
         transport: de1Transport,
-        nativeShapingReadTimings: nsTimings,
+        stepShaperReadTimings: nsTimings,
       );
 
       await bengle.onConnect();
@@ -199,13 +199,13 @@ void main() {
 
     test('case (b): a shot that starts before the connect read ends takes the '
         'first good read and logs one line', () async {
-      final transport = NativeShapeMachineTransport();
+      final transport = StepShaperMachineTransport();
       addTearDown(transport.dispose);
       transport.queuePaletteHydrationResponses();
       transport.queueOnConnectResponses(v13Model: 128);
       final bengle = Bengle(
         transport: transport,
-        nativeShapingReadTimings: nsTimings,
+        stepShaperReadTimings: nsTimings,
       );
       addTearDown(bengle.onDisconnect);
       final reply = Completer<void>();
@@ -219,9 +219,9 @@ void main() {
       transport.replyGate = null;
       reply.complete();
 
-      await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+      await nsUntil(() => stepShaperReportedBy(bengle) != null);
 
-      expect(bengle.lastNativeShapingReport!.latchCount, 7);
+      expect(bengle.lastStepShaperReport!.latchCount, 7);
       expect(log.where((l) => l.contains('no baseline')), hasLength(1));
     });
   });
@@ -251,7 +251,7 @@ void main() {
         transport.frameWriteGate = null;
         frames.complete();
         await upload;
-        await nsUntil(() => nativeShapingReportedBy(bengle) != null);
+        await nsUntil(() => stepShaperReportedBy(bengle) != null);
         final tank = transport.writes.lastIndexWhere(
           (w) => w.characteristicUUID == Endpoint.writeToMMR.uuid,
         );
@@ -272,7 +272,7 @@ void main() {
       await nsSettle();
 
       expect(transport.reportRequests, isEmpty);
-      expect(bengle.lastNativeShapingReport, isNull);
+      expect(bengle.lastStepShaperReport, isNull);
     });
   });
 }

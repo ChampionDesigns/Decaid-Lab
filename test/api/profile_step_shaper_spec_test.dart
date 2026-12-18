@@ -68,7 +68,7 @@ void main() {
     );
   });
 
-  test('NativeShaping has the three new time keys at 0-5 s, default 0, '
+  test('StepShaper has the three new time keys at 0-5 s, default 0, '
       'version 2 only, and no ramp_factor', () {
     final schema = _schemas()['StepShaper'] as YamlMap;
     final properties = schema['properties'] as YamlMap;

@@ -204,7 +204,7 @@ void main() {
 
         expect(response.statusCode, 200, reason: await response.readAsString());
         expect(de1.profiles, hasLength(1));
-        expect(de1.profiles.single.nativeShaping?.toJson(), expected);
+        expect(de1.profiles.single.stepShaper?.toJson(), expected);
       });
     }
   });
