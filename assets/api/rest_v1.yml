@@ -812,6 +812,52 @@ paths:
           description: Machine write queue is full or the operation was refused.
         "504":
           description: Request timed out. Check machine state before retrying.
+  /api/v1/machine/stepShaperDefaults:
+    get:
+      summary: Read the firmware Step Shaper defaults
+      description: >-
+        Read the shaping block that the Bengle firmware uses when a profile
+        has no Step Shaper block. The app reads it from the read-only
+        `CurveShaperDefaults` register on the first request and keeps it
+        until the machine disconnects. A failed read is not kept. The app
+        never reads it during a profile upload and never writes it.
+      tags: [Machine]
+      responses:
+        "200":
+          description: The firmware default shaping block.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, settings]
+                properties:
+                  version:
+                    type: integer
+                    enum: [2]
+                    description: Version of the shaping block.
+                  settings:
+                    $ref: "#/components/schemas/StepShaper"
+        "404":
+          description: >-
+            The connected machine is not a Bengle, or its firmware has no
+            default shaping block.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: string
+                    enum: [stepShaperDefaults not supported]
+        "500":
+          description: >-
+            No machine is connected, the machine changed during the read, or
+            the read failed.
+        "503":
+          description: Machine write queue is full. Try the read later.
+        "504":
+          description: The read timed out. Try again.
   /api/v1/machine/capabilities:
     get:
       summary: List machine capabilities

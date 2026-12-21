@@ -13,11 +13,16 @@ import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
 import 'package:reaprime/src/models/device/simulated_device.dart';
+import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:rxdart/rxdart.dart';
 
 class MockBengle extends MockDe1
-    implements BengleInterface, SimulatedDevice, PistonPurgeCapability {
+    implements
+        BengleInterface,
+        SimulatedDevice,
+        PistonPurgeCapability,
+        StepShaperDefaultsReader {
   MockBengle({
     super.deviceId = 'MockBengle',
     super.simulationTickInterval,
@@ -49,6 +54,16 @@ class MockBengle extends MockDe1
   @override
   bool get pistonPurgeSupported =>
       _simulatePistonPurge && _pistonPurgeConnected;
+
+  static const List<int> firmwareStepShaperDefaults = [
+    0x02, 0x08, 0x23, 0x2D, 0x55, 0x0A, 0xC8, 0x0F, 0xB9, 0x14, //
+    0x5A, 0x19, 0x4A, 0x28, 0x44, 0x41, 0x3A, 0x5A, 0x30, 0x77, //
+    0x26, 0x28, 0x1E, 0x00, 0x00, 0x00, 0x00, 0x00, //
+  ];
+
+  @override
+  Future<StepShaperDefaults> readStepShaperDefaults() async =>
+      StepShaperDefaults.fromRow(firmwareStepShaperDefaults);
 
   @override
   Future<PistonPurgeStatus> readPistonPurgeStatus() async {

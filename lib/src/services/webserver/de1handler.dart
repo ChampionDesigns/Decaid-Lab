@@ -70,6 +70,8 @@ class De1Handler {
 
     app.get('/api/v1/machine/pistonPurge', _pistonPurgeStatusHandler);
 
+    app.get('/api/v1/machine/stepShaperDefaults', _stepShaperDefaultsHandler);
+
     app.get('/api/v1/machine/cupWarmer', (Request _) async {
       return withDe1((de1) async {
         final gate = _bengleFirmwareGate(de1, 'cupWarmer');
@@ -780,6 +782,31 @@ class De1Handler {
       return jsonOk(status.toJson());
     });
   }
+
+  Future<Response> _stepShaperDefaultsHandler(Request request) {
+    return _withPistonPurgeErrors(() async {
+      final de1 = _controller.connectedDe1();
+      final reader = de1 is StepShaperDefaultsReader
+          ? de1 as StepShaperDefaultsReader
+          : null;
+      if (reader == null) return _stepShaperDefaultsNotSupported();
+      final defaults = await reader.readStepShaperDefaults();
+      if (!identical(_controller.connectedDe1OrNull, de1)) {
+        return jsonError({
+          'error': 'machine changed during stepShaperDefaults read',
+        });
+      }
+      final settings = defaults.settings;
+      if (settings == null) return _stepShaperDefaultsNotSupported();
+      return jsonOk({
+        'version': StepShaper.version,
+        'settings': settings.toJson(),
+      });
+    });
+  }
+
+  Response _stepShaperDefaultsNotSupported() =>
+      jsonNotFound({'error': 'stepShaperDefaults not supported'});
 
   Future<Response> _requestPistonPurgeStartHandler() {
     return _withPistonPurgeErrors(() async {
