@@ -797,7 +797,9 @@ Before the header frame, a shaped Bengle upload probes CurveShaper v2 support.
 If the machine does not advertise support (older firmware replies with zeros),
 the profile uploads unchanged without slot frames and the omission is logged.
 If the probe fails or returns a malformed response, the upload aborts before
-the header so no speculative slots are sent.
+the header so no speculative slots are sent. The probe timeout starts when the
+probe gets MMR admission and covers the write and the reply, so a stalled
+write fails the probe and the next upload goes ahead.
 
 An ordinary profile upload with a valid header clears all pump shaping slots;
 clearing a shape means uploading a profile with no `PumpShaping`. `PumpShaping`
