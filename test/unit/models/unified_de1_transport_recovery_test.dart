@@ -455,7 +455,9 @@ void main() {
       expect(shotSampleSubscribes(), 2);
 
       await unified.disconnect();
+      expect(requestedStateWrites(link), 0);
       await unified.connect();
+      expect(requestedStateWrites(link), 1);
       var secondDone = false;
       final second = timeoutWrite().then((_) => secondDone = true);
       await settle();
@@ -475,7 +477,7 @@ void main() {
         link.subscribers.containsKey(Endpoint.bengleShotSample.uuid),
         isFalse,
       );
-      expect(requestedStateWrites(link), 2);
+      expect(requestedStateWrites(link), 3);
       expect(link.linked, isTrue);
     });
   }

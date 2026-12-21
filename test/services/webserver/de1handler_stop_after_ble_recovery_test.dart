@@ -175,7 +175,8 @@ void main() {
   });
 
   test('REST: PUT state/idle cancelled on the GATT error path answers an '
-      'error by the deadline when the link recovery stalls', () async {
+      'error by the deadline when the link recovery stalls, and the reconnect '
+      'sends one idle for the lost stop', () async {
     await start();
     final stall = transport.disconnectHold = Completer<void>();
     addTearDown(() {
@@ -195,13 +196,15 @@ void main() {
     response as HttpClientResponse;
     expect(response.statusCode, 500);
     expect((await body(response))['error'], contains('operationCancelled'));
+    expect(platform.requestedStates, [_espresso]);
     stall.complete();
     await time.elapse(const Duration(milliseconds: 300));
-    expect(platform.requestedStates, [_espresso]);
+    expect(platform.requestedStates, [_espresso, _idle]);
   });
 
   test('raw WebSocket: an idle cancelled on the GATT error path gets an '
-      'error frame by the deadline when the link recovery stalls', () async {
+      'error frame by the deadline when the link recovery stalls, and the '
+      'reconnect sends one idle for the lost stop', () async {
     await start();
     final stall = transport.disconnectHold = Completer<void>();
     addTearDown(() {
@@ -220,9 +223,10 @@ void main() {
       frames.where((f) => f.containsKey('error')).single['error'],
       contains('operationCancelled'),
     );
+    expect(platform.requestedStates, [_espresso]);
     stall.complete();
     await time.elapse(const Duration(milliseconds: 300));
-    expect(platform.requestedStates, [_espresso]);
+    expect(platform.requestedStates, [_espresso, _idle]);
   });
 
   group('a stop whose own write times out while the link recovery is '

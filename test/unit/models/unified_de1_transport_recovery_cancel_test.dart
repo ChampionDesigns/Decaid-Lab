@@ -234,7 +234,7 @@ void main() {
             rig.transport.subscribers.containsKey(Endpoint.stateInfo.uuid),
             isTrue,
           );
-          expect(requestedStateWrites(rig.transport), 0);
+          expect(requestedStateWrites(rig.transport), 1);
           expect(rig.states.last, ConnectionState.connected);
         });
 
@@ -253,7 +253,9 @@ void main() {
             await settle();
             rig.expectCancelled();
 
+            expect(requestedStateWrites(rig.transport), 0);
             await rig.de1.connect();
+            expect(requestedStateWrites(rig.transport), 1);
             final before =
                 rig.transport.subscribeCounts[Endpoint.bengleShotSample.uuid];
             rig.transport.timeoutsLeft = 1;
@@ -270,7 +272,7 @@ void main() {
               ),
               isFalse,
             );
-            expect(requestedStateWrites(rig.transport), 1);
+            expect(requestedStateWrites(rig.transport), 2);
           },
         );
       },

@@ -541,13 +541,15 @@ void _failedRecoveryStateGroup(BleLinkPath path) {
         throwsA(anything),
       );
       await settle();
+      expect(requestedStateWrites(link), 0);
 
       await de1.connect();
+      expect(requestedStateWrites(link), 1);
       await de1.write(Endpoint.requestedState, Uint8List.fromList([0x02]));
 
       expect(link.linked, isTrue);
       expect(await de1.connectionState.first, ConnectionState.connected);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStateWrites(link), 2);
     });
   });
 }
@@ -760,7 +762,9 @@ void _cancelGroup(BleLinkPath path) {
       expect(estimatorSubscribes(), 2);
 
       await de1.disconnect();
+      expect(requestedStateWrites(link), 0);
       await de1.connect();
+      expect(requestedStateWrites(link), 1);
       restore.complete();
       await write;
       await settle();
@@ -772,7 +776,7 @@ void _cancelGroup(BleLinkPath path) {
 
       expect(estimatorSubscribes(), 2);
       expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isFalse);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStateWrites(link), 2);
       expect(link.linked, isTrue);
     });
 
@@ -786,15 +790,17 @@ void _cancelGroup(BleLinkPath path) {
       await disconnect;
       await write;
       await settle();
+      expect(requestedStateWrites(link), 0);
 
       await de1.connect();
+      expect(requestedStateWrites(link), 1);
       link.timeoutsLeft = 1;
       await timeoutWrite();
       await settle();
 
       expect(estimatorSubscribes(), 1);
       expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isFalse);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStateWrites(link), 2);
     });
   });
 }
