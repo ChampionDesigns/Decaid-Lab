@@ -65,7 +65,10 @@ Future<void> _connectBengle(
   transport.queueOnConnectResponses(v13Model: 128, serialN: serialN);
   transport.queuePaletteHydrationResponses();
   transport.queueMmrResponseInt(BengleMmr.featureCaps, 2);
+  transport.queueMmrResponseInt(BengleMmr.pumpPurgeStatus, 0);
   await controller.connectToDe1(bengle);
+  await pumpEventQueue();
+  await transport.completeStepShaperConnectRead();
   final generation = controller.connectionGeneration;
   await controller.initSettled.firstWhere((settled) => settled == generation);
 }
