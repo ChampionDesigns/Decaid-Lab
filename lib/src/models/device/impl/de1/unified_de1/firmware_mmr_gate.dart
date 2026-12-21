@@ -38,15 +38,16 @@ class _FirmwareMmrGate {
     required Duration timeout,
     required Object Function() timeoutError,
     required Future<T> Function(_MmrReadDeadline deadline) operation,
+    Duration? admissionTimeout,
   }) async {
-    final deadline = _MmrReadDeadline(timeout);
-    if (deadline.isExpired) throw timeoutError();
+    final admission = _MmrReadDeadline(admissionTimeout ?? timeout);
+    if (admission.isExpired) throw timeoutError();
     if (_canAcquireMmrImmediately) {
       _activeMmrOperations++;
     } else {
       final waiter = _MmrGateWaiter();
       _mmrWaiters.add(waiter);
-      final timer = Timer(deadline.remaining, () {
+      final timer = Timer(admission.remaining, () {
         if (waiter.granted || waiter.cancelled) return;
         waiter.cancelled = true;
         _mmrWaiters.remove(waiter);
@@ -56,10 +57,13 @@ class _FirmwareMmrGate {
       timer.cancel();
       if (waiter.cancelled) throw timeoutError();
     }
-    if (deadline.isExpired) {
+    if (admission.isExpired) {
       _releaseMmr();
       throw timeoutError();
     }
+    final deadline = admissionTimeout == null
+        ? admission
+        : _MmrReadDeadline(timeout);
     try {
       return await operation(deadline);
     } finally {

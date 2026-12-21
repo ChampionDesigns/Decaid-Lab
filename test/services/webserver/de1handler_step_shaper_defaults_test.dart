@@ -5,11 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
+import 'package:reaprime/src/models/device/transport/serial_port.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/webserver_service.dart';
 import 'package:reaprime/src/settings/settings_controller.dart';
@@ -34,6 +36,37 @@ class _ReaderDe1 extends TestDe1 implements StepShaperDefaultsReader {
   @override
   Future<StepShaperDefaults> readStepShaperDefaults() => answers[reads++]();
 }
+
+class _FullQueueDe1 extends TestDe1 {
+  int uploads = 0;
+
+  @override
+  Future<void> setProfile(Profile profile) {
+    uploads++;
+    return Future.error(const SerialGuardedWriteQueueFullException());
+  }
+}
+
+Map<String, dynamic> _pressureProfile() => {
+  'version': '2',
+  'title': 'Pressure',
+  'beverage_type': 'espresso',
+  'steps': <dynamic>[
+    {
+      'name': 'pressure',
+      'pump': 'pressure',
+      'transition': 'fast',
+      'volume': 100,
+      'seconds': 30,
+      'temperature': 93,
+      'sensor': 'coffee',
+      'pressure': 9.0,
+    },
+  ],
+  'tank_temperature': 0.0,
+  'target_weight': 36.0,
+  'target_volume_count_start': 0,
+};
 
 void main() {
   late Handler handler;
@@ -137,6 +170,23 @@ void main() {
       expect(machine.reads, 2);
     });
 
+    test('a full serial write queue answers 503, and the next request reads '
+        'again', () async {
+      final machine = _ReaderDe1([
+        () => Future.error(const SerialGuardedWriteQueueFullException()),
+        () async => StepShaperDefaults.fromRow(zeroDefaultBlock),
+      ]);
+      await wireWith(machine);
+
+      final (failed, failedBody) = await get(_path);
+      final (status, _) = await get(_path);
+
+      expect(failed, 503);
+      expect(failedBody['error'], 'Machine write queue is full');
+      expect(status, 200);
+      expect(machine.reads, 2);
+    });
+
     test('a simulated Bengle answers the firmware default block', () async {
       await wireWith(MockBengle());
 
@@ -147,6 +197,30 @@ void main() {
         body['settings'],
         StepShaper.fromBlockBytes(firmwareDefaultBlock).toJson(),
       );
+    });
+  });
+
+  group('POST /api/v1/machine/profile', () {
+    test('a full serial write queue answers 503', () async {
+      final machine = _FullQueueDe1();
+      await wireWith(machine);
+
+      final response = await handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/v1/machine/profile'),
+          body: jsonEncode(_pressureProfile()),
+          headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+        ),
+      );
+      final body =
+          jsonDecode(await response.readAsString()) as Map<String, dynamic>;
+
+      expect(machine.uploads, 1);
+      expect(response.statusCode, 503);
+      expect(body['error'], 'Machine write queue is full');
+      expect(body['message'], contains('SerialGuardedWriteQueueFullException'));
+      expect(body.containsKey('st'), isFalse);
     });
   });
 

@@ -251,11 +251,14 @@ machine's Step Shaper report (MMR `NativeShapeLatched`, 32 bytes) after the
 machine enters espresso. Bytes 4-31 hold the latched version 2 block. A block
 with another version gives a report with no settings. The read takes bytes 0-15 and 16-31, then bytes 0-15
 again; the latch count (byte 2) of the first and the last read must agree, or
-the read starts again (at most three passes). Each read waits 1 s for a reply.
+the read starts again (at most three passes). Each read waits at most 1 s
+for MMR admission, then 1 s for a reply.
 When a read gets no reply in that time (firmware without the report), Decaid
 logs that reg 66 did not answer and makes no more reg 66 reads until the next
 connect: no shot read, no read after an upload. A short reply, an error or a
-latch count that changed on each pass does not stop the reads. Decaid keeps a
+latch count that changed on each pass does not stop the reads. A read that
+times out before Decaid sends it (it waits for MMR admission, or its deadline
+ends before dispatch) fails, but does not stop the reads. Decaid keeps a
 report only when its latch count differs from the count of the last read before the shot. It
 forgets that count at each connect, then reads bytes 0-15 once after the
 connect sequence, and again after each profile upload. A shot that starts
@@ -797,7 +800,11 @@ Before the header frame, a shaped Bengle upload probes CurveShaper v2 support.
 If the machine does not advertise support (older firmware replies with zeros),
 the profile uploads unchanged without slot frames and the omission is logged.
 If the probe fails or returns a malformed response, the upload aborts before
-the header so no speculative slots are sent.
+the header so no speculative slots are sent. The probe timeout starts when the
+probe gets MMR admission and covers the write and the reply, so a stalled
+write fails the probe and the next upload goes ahead. The probe waits at most
+3 seconds for MMR admission; when it gets no admission, the upload fails
+before any write.
 
 An ordinary profile upload with a valid header clears all pump shaping slots;
 clearing a shape means uploading a profile with no `PumpShaping`. `PumpShaping`

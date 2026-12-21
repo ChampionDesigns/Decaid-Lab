@@ -18,6 +18,7 @@ const double _kDefaultPressureFlowRange = 1.0;
 const int _kCurveShaperLatchedAddress = 0x00803974;
 const int _kCurveShaperLatchedV2Mask = 0x02;
 const Duration _kCurveShaperProbeTimeout = Duration(seconds: 1);
+const Duration _kCurveShaperProbeAdmissionCeiling = Duration(seconds: 3);
 
 class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
     implements UnsupportedError {
@@ -205,6 +206,8 @@ extension UnifiedDe1Profile on UnifiedDe1 {
       label: 'CurveShaperLatched',
       timeout: _kCurveShaperProbeTimeout,
       retries: 0,
+      bound: _MmrReadBound.afterAdmission,
+      admissionCeiling: _kCurveShaperProbeAdmissionCeiling,
     );
     if (response.length < 8 || response[0] != 4) {
       final declared = response.isEmpty ? 'no' : '${response[0]}';

@@ -173,7 +173,11 @@ extension UnifiedDe1StepShaper on UnifiedDe1 {
         label: '${MMRItem.nativeShapeLatched.name}+$offset',
         timeout: timeout,
         retries: 0,
+        bound: _MmrReadBound.afterAdmission,
+        admissionCeiling: timeout,
       );
+    } on _MmrNotSentException {
+      rethrow;
     } on MmrTimeoutException {
       _markStepShaperUnanswered(link);
       rethrow;
@@ -236,6 +240,7 @@ extension UnifiedDe1StepShaper on UnifiedDe1 {
       label: '${MMRItem.curveShaperDefaults.name}+$offset',
       timeout: timeout,
       retries: 0,
+      bound: _MmrReadBound.fromRequest,
     );
     if (reply.length < 4 + _stepShaperHalfLength) {
       throw FormatException(
