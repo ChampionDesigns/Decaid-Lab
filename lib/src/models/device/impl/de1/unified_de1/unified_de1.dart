@@ -12,6 +12,7 @@ import 'package:reaprime/src/models/data/pump_shaping.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_firmwaremodel.dart';
 import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
+import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
 import 'package:reaprime/src/models/device/raw_profile_write_counter.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
@@ -97,6 +98,7 @@ class UnifiedDe1
         De1Interface,
         CanonicalDeviceIdentity,
         StepShaperReporter,
+        StepShaperDefaultsReader,
         RawProfileWriteCounter,
         ManagedFirmwareUploadCapability {
   static final BleServiceIdentifier advertisingIdentifier =
@@ -642,6 +644,21 @@ class UnifiedDe1
 
   @override
   StepShaperReport? get lastStepShaperReport => _stepShaperReport;
+
+  StepShaperDefaults? _stepShaperDefaults;
+  Future<StepShaperDefaults>? _stepShaperDefaultsRead;
+  int _stepShaperDefaultsEpoch = 0;
+
+  @override
+  Future<StepShaperDefaults> readStepShaperDefaults() {
+    if (!isBengle) {
+      return Future.value(const StepShaperDefaults.unsupported());
+    }
+    final known = _stepShaperDefaults;
+    if (known != null) return Future.value(known);
+    return _stepShaperDefaultsRead ??= _queuedStepShaperDefaultsRead();
+  }
+
   De1RefillKitSettings _refillKitSetting = De1RefillKitSettings.auto;
   double? _cachedFlowEstimation;
   int _cachedFlowEstimationGeneration = -1;
@@ -733,6 +750,7 @@ class UnifiedDe1
       _ensureConnectOwner(owner);
       _watchMachineStateForLog();
       _watchShotStateForStepShaper();
+      _forgetStepShaperDefaults();
 
       _currentProfile = null;
       clearEffectiveIdentity();
@@ -858,6 +876,7 @@ class UnifiedDe1
   Future<void> onDisconnect() async {
     _stopMachineStateLog();
     _stopStepShaperWatch();
+    _forgetStepShaperDefaults();
     _sessionOwner = null;
     _managedFirmwareSessionToken = null;
     _forgetFlowEstimation();

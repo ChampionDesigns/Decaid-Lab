@@ -160,7 +160,7 @@ Future<void> _sendRawWrite(Bengle bengle, Endpoint endpoint, List<int> data) {
 Future<(Bengle, FakeBleTransport)> _connectBengle([
   FakeBleTransport? fake,
 ]) async {
-  final transport = fake ?? FakeBleTransport();
+  final transport = (fake ?? FakeBleTransport())..curveShaperProbeFlags = 0x02;
   addTearDown(transport.dispose);
   transport.queuePaletteHydrationResponses();
   transport.queueOnConnectResponses(v13Model: _bengleModel);
@@ -171,7 +171,7 @@ Future<(Bengle, FakeBleTransport)> _connectBengle([
 }
 
 Future<(UnifiedDe1, FakeBleTransport)> _connectDe1({required int model}) async {
-  final transport = FakeBleTransport();
+  final transport = FakeBleTransport()..curveShaperProbeFlags = 0x02;
   addTearDown(transport.dispose);
   final de1 = UnifiedDe1(transport: transport);
   transport.queueOnConnectResponses(v13Model: model);
@@ -240,7 +240,7 @@ void main() {
   group('profile upload after an unusual profile write', () {
     test('a failed tail write after a good header write leaves no uploaded '
         'profile', () async {
-      final transport = _TailFailingTransport();
+      final transport = _TailFailingTransport()..curveShaperProbeFlags = 0x02;
       final (bengle, _) = await _connectBengle(transport);
       await bengle.setProfile(_profile);
 
@@ -307,7 +307,7 @@ void main() {
 
     test('a raw tail write during an upload makes a reselect upload the '
         'profile again', () async {
-      final transport = _TailFailingTransport();
+      final transport = _TailFailingTransport()..curveShaperProbeFlags = 0x02;
       final (bengle, _) = await _connectBengle(transport);
       final gate = transport.headerGate = Completer<void>();
 

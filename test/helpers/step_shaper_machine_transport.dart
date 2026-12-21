@@ -41,6 +41,7 @@ class StepShaperMachineTransport extends FakeBleTransport {
 
   bool _isReportRead(String uuid, Uint8List data) {
     if (uuid != Endpoint.readFromMMR.uuid || data.length < 4) return false;
+    if (data[0] == 0) return false;
     final address = data[1] << 16 | data[2] << 8 | data[3];
     return address == stepShaperReportAddress ||
         address == stepShaperReportAddress + 16;

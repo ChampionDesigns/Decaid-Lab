@@ -94,6 +94,24 @@ void main() {
       );
     });
 
+    test('after the connect read gets no reply, an upload still probes the '
+        'firmware and writes slots 21-24', () async {
+      final (bengle, transport) = await _connectSilentBengle();
+      transport.writes.clear();
+
+      await bengle.setProfile(nsProfile(title: 'after no reply'));
+
+      final slots = [
+        for (final w in transport.writes)
+          if (w.characteristicUUID == Endpoint.frameWrite.uuid &&
+              w.data[0] >= 21 &&
+              w.data[0] <= 24)
+            w.data[0],
+      ];
+      expect(slots, [21, 22, 23, 24]);
+      expect(transport.reportRequests, isEmpty);
+    });
+
     test('a first shot read with no reply stops the second shot read and the '
         'upload read', () async {
       final (bengle, transport) = await nsConnectBengle(connectLatch: 4);
@@ -127,7 +145,8 @@ void main() {
         retryDelay: Duration(milliseconds: 150),
         requestTimeout: Duration(milliseconds: 400),
       );
-      final transport = StepShaperMachineTransport();
+      final transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
@@ -176,7 +195,7 @@ void main() {
 
     test('a short reply does not stop reg 66 reads: the next shot reads '
         'reg 66', () async {
-      final transport = _ShortReplyTransport();
+      final transport = _ShortReplyTransport()..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
@@ -204,7 +223,8 @@ void main() {
     test('a pour tare at espresso entry + 1.2 s is written before entry + '
         '1.3 s', () {
       fakeAsync((async) {
-        final transport = _FakeAsyncMachineTransport();
+        final transport = _FakeAsyncMachineTransport()
+          ..curveShaperProbeFlags = 0x02;
         transport.queuePaletteHydrationResponses();
         transport.queueOnConnectResponses(v13Model: 128);
         final bengle = Bengle(transport: transport);

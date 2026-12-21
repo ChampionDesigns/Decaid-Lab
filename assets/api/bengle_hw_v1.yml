@@ -1,10 +1,16 @@
 # =============================================================================
 # Bengle firmware <-> app hardware contract (bengle_hw_v1.yml)
 # =============================================================================
-# contract_version: 8
+# contract_version: 9
 #
 # Generated from the firmware register table at firmware commit
 # a279dc215ce2276afec03a26e297ca91becd7c7b (rev-list count 733).
+#
+# contract_version 9: adds row 71 CurveShaperDefaults (read-only, 28 bytes,
+# since: unreleased): the firmware default shaping block, a version 2 block in
+# the layout of row 66 bytes 4-31. A profile with no block runs these
+# defaults. Row 66 byte 3 bit 1 now gates the profile block upload: the app
+# writes slots 21-24 only when it is 1. The pin does not move.
 #
 # contract_version 8: adds row 63 FeatureCaps (read-only bitmask; bit 1 =
 # the firmware knows the API state PistonPurge 0x17) and row 67
@@ -113,7 +119,7 @@
 #     addresses is discarded).
 # =============================================================================
 
-contract_version: 8
+contract_version: 9
 firmware:
   commit: a279dc215ce2276afec03a26e297ca91becd7c7b
   build: null # no released build number for this commit
@@ -1041,7 +1047,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "firmware newer than the pin (contract_version 6: the version 2 block in bytes 4-31); not in a released build yet -- on firmware without it, reads fail and the app records no report"
-    semantics: "The native shaping settings that the machine latched for the shot. Byte n is at address 0x00803974 + n. Byte 0 source: 0 CLI values, 1 profile block, 2 CLI values because the profile block was refused, 3 DE1 emulation (latched but not used). Byte 1 block rule that refused the block: 0 none, 1 version (every version but 2), 2 mode code, 3 point count, 4 tau range (flow, pressure, filter), 5 ramp range (pressure ramp, flow ramp), 6 unused bytes, 7 P range, 8 P rise, 9 Q range, 10 Q rise. Byte 2 latch count: +1 at each latch for a shot (espresso entry, or a re-latch after a profile upload in heat-up); the latches in the first second after boot do not count. Byte 3 flags: bit 0 = a CLI value is not on the wire step, so the settings in bytes 4-31 are rounded and can break the block rules (the app keeps the report with no settings); the bit covers the pressure goal filter tau too; bit 1 = this image accepts profile block version 2 (always 1 on such an image; information only, the app does not gate the upload on it). Bytes 4-31 the settings the shot runs with, as a version 2 profile block (28 bytes), also for a CLI source: byte 4 version 2, byte 8 pressure ramp tau, byte 25 the pressure goal filter tau, byte 26 flow ramp tau (each U8, 0.02 s, 0-250), bytes 27-31 zero. The app decodes only a version 2 block; any other version gives no settings. Read rule: read bytes 0-15 (Len 3 at 0x00803974) and bytes 16-31 (Len 3 at 0x00803984), then read bytes 0-15 again; equal byte 2 in the first and the last read means one latch, else start again (the app makes at most 3 passes). One Len 7 request gives the same 32 bytes in two reply frames (0x00803974, 0x00803984). The app reads it after the shot starts and accepts a latch count that differs from the count it read before the shot."
+    semantics: "The native shaping settings that the machine latched for the shot. Byte n is at address 0x00803974 + n. Byte 0 source: 0 CLI values, 1 profile block, 2 CLI values because the profile block was refused, 3 DE1 emulation (latched but not used). Byte 1 block rule that refused the block: 0 none, 1 version (every version but 2), 2 mode code, 3 point count, 4 tau range (flow, pressure, filter), 5 ramp range (pressure ramp, flow ramp), 6 unused bytes, 7 P range, 8 P rise, 9 Q range, 10 Q rise. Byte 2 latch count: +1 at each latch for a shot (espresso entry, or a re-latch after a profile upload in heat-up); the latches in the first second after boot do not count. Byte 3 flags: bit 0 = a CLI value is not on the wire step, so the settings in bytes 4-31 are rounded and can break the block rules (the app keeps the report with no settings); the bit covers the pressure goal filter tau too; bit 1 = this image accepts profile block version 2 (always 1 on such an image; the app writes a profile Step Shaper block to slots 21-24 only when this bit is 1: it reads the bit with a one-word read before the header write, when the bit is 0, or the unknown-address reply comes, the steps upload without slots 21-24; when this read gets no reply or a malformed reply, the upload stops before any write, for a Step Shaper block and for pumpShaping). Bytes 4-31 the settings the shot runs with, as a version 2 profile block (28 bytes), also for a CLI source: byte 4 version 2, byte 8 pressure ramp tau, byte 25 the pressure goal filter tau, byte 26 flow ramp tau (each U8, 0.02 s, 0-250), bytes 27-31 zero. The app decodes only a version 2 block; any other version gives no settings. Read rule: read bytes 0-15 (Len 3 at 0x00803974) and bytes 16-31 (Len 3 at 0x00803984), then read bytes 0-15 again; equal byte 2 in the first and the last read means one latch, else start again (the app makes at most 3 passes). One Len 7 request gives the same 32 bytes in two reply frames (0x00803974, 0x00803984). The app reads it after the shot starts and accepts a latch count that differs from the count it read before the shot."
 
   # --- Pump purge status (contract_version 8) ---------------------------------
   - name: PumpPurgeStatus
@@ -1057,6 +1063,21 @@ registers:
     since: unreleased
     requires_firmware: "a firmware lane image only, not on the firmware master branch; the app reads it only when FeatureCaps bit 1 is set"
     semantics: "One little-endian U32, served as a whole word; byte n is at 0x00803994 + n; packed each main-loop pass. Byte 0 purge-required flag (0 clear, 1 set). Byte 1 cause of the last set: 0 None, 1 Transport, 2 and 3 reserved, 4 Service, 5 ReadError; a clear keeps the cause. Byte 2 purge stage + 1 (the PistonPurge substate 1-14), 0 when the API state is not PistonPurge. Byte 3 result of the last purge: 0 None, 1 Done, 2 TimeLimit, 3 Stopped, 4 Interrupted, 5 NeedsSetup, 6 NotReady, 7 OldFirmware, 8 StepFailed, 9 OverPressure, 10 OutletBlocked, 11 SensorFault, 12 LowWater, 13 PumpFault. The app decodes an unknown code as unknown (<code>). The app reads it at connect, after each Idle or Busy state or substate change, and every 30 s while Idle or Busy."
+
+  # --- Firmware default shaping block (contract_version 9) ---------------------
+  - name: CurveShaperDefaults
+    fw_row: 71
+    address: "0x00803AD0"
+    length: 28 # 0x1C
+    perms: R # read-only; MainCPU only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "a firmware lane image only, not on the firmware master branch; firmware without it answers one 'E' frame (Len 4, 16 zero bytes), so data byte 0 is 0 and the app reports the row as unsupported"
+    semantics: "The firmware default shaping settings: the settings that a profile with no block runs. Only a firmware update changes them. Bytes 0-27 are a version 2 profile block (row 66 bytes 4-31 hold the same bytes after a latch of the defaults): byte 0 version 2, byte 1 modes and point count, byte 2 flow tau, byte 3 pressure tau, byte 4 pressure ramp tau, bytes 5-20 the points, byte 21 the pressure goal filter tau, byte 22 flow ramp tau (each tau U8, 0.02 s), bytes 23-27 zero. Read rule: read bytes 0-15 (Len 3 at 0x00803AD0); data byte 0 == 2 means the row exists, any other value means no row (unsupported, not zeros); then read bytes 16-27 (Len 3 at 0x00803AE0, the first 12 data bytes). The app decodes the block with the row 66 decoder. The app reads it on request (GET /api/v1/machine/stepShaperDefaults), queued behind any profile upload, caches it for the connection and clears it on disconnect; a failed read is not cached. The app never writes it."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle

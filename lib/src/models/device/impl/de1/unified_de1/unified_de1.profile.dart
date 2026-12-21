@@ -50,10 +50,12 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     _assertProfileEncodable(profile);
     final shaper = profile.pumpShaping;
     PumpShaping? verifiedShaper;
+    bool? curveShaperV2;
     if (shaper != null &&
         implementation == DeviceImplementation.bengle &&
         policy == _ProfileUploadPolicy.standard) {
-      if (await _probeCurveShaperV2()) {
+      curveShaperV2 = await _probeCurveShaperV2();
+      if (curveShaperV2) {
         final stepCount = profile.steps.length;
         if (stepCount < 1 || stepCount > 20) {
           throw StateError(
@@ -69,12 +71,15 @@ extension UnifiedDe1Profile on UnifiedDe1 {
         );
       }
     }
+    final stepShaperBlock = verifiedShaper == null
+        ? await _acceptedStepShaperBlock(profile, curveShaperV2)
+        : null;
     await _writeHeader(profile);
     await _writeSteps(profile, policy);
     if (verifiedShaper != null) {
       await _writeCurveShaper(verifiedShaper);
-    } else {
-      await _writeStepShaperBlock(profile);
+    } else if (stepShaperBlock != null) {
+      await _writeStepShaperBlock(stepShaperBlock);
     }
     await _writeTail(profile);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
@@ -447,10 +452,24 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return range;
   }
 
-  Future<void> _writeStepShaperBlock(Profile profile) async {
+  Future<List<int>?> _acceptedStepShaperBlock(
+    Profile profile,
+    bool? curveShaperV2,
+  ) async {
     final shaping = profile.stepShaper;
-    if (!isBengle || shaping == null) return;
-    final block = shaping.toBlockBytes();
+    if (!isBengle || shaping == null) return null;
+    if (curveShaperV2 ?? await _probeCurveShaperV2()) {
+      return shaping.toBlockBytes();
+    }
+    _log.warning(
+      'Step Shaper block not sent for profile "${profile.title}": the '
+      'CurveShaperLatched probe has no version 2 bit; uploading the steps '
+      'without slots 21-24',
+    );
+    return null;
+  }
+
+  Future<void> _writeStepShaperBlock(List<int> block) async {
     for (final (i, slot) in _stepShaperSlots.indexed) {
       final data = Uint8List(8);
       data[0] = slot;
