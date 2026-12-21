@@ -434,11 +434,11 @@ void main() {
       final unified = UnifiedDe1Transport(transport: overBleLink(path, link));
       int shotSampleSubscribes() =>
           link.subscribeCounts[Endpoint.bengleShotSample.uuid] ?? 0;
-      Future<void> timeoutWrite() {
+      Future<void> timeoutWrite({int state = 0x02}) {
         link.timeoutsLeft = 1;
         return unified.write(
           Endpoint.requestedState,
-          Uint8List.fromList([0x02]),
+          Uint8List.fromList([state]),
         );
       }
 
@@ -447,7 +447,7 @@ void main() {
       final restore = link.subscribeGates[Endpoint.bengleShotSample.uuid] =
           Completer<void>();
       Object? firstError;
-      final first = timeoutWrite().then<void>(
+      final first = timeoutWrite(state: 0x00).then<void>(
         (_) {},
         onError: (Object e) => firstError = e,
       );
@@ -455,9 +455,9 @@ void main() {
       expect(shotSampleSubscribes(), 2);
 
       await unified.disconnect();
-      expect(requestedStateWrites(link), 0);
+      expect(requestedStates(link), isEmpty);
       await unified.connect();
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStates(link), [0x02]);
       var secondDone = false;
       final second = timeoutWrite().then((_) => secondDone = true);
       await settle();
@@ -477,7 +477,7 @@ void main() {
         link.subscribers.containsKey(Endpoint.bengleShotSample.uuid),
         isFalse,
       );
-      expect(requestedStateWrites(link), 3);
+      expect(requestedStates(link), [0x02, 0x02, 0x02]);
       expect(link.linked, isTrue);
     });
   }

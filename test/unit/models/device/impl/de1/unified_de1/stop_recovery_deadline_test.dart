@@ -67,37 +67,41 @@ void main() {
       time.settled(request, within: _deadline + _margin);
 
   Future<(Future<Object?>, Future<Object?>, Future<Object?>)>
-  espressoThenFillerThenIdle() async {
+  espressoThenFillerThenIdle({MachineState stop = MachineState.idle}) async {
     final held = platform.holdState(_espresso);
     platform.failState(_espresso, UniversalBleErrorCode.gattError);
     final espresso = requestState(MachineState.espresso);
     await time.until(() => platform.requestedStates.contains(_espresso));
     final mmr = setFan(50);
-    final idle = requestState(MachineState.idle);
+    final idle = requestState(stop);
     await time.until(() => _pendingInQueue(transport) == 2);
     held.complete();
     return (espresso, mmr, idle);
   }
 
-  test('an idle cancelled on the GATT error path fails by the deadline when '
-      'the link-recovery disconnect stalls, and the reconnect sends one idle '
-      'for the lost stop', () async {
-    await start();
-    final stall = transport.disconnectHold = Completer<void>();
-    final (espresso, mmr, idle) = await espressoThenFillerThenIdle();
+  for (final stop in [MachineState.idle, MachineState.sleeping]) {
+    test('a ${stop.name} cancelled on the GATT error path fails by the '
+        'deadline when the link-recovery disconnect stalls, is not sent later, '
+        'and the reconnect sends one idle for the lost stop', () async {
+      await start();
+      final stall = transport.disconnectHold = Completer<void>();
+      final (espresso, mmr, cancelled) = await espressoThenFillerThenIdle(
+        stop: stop,
+      );
 
-    final (outcome, elapsed) = await settled(idle);
+      final (outcome, elapsed) = await settled(cancelled);
 
-    expect(outcome, isA<BleOperationCancelledException>());
-    expect(elapsed, lessThan(_deadline + _margin));
-    expect(platform.requestedStates, [_espresso]);
+      expect(outcome, isA<BleOperationCancelledException>());
+      expect(elapsed, lessThan(_deadline + _margin));
+      expect(platform.requestedStates, [_espresso]);
 
-    stall.complete();
-    await time.drive(() => espresso);
-    await time.drive(() => mmr);
-    await time.elapse(const Duration(milliseconds: 500));
-    expect(platform.requestedStates, [_espresso, _idle]);
-  });
+      stall.complete();
+      await time.drive(() => espresso);
+      await time.drive(() => mmr);
+      await time.elapse(const Duration(milliseconds: 500));
+      expect(platform.requestedStates, [_espresso, _idle]);
+    });
+  }
 
   test('a sleep cancelled by a queue fault is not sent when the queue '
       'recovers at the deadline, and one idle goes out for it', () async {

@@ -215,14 +215,16 @@ void main() {
           rig.expectCancelled();
         });
 
-        test('app reconnect after a cancel keeps the new link', () async {
+        test('app reconnect after a cancel keeps the new link, and one idle '
+            'goes out for the stop lost with the link', () async {
           final gate = rig.transport.connectGate = Completer<void>();
-          final write = rig.timeoutWrite();
+          final write = rig.timeoutWrite(state: 0x00);
           await settle();
 
           final disconnect = rig.de1.disconnect();
           final reconnect = rig.de1.connect();
           await settle();
+          expect(requestedStates(rig.transport), isEmpty);
           gate.complete();
           await disconnect;
           await reconnect;
@@ -235,7 +237,7 @@ void main() {
             rig.transport.subscribers.containsKey(Endpoint.stateInfo.uuid),
             isTrue,
           );
-          expect(requestedStateWrites(rig.transport), 1);
+          expect(requestedStates(rig.transport), [0x02]);
           expect(rig.states.last, ConnectionState.connected);
         });
 
@@ -245,7 +247,7 @@ void main() {
             final gate =
                 rig.transport.subscribeGates[Endpoint.bengleShotSample.uuid] =
                     Completer<void>();
-            final write = rig.timeoutWrite();
+            final write = rig.timeoutWrite(state: 0x00);
             await settle();
 
             await rig.de1.disconnect();
@@ -254,9 +256,9 @@ void main() {
             await settle();
             rig.expectCancelled();
 
-            expect(requestedStateWrites(rig.transport), 0);
+            expect(requestedStates(rig.transport), isEmpty);
             await rig.de1.connect();
-            expect(requestedStateWrites(rig.transport), 1);
+            expect(requestedStates(rig.transport), [0x02]);
             final before =
                 rig.transport.subscribeCounts[Endpoint.bengleShotSample.uuid];
             rig.transport.timeoutsLeft = 1;
@@ -273,7 +275,7 @@ void main() {
               ),
               isFalse,
             );
-            expect(requestedStateWrites(rig.transport), 2);
+            expect(requestedStates(rig.transport), [0x02, 0x02]);
           },
         );
       },
