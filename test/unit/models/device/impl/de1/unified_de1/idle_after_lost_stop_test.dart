@@ -346,6 +346,29 @@ void main() {
       expect(thirdLink.requestedStates, isEmpty);
     });
 
+    test('a stop that fails while the new link stands clears the lost stop, so '
+        'a late failure of the old machine stop sends no idle', () async {
+      final (_, held, stop) = await oldStopHeldAcrossTheLoss();
+      final link = _LossyBleTransport();
+      final machine = await connected(link);
+      await settle();
+      link.failNextStateWrite = true;
+      expect(
+        await _outcome(machine.requestState(MachineState.idle)),
+        isA<StateError>(),
+      );
+
+      held.complete();
+      expect(await stop, isA<StateError>());
+      await settle();
+      final thirdLink = _LossyBleTransport();
+      await connected(thirdLink);
+      await settle();
+
+      expect(link.requestedStates, [_idle]);
+      expect(thirdLink.requestedStates, isEmpty);
+    });
+
     test('a late success of the old machine stop does not clear a newer lost '
         'stop', () async {
       final (_, held, stop) = await oldStopHeldAcrossTheLoss(fails: false);
