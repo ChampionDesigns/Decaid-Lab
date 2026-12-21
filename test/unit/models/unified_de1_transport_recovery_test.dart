@@ -49,6 +49,9 @@ class _TimeoutAfterDispatchFakeTransport extends FakeBleTransport {
 }
 
 class _RecoveryFakeTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _RecoveryFakeTransport({required this.reconnectSucceeds});
 
   final bool reconnectSucceeds;
@@ -434,11 +437,11 @@ void main() {
       final unified = UnifiedDe1Transport(transport: overBleLink(path, link));
       int shotSampleSubscribes() =>
           link.subscribeCounts[Endpoint.bengleShotSample.uuid] ?? 0;
-      Future<void> timeoutWrite() {
+      Future<void> timeoutWrite({int state = 0x02}) {
         link.timeoutsLeft = 1;
         return unified.write(
           Endpoint.requestedState,
-          Uint8List.fromList([0x02]),
+          Uint8List.fromList([state]),
         );
       }
 
@@ -447,15 +450,15 @@ void main() {
       final restore = link.subscribeGates[Endpoint.bengleShotSample.uuid] =
           Completer<void>();
       Object? firstError;
-      final first = timeoutWrite().then<void>(
-        (_) {},
-        onError: (Object e) => firstError = e,
-      );
+      final first = timeoutWrite(state: 0x00)
+          .then<void>((_) {}, onError: (Object e) => firstError = e);
       await settle();
       expect(shotSampleSubscribes(), 2);
 
       await unified.disconnect();
+      expect(requestedStates(link), isEmpty);
       await unified.connect();
+      expect(requestedStates(link), [0x02]);
       var secondDone = false;
       final second = timeoutWrite().then((_) => secondDone = true);
       await settle();
@@ -475,7 +478,7 @@ void main() {
         link.subscribers.containsKey(Endpoint.bengleShotSample.uuid),
         isFalse,
       );
-      expect(requestedStateWrites(link), 2);
+      expect(requestedStates(link), [0x02, 0x02, 0x02]);
       expect(link.linked, isTrue);
     });
   }

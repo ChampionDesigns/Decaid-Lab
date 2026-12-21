@@ -8,6 +8,9 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_tran
 import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 
 class _Fake extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _Fake()
     : _connState = BehaviorSubject<ConnectionState>.seeded(
         ConnectionState.disconnected,

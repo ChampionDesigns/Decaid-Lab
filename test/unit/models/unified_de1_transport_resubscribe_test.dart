@@ -11,6 +11,9 @@ import 'package:reaprime/src/models/errors.dart';
 import 'package:rxdart/rxdart.dart';
 
 class _Fake extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _Fake(ConnectionState initial, {ConnectionState? osProbeState})
     : _connState = BehaviorSubject<ConnectionState>.seeded(initial),
       _osProbeState = osProbeState ?? ConnectionState.disconnected;

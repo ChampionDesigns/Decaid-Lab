@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart'
+    show defaultStopRecoveryDeadline;
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -171,11 +173,55 @@ void main() {
 
     final (sleep, _) = await time.settled(
       requestState(MachineState.sleeping),
-      within: const Duration(seconds: 5),
+      within: defaultStopRecoveryDeadline + const Duration(seconds: 1),
     );
 
     expect(sleep, isA<UniversalBleException>());
     expect(platform.requestedStates, [_espresso]);
+  });
+
+  group('after a queue fault whose recovery disconnect fails', () {
+    Future<(Completer<void>, Future<Object?>)> idleCancelledByTheFault() async {
+      await start();
+      final held = platform.holdState(_espresso);
+      final (espresso,) = await heldEspresso();
+      final idle = requestState(MachineState.idle);
+      await time.until(() => _pendingInQueue(transport) == 1);
+      expect(await settle(espresso), isA<TimeoutException>());
+      final stall = platform.connectionStateStall = Completer<void>();
+      addTearDown(() {
+        if (!stall.isCompleted) stall.complete();
+        if (!held.isCompleted) held.complete();
+      });
+      return (held, idle);
+    }
+
+    test('a cancelled idle keeps trying until the stop deadline and fails '
+        'there', () async {
+      final (_, idle) = await idleCancelledByTheFault();
+
+      final (outcome, elapsed) = await time.settled(
+        idle,
+        within: defaultStopRecoveryDeadline + const Duration(seconds: 1),
+      );
+
+      expect(outcome, isA<UniversalBleException>());
+      expect(elapsed, greaterThanOrEqualTo(const Duration(seconds: 9)));
+      expect(platform.requestedStates, [_espresso]);
+    });
+
+    test('a cancelled idle goes out once when the queue recovers before '
+        'the stop deadline', () async {
+      final (held, idle) = await idleCancelledByTheFault();
+      await time.elapse(const Duration(seconds: 6));
+      expect(platform.requestedStates, [_espresso]);
+
+      held.complete();
+
+      expect(await settle(idle), isNull);
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_espresso, _idle]);
+    });
   });
 
   group('a stop whose own write times out', () {

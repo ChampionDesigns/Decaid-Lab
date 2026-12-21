@@ -22,6 +22,9 @@ import '../../helpers/mock_device_discovery_service.dart';
 import '../../helpers/mock_settings_service.dart';
 
 class _ReliabilityBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _ReliabilityBleTransport({
     this.initialNotifications = const [
       [0x03, 0x0A, 0x00, 0x00, 100, 0x00, 0x00],

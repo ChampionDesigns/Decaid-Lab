@@ -139,6 +139,11 @@ DataTransport overBleLink(BleLinkPath path, GatedBleLink link) =>
       ),
     };
 
+List<int> requestedStates(FakeBleTransport t) => [
+  for (final w in t.writes)
+    if (w.characteristicUUID == Endpoint.requestedState.uuid) w.data.first,
+];
+
 int requestedStateWrites(FakeBleTransport t) => t.writes
     .where((w) => w.characteristicUUID == Endpoint.requestedState.uuid)
     .length;

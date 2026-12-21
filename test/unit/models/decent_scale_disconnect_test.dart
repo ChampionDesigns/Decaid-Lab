@@ -12,6 +12,9 @@ import 'package:rxdart/rxdart.dart';
 import '../../helpers/completing_cancel_stream.dart';
 
 class _DisconnectedBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final _connectionState = BehaviorSubject<ConnectionState>.seeded(
     ConnectionState.disconnected,
   );
@@ -78,6 +81,9 @@ class _DisconnectedBleTransport extends BLETransport {
 }
 
 class _HangingPowerOffTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final BehaviorSubject<ConnectionState> _connectionState =
       BehaviorSubject.seeded(ConnectionState.discovered);
   ConnectionState _nativeState = ConnectionState.disconnected;
@@ -176,6 +182,9 @@ class _HangingPowerOffTransport extends BLETransport {
 }
 
 class _RecordingBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _RecordingBleTransport({
     this._nativeState = ConnectionState.disconnected,
     this.responseSubscribeCalls = const [1],

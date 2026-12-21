@@ -26,6 +26,7 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_samp
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/calibration_codec.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/requested_state_write.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
@@ -116,6 +117,7 @@ class UnifiedDe1
     this.stepShaperReadTimings = const StepShaperReadTimings(),
     Duration stopRecoveryDeadline = defaultStopRecoveryDeadline,
     Stopwatch Function() newStopwatch = Stopwatch.new,
+    PendingStops? pendingStops,
   }) : _transportIdentity = transport is CanonicalDeviceIdentity
            ? transport as CanonicalDeviceIdentity
            : null {
@@ -126,6 +128,7 @@ class UnifiedDe1
       onSessionRecovered: _onTransportRecovered,
       stopRecoveryDeadline: stopRecoveryDeadline,
       newStopwatch: newStopwatch,
+      pendingStops: pendingStops,
     );
   }
 

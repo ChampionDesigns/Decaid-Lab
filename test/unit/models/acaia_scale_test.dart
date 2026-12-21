@@ -78,6 +78,9 @@ List<int> _heartbeatButtonFrame() => _eventFrame(11, [0, 0, 8, 0]);
 List<int> _settingsFrame(int battery) => _frame(0x08, [battery, 0]);
 
 class _AcaiaTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _AcaiaTransport({
     required this.services,
     this.emitWeightDuringInit = true,

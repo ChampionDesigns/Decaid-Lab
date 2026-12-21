@@ -88,6 +88,10 @@ class BleAdmissionTransport extends BLETransport {
   @override
   Future<ConnectionState> getConnectionState() =>
       transport.getConnectionState();
+
+  @override
+  Future<void> queueRecoverySettled() => transport.queueRecoverySettled();
+
   Future<T> _owned<T>(Future<T> Function() operation) async {
     if (_claim == null || _disposed) {
       throw const DeviceNotConnectedException.unknown();

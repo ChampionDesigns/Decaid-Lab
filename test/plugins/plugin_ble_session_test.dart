@@ -11,6 +11,9 @@ import '../helpers/completing_cancel_stream.dart';
 
 class SessionTransport extends BLETransport {
   @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
+  @override
   String get id => 'physical';
   @override
   String get name => 'Test';

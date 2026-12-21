@@ -6,6 +6,7 @@ import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/blackcoffee/blackcoffee_scale.dart';
 import 'package:reaprime/src/models/device/impl/bookoo/miniscale.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale.dart';
 import 'package:reaprime/src/models/device/impl/decent_temp/temperature.dart';
 import 'package:reaprime/src/models/device/impl/difluid/difluid_r2_sensor.dart';
@@ -112,6 +113,7 @@ class DeviceMatcher {
   static Future<Device?> match({
     required BLETransport transport,
     required String advertisedName,
+    PendingStops? pendingStops,
   }) async {
     final name = advertisedName;
     final nameLower = name.toLowerCase();
@@ -122,10 +124,10 @@ class DeviceMatcher {
     }
 
     if (name == 'DE1' || nameLower == 'nrf5x' || nameLower.startsWith('de1')) {
-      return UnifiedDe1(transport: transport);
+      return UnifiedDe1(transport: transport, pendingStops: pendingStops);
     }
     if (name == 'Bengle' || nameLower.startsWith("bengle")) {
-      return Bengle(transport: transport);
+      return Bengle(transport: transport, pendingStops: pendingStops);
     }
 
     if (nameLower.startsWith('felicita')) {
