@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
@@ -78,7 +79,7 @@ void main() {
     final bengle = Bengle(transport: transport);
     transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x3);
     transport.queuePaletteHydrationResponses();
-    transport.queueMmrResponseIntSequence(MMRItem.pumpPurgeStatus, const [
+    transport.queueMmrResponseIntSequence(BengleMmr.pumpPurgeStatus, const [
       0x101,
       0x101,
       0x101,

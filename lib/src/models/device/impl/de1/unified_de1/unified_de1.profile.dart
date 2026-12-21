@@ -15,6 +15,9 @@ const _stepShaperSlotLength = 7;
 const _maxProfileSteps = 20;
 const double _kDefaultPressureFlowLimit = 8.0;
 const double _kDefaultPressureFlowRange = 1.0;
+const int _kCurveShaperLatchedAddress = 0x00803974;
+const int _kCurveShaperLatchedV2Mask = 0x02;
+const Duration _kCurveShaperProbeTimeout = Duration(seconds: 1);
 
 class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
     implements UnsupportedError {
@@ -45,9 +48,34 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     _ProfileUploadPolicy policy,
   ) async {
     _assertProfileEncodable(profile);
+    final shaper = profile.pumpShaping;
+    PumpShaping? verifiedShaper;
+    if (shaper != null &&
+        implementation == DeviceImplementation.bengle &&
+        policy == _ProfileUploadPolicy.standard) {
+      if (await _probeCurveShaperV2()) {
+        final stepCount = profile.steps.length;
+        if (stepCount < 1 || stepCount > 20) {
+          throw StateError(
+            'CurveShaper v2 upload requires 1..20 profile steps on Bengle '
+            '(got $stepCount)',
+          );
+        }
+        verifiedShaper = shaper;
+      } else {
+        _log.info(
+          'Bengle does not advertise CurveShaper v2; uploading profile '
+          'without curve shaper slots',
+        );
+      }
+    }
     await _writeHeader(profile);
     await _writeSteps(profile, policy);
-    await _writeStepShaperBlock(profile);
+    if (verifiedShaper != null) {
+      await _writeCurveShaper(verifiedShaper);
+    } else {
+      await _writeStepShaperBlock(profile);
+    }
     await _writeTail(profile);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
   }
@@ -163,6 +191,62 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     ProfileStepFlow() => 'flow',
     ProfileStepPower() => 'power',
     _ => 'pressure',
+  };
+
+  Future<bool> _probeCurveShaperV2() async {
+    final response = await _mmrReadRaw(
+      _kCurveShaperLatchedAddress,
+      length: 0,
+      label: 'CurveShaperLatched',
+      timeout: _kCurveShaperProbeTimeout,
+      retries: 0,
+    );
+    if (response.length < 8 || response[0] != 4) {
+      final declared = response.isEmpty ? 'no' : '${response[0]}';
+      throw StateError(
+        'Malformed CurveShaperLatched response: declared $declared payload '
+        'bytes, expected 4 (${response.length} received): '
+        '${response.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}',
+      );
+    }
+    return (response[7] & _kCurveShaperLatchedV2Mask) != 0;
+  }
+
+  Future<void> _writeCurveShaper(PumpShaping shaper) async {
+    final encoded = _encodeCurveShaper(shaper);
+    for (var slot = 0; slot < 4; slot++) {
+      final data = Uint8List(8);
+      data[0] = 21 + slot;
+      data.setRange(1, 8, encoded, slot * 7);
+      await _transport.writeWithResponse(Endpoint.frameWrite, data);
+    }
+  }
+
+  Uint8List _encodeCurveShaper(PumpShaping shaper) {
+    final smoothing = shaper.smoothing;
+    final points = shaper.pumpCurve.points;
+    final data = Uint8List(28);
+    data[0] = 2;
+    data[1] =
+        (_directionBits(smoothing.flowDirection) << 6) |
+        (_directionBits(smoothing.pressureDirection) << 4) |
+        points.length;
+    data[2] = (smoothing.fastFlowTimeConstant * 50).round();
+    data[3] = (smoothing.fastPressureTimeConstant * 50).round();
+    data[4] = (smoothing.smoothPressureRamp * 50).round();
+    for (var i = 0; i < points.length; i++) {
+      data[5 + i * 2] = (points[i].pressure * 10).round();
+      data[5 + i * 2 + 1] = (points[i].flow * 10).round();
+    }
+    data[21] = (smoothing.extraFastPressureFilter * 50).round();
+    data[22] = (smoothing.smoothFlowRamp * 50).round();
+    return data;
+  }
+
+  int _directionBits(SmoothingDirection direction) => switch (direction) {
+    SmoothingDirection.both => 0,
+    SmoothingDirection.rise => 1,
+    SmoothingDirection.fall => 2,
   };
 
   Future<void> _writeHeader(Profile profile) async {

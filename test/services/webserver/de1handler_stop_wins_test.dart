@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
@@ -58,7 +59,7 @@ void main() {
     final bengle = Bengle(transport: transport);
     transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x3);
     transport.queuePaletteHydrationResponses();
-    transport.queueMmrResponseIntSequence(MMRItem.pumpPurgeStatus, const [
+    transport.queueMmrResponseIntSequence(BengleMmr.pumpPurgeStatus, const [
       0x101,
       0x101,
       0x101,
@@ -79,6 +80,8 @@ void main() {
     handler = app.call;
     await transport.completeStepShaperConnectRead();
     addTearDown(bengle.onDisconnect);
+    transport.emitNotification(Endpoint.stateInfo, [0x02, 0]);
+    await _settle();
     transport.writes.clear();
 
     slowWrite = Completer<void>();
@@ -112,8 +115,8 @@ void main() {
       expect(_requestedStates(transport), [_idle]);
       expect(purgeRes.statusCode, 409);
       final json = await body(purgeRes);
-      expect(json['error'], 'Machine write was superseded');
-      expect(json['message'], contains('pistonPurge'));
+      expect(json['error'], contains('PistonPurgeStartCancelledException'));
+      expect(json['error'], contains('superseded'));
     });
 
     test('PUT state/pistonPurge queued behind a slow write is dropped by '
@@ -198,7 +201,10 @@ void main() {
       expect((await espresso).statusCode, 409);
       final purgeRes = await purge;
       expect(purgeRes.statusCode, 409);
-      expect((await body(purgeRes))['error'], 'Machine write was superseded');
+      expect(
+        (await body(purgeRes))['error'],
+        contains('PistonPurgeStartCancelledException'),
+      );
       await _settle();
       expect(_requestedStates(transport), [_idle]);
     });

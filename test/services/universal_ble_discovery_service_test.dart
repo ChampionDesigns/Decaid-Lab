@@ -6,6 +6,8 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:logging/logging.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reaprime/src/controllers/connection_manager.dart';
+import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/device.dart' as domain;
 import 'package:reaprime/src/models/device/ble_scan_state.dart';
@@ -27,6 +29,9 @@ import 'package:reaprime/src/plugins/plugin_manifest.dart';
 import 'package:reaprime/src/plugins/plugin_ble_matcher.dart';
 
 import '../helpers/fake_ble_transport.dart';
+import '../helpers/mock_connection_manager.dart' show FakeDe1;
+import '../helpers/mock_de1_controller.dart';
+import '../helpers/mock_scale_controller.dart';
 import '../helpers/mock_settings_service.dart';
 import '../plugins/plugin_test_helpers.dart';
 
@@ -2858,6 +2863,283 @@ void main() {
             'preferred=$normalizedPreferredId, cached=connecting',
       ]);
       await sut.stopDeviceWatch();
+    });
+  });
+
+  group('preferred address filter (#1335)', () {
+    late List<LogRecord> records;
+    late StreamSubscription<LogRecord> logSub;
+
+    setUp(() {
+      records = [];
+      logSub = Logger('UniversalBleDeviceService').onRecord.listen(records.add);
+    });
+
+    tearDown(() => logSub.cancel());
+
+    List<String> filterLogs() => records
+        .where(
+          (r) => r.level == Level.INFO && r.message.startsWith('Watch scan '),
+        )
+        .map((r) => r.message)
+        .toList();
+
+    group('settings preference changes', () {
+      late SettingsController settings;
+      late DeviceController scanner;
+      late MockDe1Controller machineController;
+      late ConnectionManager manager;
+
+      setUp(() async {
+        settings = SettingsController(MockSettingsService());
+        await settings.loadSettings();
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:01');
+        scanner = DeviceController([service]);
+        await scanner.initialize();
+        machineController = MockDe1Controller(controller: scanner);
+        manager = ConnectionManager(
+          deviceScanner: scanner,
+          de1Controller: machineController,
+          scaleController: MockScaleController(),
+          settingsController: settings,
+        );
+      });
+
+      tearDown(() async {
+        await manager.dispose();
+        scanner.dispose();
+        settings.dispose();
+      });
+
+      Future<void> connectMachine() async {
+        machineController.de1Subject.add(FakeDe1());
+        await pump();
+      }
+
+      test(
+        'updates the OS address filter through SettingsController',
+        () async {
+          await connectMachine();
+          expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:01']);
+          final stops = platform.stopScanCalls;
+
+          await settings.setPreferredScaleId(
+            'plugin:acaia-scale.reaplugin:acaia:AA:BB:CC:DD:EE:02',
+          );
+          await pump();
+
+          expect(platform.stopScanCalls, stops + 1);
+          expect(platform.startScanCalls, hasLength(2));
+          expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:02']);
+          expect(manager.scaleWatchDiagnostics['armed'], isTrue);
+        },
+      );
+
+      test('coalesces changes while the old OS scan is stopping', () async {
+        await connectMachine();
+        final stop = Completer<void>();
+        platform.holdNextStopScan = stop;
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:02');
+        await pump();
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:03');
+        await pump();
+        expect(platform.startScanCalls, hasLength(1));
+
+        stop.complete();
+        await pump();
+
+        expect(platform.startScanCalls, hasLength(2));
+        expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:03']);
+        expect(manager.scaleWatchDiagnostics['armed'], isTrue);
+      });
+
+      test('replaces a preference while its OS scan is starting', () async {
+        final start = Completer<void>();
+        platform.holdNextStartScan = start;
+        await connectMachine();
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:02');
+        await pump();
+
+        start.complete();
+        await pump();
+
+        expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:02']);
+        expect(manager.scaleWatchDiagnostics['armed'], isTrue);
+      });
+
+      test(
+        'clearing the preference stops the watch without restarting',
+        () async {
+          await connectMachine();
+          await settings.setPreferredScaleId(null);
+          await pump();
+
+          expect(platform.nativeScanning, isFalse);
+          expect(platform.startScanCalls, hasLength(1));
+          expect(manager.scaleWatchDiagnostics['requested'], isFalse);
+        },
+      );
+
+      test('unrelated settings do not restart the watch', () async {
+        await connectMachine();
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:01');
+        await settings.setPreferredMachineId('other-machine');
+        await pump();
+
+        expect(platform.startScanCalls, hasLength(1));
+        expect(platform.stopScanCalls, 0);
+      });
+
+      test('shutdown cancels a pending preference restart', () async {
+        await connectMachine();
+        final stop = Completer<void>();
+        platform.holdNextStopScan = stop;
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:02');
+        await pump();
+        final shutdown = manager.shutdown();
+        stop.complete();
+        await shutdown;
+        await settings.setPreferredScaleId('AA:BB:CC:DD:EE:03');
+        await pump();
+
+        expect(platform.nativeScanning, isFalse);
+        expect(platform.startScanCalls, hasLength(1));
+      });
+    });
+
+    test('a native preferred scale filters the watch to its address', () async {
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(preferredDeviceId: 'aa:bb:cc:dd:ee:01'),
+      );
+
+      expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:01']);
+      expect(lastStart().filter?.withNamePrefix, isEmpty);
+      expect(lastStart().filter?.withServices, isEmpty);
+      expect(filterLogs(), [
+        'Watch scan filtered to preferred address AA:BB:CC:DD:EE:01',
+      ]);
+    });
+
+    test('a plugin preferred scale filters to its physical address', () async {
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(
+          preferredDeviceId:
+              'plugin:acaia-scale.reaplugin:acaia:aa:bb:cc:dd:ee:02',
+        ),
+      );
+
+      expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:02']);
+    });
+
+    test('the address filter replaces the name prefix', () async {
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(
+          namePrefix: 'Decent Scale',
+          preferredDeviceId: 'AA:BB:CC:DD:EE:01',
+        ),
+      );
+
+      expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:01']);
+      expect(lastStart().filter?.withNamePrefix, isEmpty);
+    });
+
+    test('no preferred scale keeps the existing filter and says why', () async {
+      await service.startDeviceWatch(_watchFilter);
+
+      expect(lastStart().filter?.withDeviceIds, isEmpty);
+      expect(lastStart().filter?.withNamePrefix, ['Decent Scale']);
+      expect(filterLogs(), [
+        'Watch scan not address-filtered: no preferred scale',
+      ]);
+    });
+
+    for (final id in [
+      'MockScale',
+      '7f3c2a10-0000-4000-8000-00805f9b34fb',
+      'plugin:some.plugin:driver:not-an-address',
+      'plugin:some.plugin:driver',
+      'xAA:BB:CC:DD:EE:01',
+    ]) {
+      test('an unusable preferred id "$id" is never guessed at', () async {
+        await service.startDeviceWatch(
+          DeviceWatchFilter(namePrefix: 'Decent Scale', preferredDeviceId: id),
+        );
+
+        expect(lastStart().filter?.withDeviceIds, isEmpty);
+        expect(lastStart().filter?.withNamePrefix, ['Decent Scale']);
+        expect(filterLogs(), [
+          'Watch scan not address-filtered: preferred id $id has no '
+              'Bluetooth address',
+        ]);
+      });
+    }
+
+    test(
+      'a new preferred scale restarts an active watch on its address',
+      () async {
+        await service.startDeviceWatch(
+          const DeviceWatchFilter(preferredDeviceId: 'AA:BB:CC:DD:EE:01'),
+        );
+        final stopsBefore = platform.stopScanCalls;
+
+        await service.startDeviceWatch(
+          const DeviceWatchFilter(preferredDeviceId: 'AA:BB:CC:DD:EE:02'),
+        );
+
+        expect(platform.stopScanCalls, stopsBefore + 1);
+        expect(platform.startScanCalls, hasLength(2));
+        expect(lastStart().filter?.withDeviceIds, ['AA:BB:CC:DD:EE:02']);
+      },
+    );
+
+    test('the same preferred scale does not restart an active watch', () async {
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(preferredDeviceId: 'AA:BB:CC:DD:EE:01'),
+      );
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(preferredDeviceId: 'aa:bb:cc:dd:ee:01'),
+      );
+
+      expect(platform.startScanCalls, hasLength(1));
+      expect(platform.stopScanCalls, 0);
+    });
+
+    test('the periodic refresh keeps the address filter', () {
+      fakeAsync((async) {
+        final zoned = UniversalBleDiscoveryService(
+          watchSupportGate: () => true,
+        );
+        zoned.initialize();
+        async.flushMicrotasks();
+        zoned.startDeviceWatch(
+          const DeviceWatchFilter(preferredDeviceId: 'AA:BB:CC:DD:EE:01'),
+        );
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(minutes: 4, seconds: 30));
+        async.flushMicrotasks();
+
+        expect(platform.startScanCalls.length, greaterThanOrEqualTo(2));
+        expect(
+          platform.startScanCalls.map((call) => call.filter?.withDeviceIds),
+          everyElement(['AA:BB:CC:DD:EE:01']),
+        );
+
+        zoned.stopDeviceWatch();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('burst scans stay unfiltered by address', () async {
+      await service.startDeviceWatch(
+        const DeviceWatchFilter(preferredDeviceId: 'AA:BB:CC:DD:EE:01'),
+      );
+      unawaited(service.scanForDevices());
+      await pump();
+
+      expect(platform.startScanCalls.last.filter?.withDeviceIds ?? [], isEmpty);
+      service.stopScan();
+      await pump();
     });
   });
 }

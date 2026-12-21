@@ -61,6 +61,9 @@ assets/plugins/dye2.reaplugin/
 assets/plugins/shot-upload.reaplugin/
 assets/plugins/dcamp.reaplugin/
 assets/plugins/weather.reaplugin/
+assets/plugins/auto-flow-cal.reaplugin/
+assets/plugins/.auto-flow-cal-staging-*/
+assets/plugins/.auto-flow-cal-previous-*/
 
 # Skin bundling
 .skin_cache/

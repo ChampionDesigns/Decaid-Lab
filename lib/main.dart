@@ -7,6 +7,7 @@ import 'package:collection/collection.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -83,7 +84,11 @@ import 'package:reaprime/src/services/account/proxy_token_service.dart';
 import 'package:reaprime/src/services/account/proxy_token_store.dart';
 import 'package:reaprime/src/controllers/account_tokens_controller.dart';
 import 'package:reaprime/src/services/account/credential_store_factory.dart';
+import 'package:reaprime/src/services/account/decent_oauth_client.dart';
+import 'package:reaprime/src/services/account/decent_oauth_session_provider.dart';
 import 'package:reaprime/src/services/account/development_identity.dart';
+import 'package:reaprime/src/services/account/loopback_oauth_browser_adapter.dart';
+import 'package:reaprime/src/services/account/mobile_oauth_browser_adapter.dart';
 import 'package:reaprime/src/services/app_log_upload_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -550,6 +555,100 @@ void main(List<String> args) async {
   );
 }
 
+/// Build-time gate of the production OAuth account session.
+///
+/// There is deliberately no dart-define, environment variable or runtime
+/// override that can flip it.
+const bool decentOAuthActivationEnabled = true;
+
+const String decentCanonicalBaseUrl = 'https://decentespresso.com';
+
+const String _decentBaseUrlOverride = String.fromEnvironment(
+  'DECENT_BASE_URL',
+  defaultValue: decentCanonicalBaseUrl,
+);
+
+const Duration decentOAuthReachabilityTimeout = Duration(seconds: 5);
+
+final Uri decentOAuthLoopbackRedirect = Uri.parse(
+  'http://127.0.0.1:8721/callback',
+);
+
+/// Account origin used by the account and proxy transports.
+///
+/// Only a debug build may redirect it at a fixture host through
+/// `--dart-define=DECENT_BASE_URL`; release and profile builds stay on the
+/// canonical origin so the proxy accepts the value.
+String get decentAccountBaseUrl =>
+    kDebugMode ? _decentBaseUrlOverride : decentCanonicalBaseUrl;
+
+typedef DecentOAuthComposition = ({
+  DecentOAuthClient client,
+  DecentOAuthSessionProvider session,
+});
+
+/// Builds the interactive OAuth client and shared session provider.
+///
+/// Returns null, without touching a platform browser, keychain or keystore,
+/// for the development identity and while [decentOAuthActivationEnabled] is
+/// false.
+///
+/// [quarantineStore] is the exact legacy credential store that bootstrap
+/// created, so the token-free session quarantine lives in storage independent
+/// of the OAuth session store without being instantiated a second time.
+Future<DecentOAuthComposition?> composeDecentOAuthSession({
+  required bool developmentIdentity,
+  CredentialStore? quarantineStore,
+}) async {
+  if (developmentIdentity) return null;
+  if (!decentOAuthActivationEnabled) return null;
+  final store = await createOAuthCredentialStore(
+    developmentIdentity: developmentIdentity,
+  );
+  final mobile = Platform.isAndroid || Platform.isIOS;
+  final redirectUri = mobile
+      ? kDecentOAuthMobileRedirect
+      : decentOAuthLoopbackRedirect;
+  final OAuthBrowserAdapter browserAdapter = mobile
+      ? MobileOAuthBrowserAdapter(redirectUri: redirectUri)
+      : LoopbackOAuthBrowserAdapter(redirectUri: redirectUri);
+  final client = DecentOAuthClient(
+    httpClient: IOClient(
+      HttpClient()..connectionTimeout = const Duration(seconds: 30),
+    ),
+    browserAdapter: browserAdapter,
+    redirectUri: redirectUri,
+  );
+  final session = DecentOAuthSessionProvider(
+    client: client,
+    credentialStore: store,
+    quarantine: quarantineStore,
+    originReachable: isDecentOAuthOriginReachable,
+  );
+  await session.load();
+  return (client: client, session: session);
+}
+
+/// Auth-free, bounded reachability probe of the approved account origin.
+Future<bool> isDecentOAuthOriginReachable() async {
+  final client = HttpClient()
+    ..connectionTimeout = decentOAuthReachabilityTimeout;
+  try {
+    final request = await client
+        .headUrl(Uri.parse(decentCanonicalBaseUrl))
+        .timeout(decentOAuthReachabilityTimeout);
+    final response = await request.close().timeout(
+      decentOAuthReachabilityTimeout,
+    );
+    await response.drain<void>().timeout(decentOAuthReachabilityTimeout);
+    return response.statusCode < 500;
+  } on Exception {
+    return false;
+  } finally {
+    client.close(force: true);
+  }
+}
+
 Future<void> startDecaidNormalServices({
   required Logger log,
   required String logDir,
@@ -823,6 +922,8 @@ Future<void> startDecaidNormalServices({
   webUIService.legacySkinPathsProvider = webUIStorage.legacySkinPaths;
   webUIService.publicSkinIdProvider = (path) =>
       _activeSkinConsent(path, webUIStorage)?.id;
+  webUIService.allowedHostNamesProvider = () =>
+      settingsController.allowedHostNames;
 
   DecentAccountService? decentAccountService;
   DecentProxyService? decentProxyService;
@@ -881,10 +982,6 @@ Future<void> startDecaidNormalServices({
       trustAllConsent: cliArgs.trustAllConsent,
     );
     consentGate = gate;
-    const decentBaseUrl = String.fromEnvironment(
-      'DECENT_BASE_URL',
-      defaultValue: 'https://decentespresso.com',
-    );
     final accountHttpClient = useDevelopmentIdentity
         ? DevelopmentIdentityHttpClient()
         : IOClient(
@@ -893,20 +990,23 @@ Future<void> startDecaidNormalServices({
     final proxyHttpClient = useDevelopmentIdentity
         ? DevelopmentIdentityHttpClient()
         : http.Client();
+    final decentBaseUrl = decentAccountBaseUrl;
+    final decentOAuth = await composeDecentOAuthSession(
+      developmentIdentity: useDevelopmentIdentity,
+      quarantineStore: credentialStore,
+    );
     decentAccountService = DecentAccountService(
       httpClient: accountHttpClient,
       credentialStore: credentialStore,
       baseUrl: decentBaseUrl,
+      oauthClient: decentOAuth?.client,
+      oauthSessionProvider: decentOAuth?.session,
     );
     decentProxyService = DecentProxyService(
       httpClient: proxyHttpClient,
-      credentialStore: credentialStore,
+      accountService: decentAccountService,
       requireConsent: gate.requireConsent,
       baseUrl: decentBaseUrl,
-      onAuthFailure: () => decentAccountService!.reportAuthenticationFailure(),
-      isAuthKnownInvalid: decentAccountService.isAuthKnownInvalid,
-      authenticationGeneration: () =>
-          decentAccountService!.authenticationGeneration,
     );
     accountTokensController = AccountTokensController(
       tokenService: proxyTokenService,
@@ -972,6 +1072,7 @@ Future<void> startDecaidNormalServices({
     ownershipRegistry: ownershipRegistry,
     decentProxyService: decentProxyService,
     credentialStore: credentialStore,
+    accountConsentStore: accountConsentStore,
     deviceService: pluginDeviceService,
     admission: deviceOperationAdmission,
     decentAccountChanges: decentAccountService?.identityAuthorityChanges,
@@ -990,6 +1091,9 @@ Future<void> startDecaidNormalServices({
   pluginService.pluginManager.attachWorkflowController(workflowController);
   persistenceController.onShotStored = (shotId) =>
       pluginService.pluginManager.broadcastEvent('shotStored', {'id': shotId});
+  persistenceController.onShotsImported = (shotIds) => pluginService
+      .pluginManager
+      .broadcastEvent('shotsImported', {'source': 'de1app', 'ids': shotIds});
   persistenceController.onShotUpdated = (record, patch) =>
       pluginService.pluginManager.broadcastEvent('shotUpdated', {
         'id': record.id,
