@@ -694,6 +694,7 @@ class UnifiedDe1
       await enableUserPresenceFeature();
     } catch (_) {
       if (identical(_sessionOwner, owner)) {
+        _stopMachineStateLog();
         _sessionOwner = null;
         _managedFirmwareSessionToken = null;
         _forgetFlowEstimation();
@@ -780,9 +781,21 @@ class UnifiedDe1
     _lastLoggedStateWord = stateWord;
     final state = De1StateEnum.fromHexValue(rawState);
     _log.info(
-      'Machine state: ${mapDe1ToMachineState(state).name} / '
-      '${mapDe1StateSubstate(state, rawSubstate).name} ($rawSubstate)',
+      'Machine state: ${_stateLogName(state, rawState)} / '
+      '${_substateLogName(state, rawSubstate)} ($rawSubstate)',
     );
+  }
+
+  String _stateLogName(De1StateEnum state, int rawState) =>
+      state == De1StateEnum.unknown
+      ? 'unknown($rawState)'
+      : mapDe1ToMachineState(state).name;
+
+  String _substateLogName(De1StateEnum state, int rawSubstate) {
+    final known = state == De1StateEnum.pistonPurge
+        ? PistonPurgeStage.fromSubstate(rawSubstate) != null
+        : De1SubState.values.any((s) => s.hexValue == rawSubstate);
+    return known ? mapDe1StateSubstate(state, rawSubstate).name : 'unknown';
   }
 
   final StreamController<De1RawMessage> _rawMessageController =

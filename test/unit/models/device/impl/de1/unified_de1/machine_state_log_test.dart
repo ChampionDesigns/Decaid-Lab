@@ -7,8 +7,32 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart
 
 import '../../../../../../helpers/fake_ble_transport.dart';
 
+final class _RegisterFailTransport extends FakeBleTransport {
+  bool failRegisterReads = false;
+
+  @override
+  Future<void> write(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    bool withResponse = true,
+    Duration? timeout,
+  }) async {
+    if (failRegisterReads && characteristicUUID == Endpoint.readFromMMR.uuid) {
+      throw StateError('register read failed');
+    }
+    await super.write(
+      serviceUUID,
+      characteristicUUID,
+      data,
+      withResponse: withResponse,
+      timeout: timeout,
+    );
+  }
+}
+
 void main() {
-  late FakeBleTransport transport;
+  late _RegisterFailTransport transport;
   late UnifiedDe1 de1;
   late List<LogRecord> records;
 
@@ -37,7 +61,7 @@ void main() {
     addTearDown(() => Logger.root.level = previousLevel);
     final subscription = Logger.root.onRecord.listen(records.add);
     addTearDown(subscription.cancel);
-    transport = FakeBleTransport();
+    transport = _RegisterFailTransport();
     addTearDown(transport.dispose);
     de1 = UnifiedDe1(transport: transport);
   });
@@ -97,7 +121,32 @@ void main() {
     emitState(De1StateEnum.idle, 0x7B);
     await pumpEventQueue();
 
-    expect(stateLines(), ['Machine state: idle / idle (123)']);
+    expect(stateLines(), ['Machine state: idle / unknown (123)']);
+  });
+
+  test('an unknown state writes its raw number', () async {
+    await connect();
+    records.clear();
+
+    transport.emitNotification(Endpoint.stateInfo, [0x7F, 0x0]);
+    await pumpEventQueue();
+
+    expect(stateLines(), ['Machine state: unknown(127) / idle (0)']);
+  });
+
+  test('a failed connect stops the state log', () async {
+    transport.queueRead(
+      Endpoint.stateInfo.uuid,
+      Uint8List.fromList([De1StateEnum.idle.hexValue, 0x0]),
+    );
+    transport.failRegisterReads = true;
+    await expectLater(de1.onConnect(), throwsA(isA<StateError>()));
+    records.clear();
+
+    emitState(De1StateEnum.espresso, De1SubState.pour.hexValue);
+    await pumpEventQueue();
+
+    expect(stateLines(), isEmpty);
   });
 
   test('a substate that maps to the same name as the last one still writes '
