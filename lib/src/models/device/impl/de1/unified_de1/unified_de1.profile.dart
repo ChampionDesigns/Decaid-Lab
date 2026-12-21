@@ -470,9 +470,6 @@ extension UnifiedDe1Profile on UnifiedDe1 {
   }
 
   Future<(bool, String)> _probeStepShaperBlockV2() async {
-    if (_stepShaperUnanswered) {
-      return (false, 'CurveShaperLatched gave no reply on this link');
-    }
     try {
       final accepted = await _probeCurveShaperV2();
       return (accepted, 'the CurveShaperLatched probe has no version 2 bit');

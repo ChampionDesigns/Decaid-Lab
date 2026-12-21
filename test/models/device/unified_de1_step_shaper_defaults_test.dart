@@ -27,6 +27,7 @@ class _DefaultsTransport extends StepShaperMachineTransport {
   List<int>? tail;
   int? probeFlags;
   bool answerProbeAsUnknownAddress = false;
+  bool answerProbeMalformed = false;
   bool answerDefaultsAsUnknownAddress = false;
 
   List<FakeBleWrite> readsAt(int address) => writes
@@ -63,6 +64,8 @@ class _DefaultsTransport extends StepShaperMachineTransport {
     if (address == (_curveShaperLatched & 0xFFFFFF) && data[0] == 0) {
       if (answerProbeAsUnknownAddress) {
         _reply(_unknownAddressReply(data));
+      } else if (answerProbeMalformed) {
+        _reply(_reply4(data, [0, 0, 0, 0x02]));
       } else if (probeFlags != null) {
         _reply(_reply4(data, [0, 0, 0, probeFlags!])..[0] = 4);
       }
@@ -237,6 +240,67 @@ void main() {
       },
     );
 
+    test(
+      'a new connect clears the cache; the next request reads again',
+      () async {
+        final (bengle, transport) = await _connectBengle();
+        transport
+          ..head = defaultsHead(firmwareDefaultBlock)
+          ..tail = defaultsTail(firmwareDefaultBlock);
+        await bengle.readStepShaperDefaults();
+
+        transport
+          ..queuePaletteHydrationResponses()
+          ..queueOnConnectResponses(
+            v13Model: _bengleModel,
+            profileModeCaps: 0x7,
+          );
+        await bengle.onConnect();
+        await transport.completeStepShaperConnectRead();
+        transport
+          ..head = defaultsHead(zeroDefaultBlock)
+          ..tail = defaultsTail(zeroDefaultBlock);
+        final after = await bengle.readStepShaperDefaults();
+
+        expect(after.settings!.pumpCurve, isEmpty);
+        expect(transport.readsAt(curveShaperDefaultsAddress), hasLength(2));
+      },
+    );
+
+    test('two requests at the same time share one read', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport
+        ..head = defaultsHead(firmwareDefaultBlock)
+        ..tail = defaultsTail(firmwareDefaultBlock);
+
+      final both = await Future.wait([
+        bengle.readStepShaperDefaults(),
+        bengle.readStepShaperDefaults(),
+      ]);
+
+      expect(both[0], both[1]);
+      expect(both[0].supported, isTrue);
+      expect(transport.readsAt(curveShaperDefaultsAddress), hasLength(1));
+    });
+
+    test('a read that ends after a disconnect is not kept', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport
+        ..head = defaultsHead(firmwareDefaultBlock)
+        ..tail = defaultsTail(firmwareDefaultBlock);
+
+      final inFlight = bengle.readStepShaperDefaults();
+      await bengle.onDisconnect();
+      await inFlight.then((_) {}, onError: (_) {});
+      transport
+        ..head = defaultsHead(zeroDefaultBlock)
+        ..tail = defaultsTail(zeroDefaultBlock);
+      final after = await bengle.readStepShaperDefaults();
+
+      expect(after.settings!.pumpCurve, isEmpty);
+      expect(transport.readsAt(curveShaperDefaultsAddress), hasLength(2));
+    });
+
     test('a read with no reply fails, is not cached, and the next request '
         'reads again', () async {
       final (bengle, transport) = await _connectBengle();
@@ -379,6 +443,26 @@ void main() {
         );
       },
     );
+
+    test('a malformed probe reply writes no slots and still uploads the '
+        'steps', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport.answerProbeMalformed = true;
+      final profile = _shapedProfile();
+
+      await bengle.setProfile(profile);
+
+      expect(transport.probeReads, hasLength(1));
+      expect(_slotWrites(transport), isEmpty);
+      expect(
+        _frames(transport).where((w) => w.data[0] == profile.steps.length),
+        hasLength(1),
+      );
+      expect(
+        warnings.where((r) => r.message.contains('Step Shaper')),
+        hasLength(1),
+      );
+    });
 
     test('a profile with no block sends no probe', () async {
       final (bengle, transport) = await _connectBengle();

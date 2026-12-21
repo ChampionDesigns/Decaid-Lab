@@ -94,6 +94,24 @@ void main() {
       );
     });
 
+    test('after the connect read gets no reply, an upload still probes the '
+        'firmware and writes slots 21-24', () async {
+      final (bengle, transport) = await _connectSilentBengle();
+      transport.writes.clear();
+
+      await bengle.setProfile(nsProfile(title: 'after no reply'));
+
+      final slots = [
+        for (final w in transport.writes)
+          if (w.characteristicUUID == Endpoint.frameWrite.uuid &&
+              w.data[0] >= 21 &&
+              w.data[0] <= 24)
+            w.data[0],
+      ];
+      expect(slots, [21, 22, 23, 24]);
+      expect(transport.reportRequests, isEmpty);
+    });
+
     test('a first shot read with no reply stops the second shot read and the '
         'upload read', () async {
       final (bengle, transport) = await nsConnectBengle(connectLatch: 4);
