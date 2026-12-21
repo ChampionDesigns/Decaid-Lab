@@ -590,6 +590,8 @@ class UnifiedDe1
   bool _stepShaperUnanswered = false;
   int? _lastStateByteSeen;
   StreamSubscription<ByteData>? _stepShaperStateSubscription;
+  StreamSubscription<ByteData>? _machineStateLogSubscription;
+  int? _lastLoggedStateWord;
 
   @override
   StepShaperReport? get lastStepShaperReport => _stepShaperReport;
@@ -640,6 +642,7 @@ class UnifiedDe1
     _forgetFlowEstimation();
     try {
       await _transport.connect();
+      _watchMachineStateForLog();
       _watchShotStateForStepShaper();
 
       _currentProfile = null;
@@ -691,6 +694,7 @@ class UnifiedDe1
       await enableUserPresenceFeature();
     } catch (_) {
       if (identical(_sessionOwner, owner)) {
+        _stopMachineStateLog();
         _sessionOwner = null;
         _managedFirmwareSessionToken = null;
         _forgetFlowEstimation();
@@ -748,10 +752,50 @@ class UnifiedDe1
   int get appFeatureFlagWord => appFeatureFlagUserNotPresent;
 
   Future<void> onDisconnect() async {
+    _stopMachineStateLog();
     _stopStepShaperWatch();
     _sessionOwner = null;
     _managedFirmwareSessionToken = null;
     _forgetFlowEstimation();
+  }
+
+  void _watchMachineStateForLog() {
+    _stopMachineStateLog();
+    _machineStateLogSubscription = _transport.state.listen(
+      _logMachineStateChange,
+      onError: (Object _) {},
+    );
+  }
+
+  void _stopMachineStateLog() {
+    _machineStateLogSubscription?.cancel();
+    _machineStateLogSubscription = null;
+    _lastLoggedStateWord = null;
+  }
+
+  void _logMachineStateChange(ByteData data) {
+    final rawState = data.getUint8(0);
+    final rawSubstate = data.getUint8(1);
+    final stateWord = (rawState << 8) | rawSubstate;
+    if (stateWord == _lastLoggedStateWord) return;
+    _lastLoggedStateWord = stateWord;
+    final state = De1StateEnum.fromHexValue(rawState);
+    _log.info(
+      'Machine state: ${_stateLogName(state, rawState)} / '
+      '${_substateLogName(state, rawSubstate)} ($rawSubstate)',
+    );
+  }
+
+  String _stateLogName(De1StateEnum state, int rawState) =>
+      state == De1StateEnum.unknown
+      ? 'unknown($rawState)'
+      : mapDe1ToMachineState(state).name;
+
+  String _substateLogName(De1StateEnum state, int rawSubstate) {
+    final known = state == De1StateEnum.pistonPurge
+        ? PistonPurgeStage.fromSubstate(rawSubstate) != null
+        : De1SubState.values.any((s) => s.hexValue == rawSubstate);
+    return known ? mapDe1StateSubstate(state, rawSubstate).name : 'unknown';
   }
 
   final StreamController<De1RawMessage> _rawMessageController =
