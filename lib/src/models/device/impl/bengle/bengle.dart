@@ -25,6 +25,7 @@ class Bengle extends UnifiedDe1
   Bengle({
     required super.transport,
     super.stepShaperReadTimings,
+    super.pendingStops,
     this.pistonPurgeStatusPollInterval = const Duration(seconds: 30),
   });
 

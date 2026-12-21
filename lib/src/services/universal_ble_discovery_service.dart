@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:reaprime/src/models/adapter_state.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/remembered_device.dart';
 import 'package:reaprime/src/models/device/transport/ble_connect_exception.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
@@ -764,6 +765,7 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
   }
 
   final Map<String, Device> _devices = {};
+  final PendingStops _pendingStops = PendingStops();
   final Map<String, _AdvertisementStats> _advertisements = {};
   final Map<String, Future<Device?>> _candidateInFlight = {};
 
@@ -1452,6 +1454,7 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
             : DeviceMatcher.match(
                 transport: _nativeTransport(device),
                 advertisedName: name,
+                pendingStops: _pendingStops,
               ),
       );
 
@@ -1541,7 +1544,11 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
       return null;
     }
     final transport = _nativeTransport(bleDevice);
-    final device = DeviceFactory.createBle(impl, transport);
+    final device = DeviceFactory.createBle(
+      impl,
+      transport,
+      pendingStops: _pendingStops,
+    );
     if (device == null) {
       log.warning('Quick-connect: DeviceFactory returned null for $impl');
       return null;

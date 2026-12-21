@@ -80,7 +80,8 @@ void main() {
   }
 
   test('an idle cancelled on the GATT error path fails by the deadline when '
-      'the link-recovery disconnect stalls, and is not sent later', () async {
+      'the link-recovery disconnect stalls, and the reconnect sends one idle '
+      'for the lost stop', () async {
     await start();
     final stall = transport.disconnectHold = Completer<void>();
     final (espresso, mmr, idle) = await espressoThenFillerThenIdle();
@@ -95,7 +96,7 @@ void main() {
     await time.drive(() => espresso);
     await time.drive(() => mmr);
     await time.elapse(const Duration(milliseconds: 500));
-    expect(platform.requestedStates, [_espresso]);
+    expect(platform.requestedStates, [_espresso, _idle]);
   });
 
   test('a sleep cancelled by a queue fault is not sent when the queue '

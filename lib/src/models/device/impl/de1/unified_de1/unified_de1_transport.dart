@@ -18,6 +18,7 @@ import 'package:reaprime/src/models/device/transport/logical_endpoint.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/models/device/transport/serial_port.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/serial_response_correlator.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_est_sample.dart'
     show bengleEstSampleBytes;
 import 'package:rxdart/rxdart.dart';
@@ -135,6 +136,7 @@ class UnifiedDe1Transport {
   final Logger _log;
   final Duration stopRecoveryDeadline;
   final Stopwatch Function() _newStopwatch;
+  final PendingStops _pendingStops;
   final void Function(Endpoint, Uint8List)? onNotification;
   final void Function(int token)? onSessionRecoveryStarted;
   final void Function(int token)? onSessionRecovered;
@@ -152,6 +154,8 @@ class UnifiedDe1Transport {
   int _linkGeneration = 0;
   int _appConnects = 0;
   final StopEpoch _stopEpoch = StopEpoch();
+  int _newestPendingStopDecision = 0;
+  final Set<Future<void>> _stopWritesInFlight = {};
   Future<bool>? _recovery;
   Future<void>? _queueRecoveryAfterCancellation;
   Completer<bool>? _recoveryCancel;
@@ -252,7 +256,9 @@ class UnifiedDe1Transport {
     this.onSessionRecovered,
     this.stopRecoveryDeadline = defaultStopRecoveryDeadline,
     this._newStopwatch = Stopwatch.new,
+    PendingStops? pendingStops,
   }) : _transport = transport,
+       _pendingStops = pendingStops ?? PendingStops(),
        transportType = transport.transportType,
        _log = Logger("UnifiedDe1Transport-${transport.id}");
   Future<void> connect() async {
@@ -307,6 +313,7 @@ class UnifiedDe1Transport {
     switch (transportType) {
       case TransportType.ble:
         await _bleConnect();
+        await _sendIdleForLostStop();
         break;
       case TransportType.serial:
         await _serialConnect();
@@ -1246,7 +1253,72 @@ class UnifiedDe1Transport {
     LogicalEndpoint endpoint,
     List<int> data, {
     String? label,
-  }) => _stopEpoch.admit(endpoint, data, label: label);
+  }) {
+    final ticket = _stopEpoch.admit(endpoint, data, label: label);
+    if (ticket.pumpStart && transportType == TransportType.ble) {
+      _decidePendingStop(ticket, pending: false);
+    }
+    return ticket;
+  }
+
+  void _decidePendingStop(StateWriteTicket ticket, {required bool pending}) {
+    final sequence = ticket.stateSequence;
+    if (sequence == null || sequence < _newestPendingStopDecision) return;
+    _newestPendingStopDecision = sequence;
+    if (pending) {
+      _pendingStops.mark(id);
+    } else {
+      _pendingStops.clear(id);
+    }
+  }
+
+  Future<void> _trackStop(StateWriteTicket ticket, Future<void> write) {
+    if (!ticket.stop || transportType != TransportType.ble) return write;
+    final tracked = write.then(
+      (_) => _decidePendingStop(ticket, pending: false),
+      onError: (Object error, StackTrace trace) {
+        if (error is! De1WriteSupersededException) {
+          _decidePendingStop(ticket, pending: true);
+        }
+        Error.throwWithStackTrace(error, trace);
+      },
+    );
+    _holdStopInFlight(tracked);
+    return tracked;
+  }
+
+  void _holdStopInFlight(Future<void> work) {
+    final ended = work.then<void>((_) {}, onError: (Object _) {});
+    _stopWritesInFlight.add(ended);
+    ended.whenComplete(() => _stopWritesInFlight.remove(ended)).ignore();
+  }
+
+  Future<void> _sendIdleForLostStop() async {
+    if (transportType != TransportType.ble) return;
+    if (_stopWritesInFlight.isNotEmpty) return;
+    if (!_pendingStops.isPending(id)) return;
+    final idle = Uint8List.fromList([De1StateEnum.idle.hexValue]);
+    final ticket = admitStateWrite(
+      Endpoint.requestedState,
+      idle,
+      label: 'idle after a stop lost with the link',
+    );
+    _log.warning('A stop failed while the link was lost; sending idle');
+    try {
+      await writeWithResponse(
+        Endpoint.requestedState,
+        idle,
+        ticket: ticket,
+        beforeDispatch: () {
+          if (!_pendingStops.isPending(id)) {
+            throw De1WriteSupersededException(ticket.label);
+          }
+        },
+      );
+    } catch (e, st) {
+      _log.warning('${ticket.label} not sent', e, st);
+    }
+  }
 
   void refuseIfStopOvertook(StateWriteTicket ticket) {
     if (_stopEpoch.overtook(ticket)) {
@@ -1261,8 +1333,20 @@ class UnifiedDe1Transport {
     LogicalEndpoint endpoint,
     Uint8List data, {
     bool retryOnTimeout = true,
-  }) async {
+  }) {
     final ticket = admitStateWrite(endpoint, data);
+    return _trackStop(
+      ticket,
+      _write(endpoint, data, ticket, retryOnTimeout: retryOnTimeout),
+    );
+  }
+
+  Future<void> _write(
+    LogicalEndpoint endpoint,
+    Uint8List data,
+    StateWriteTicket ticket, {
+    required bool retryOnTimeout,
+  }) async {
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1380,8 +1464,27 @@ class UnifiedDe1Transport {
     void Function()? beforeDispatch,
     bool retryOnTimeout = true,
     StateWriteTicket? ticket,
-  }) async {
+  }) {
     final stateTicket = ticket ?? admitStateWrite(endpoint, data);
+    return _trackStop(
+      stateTicket,
+      _writeWithResponse(
+        endpoint,
+        data,
+        stateTicket,
+        beforeDispatch: beforeDispatch,
+        retryOnTimeout: retryOnTimeout,
+      ),
+    );
+  }
+
+  Future<void> _writeWithResponse(
+    LogicalEndpoint endpoint,
+    Uint8List data,
+    StateWriteTicket stateTicket, {
+    required void Function()? beforeDispatch,
+    required bool retryOnTimeout,
+  }) async {
     final generation = _linkGeneration;
     if (await _transport.connectionState.first !=
         device.ConnectionState.connected) {
@@ -1598,18 +1701,19 @@ class UnifiedDe1Transport {
       '${stopRecoveryDeadline.inMilliseconds} ms; answering the BLE timeout '
       'and sending it again after the recovery',
     );
-    dispatched
-        .then((resend) => resend.sent)
-        .then(
-          (_) =>
-              _log.info('${ticket.label} sent again after the link recovery'),
-          onError: (Object e, StackTrace resendTrace) => _log.warning(
-            '${ticket.label} not sent again after the link recovery',
-            e,
-            resendTrace,
-          ),
-        )
-        .ignore();
+    final lateResend = dispatched.then((resend) => resend.sent);
+    _holdStopInFlight(lateResend);
+    lateResend.then(
+      (_) {
+        _decidePendingStop(ticket, pending: false);
+        _log.info('${ticket.label} sent again after the link recovery');
+      },
+      onError: (Object e, StackTrace resendTrace) => _log.warning(
+        '${ticket.label} not sent again after the link recovery',
+        e,
+        resendTrace,
+      ),
+    ).ignore();
   }
 
   _StopRecoveryDeadline _stopDeadline(Object failure, StackTrace trace) =>
@@ -1763,6 +1867,9 @@ class UnifiedDe1Transport {
     recovery.whenComplete(() {
       if (identical(_recovery, recovery)) _recovery = null;
       if (identical(_recoveryCancel, cancel)) _recoveryCancel = null;
+    }).ignore();
+    recovery.then((recovered) {
+      if (recovered) unawaited(_sendIdleForLostStop());
     }).ignore();
     return recovery;
   }
