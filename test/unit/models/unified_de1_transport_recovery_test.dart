@@ -447,10 +447,8 @@ void main() {
       final restore = link.subscribeGates[Endpoint.bengleShotSample.uuid] =
           Completer<void>();
       Object? firstError;
-      final first = timeoutWrite(state: 0x00).then<void>(
-        (_) {},
-        onError: (Object e) => firstError = e,
-      );
+      final first = timeoutWrite(state: 0x00)
+          .then<void>((_) {}, onError: (Object e) => firstError = e);
       await settle();
       expect(shotSampleSubscribes(), 2);
 
