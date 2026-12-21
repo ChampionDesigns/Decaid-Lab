@@ -11,6 +11,7 @@ import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
+import 'package:reaprime/src/models/errors.dart';
 
 import '../../helpers/fake_ble_transport.dart';
 import '../../helpers/step_shaper_defaults_fixtures.dart';
@@ -424,44 +425,41 @@ void main() {
       expect(probe, lessThan(header));
     });
 
-    test(
-      'a probe with no reply writes no slots and still uploads the steps',
-      () async {
-        final (bengle, transport) = await _connectBengle();
-        final profile = _shapedProfile();
-
-        await bengle.setProfile(profile);
-
-        expect(_slotWrites(transport), isEmpty);
-        expect(
-          _frames(transport).where((w) => w.data[0] == profile.steps.length),
-          hasLength(1),
-        );
-        expect(
-          warnings.where((r) => r.message.contains('Step Shaper')),
-          hasLength(1),
-        );
-      },
-    );
-
-    test('a malformed probe reply writes no slots and still uploads the '
-        'steps', () async {
+    test('a probe with no reply fails the upload before any write', () async {
       final (bengle, transport) = await _connectBengle();
-      transport.answerProbeMalformed = true;
-      final profile = _shapedProfile();
 
-      await bengle.setProfile(profile);
+      await expectLater(
+        bengle.setProfile(_shapedProfile()),
+        throwsA(isA<MmrTimeoutException>()),
+      );
 
       expect(transport.probeReads, hasLength(1));
-      expect(_slotWrites(transport), isEmpty);
       expect(
-        _frames(transport).where((w) => w.data[0] == profile.steps.length),
-        hasLength(1),
+        transport.writes.where(
+          (w) => w.characteristicUUID == Endpoint.headerWrite.uuid,
+        ),
+        isEmpty,
       );
+      expect(_frames(transport), isEmpty);
+    });
+
+    test('a malformed probe reply fails the upload before any write', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport.answerProbeMalformed = true;
+
+      await expectLater(
+        bengle.setProfile(_shapedProfile()),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(transport.probeReads, hasLength(1));
       expect(
-        warnings.where((r) => r.message.contains('Step Shaper')),
-        hasLength(1),
+        transport.writes.where(
+          (w) => w.characteristicUUID == Endpoint.headerWrite.uuid,
+        ),
+        isEmpty,
       );
+      expect(_frames(transport), isEmpty);
     });
 
     test('after a probe with no reply, the same profile again probes and '
@@ -469,7 +467,10 @@ void main() {
       final (bengle, transport) = await _connectBengle();
       final profile = _shapedProfile();
 
-      await bengle.setProfile(profile);
+      await expectLater(
+        bengle.setProfile(profile),
+        throwsA(isA<MmrTimeoutException>()),
+      );
       expect(_slotWrites(transport), isEmpty);
 
       transport
@@ -487,7 +488,7 @@ void main() {
       transport.answerProbeMalformed = true;
       final profile = _shapedProfile();
 
-      await bengle.setProfile(profile);
+      await expectLater(bengle.setProfile(profile), throwsA(isA<StateError>()));
       expect(_slotWrites(transport), isEmpty);
 
       transport

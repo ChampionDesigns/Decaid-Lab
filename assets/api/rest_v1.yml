@@ -727,7 +727,14 @@ paths:
         "503":
           description: Machine write queue is full
         "500":
-          description: No machine was connected, the machine changed during the write, or the write failed
+          description: >-
+            No machine was connected, the machine changed during the write,
+            or the write failed. On a Bengle, a profile with a Step Shaper
+            block or pump shaping reads the CurveShaperLatched register first.
+            If that read gets no reply or a malformed reply, nothing is
+            written and the response is 500 with the error text
+            (`MmrTimeoutException` or `Bad state: Malformed
+            CurveShaperLatched response`).
   /api/v1/machine/shotSettings:
     post:
       summary: Update Shot Settings

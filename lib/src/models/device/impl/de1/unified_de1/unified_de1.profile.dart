@@ -43,7 +43,7 @@ class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
 }
 
 extension UnifiedDe1Profile on UnifiedDe1 {
-  Future<bool> _sendProfile(
+  Future<void> _sendProfile(
     Profile profile,
     _ProfileUploadPolicy policy,
   ) async {
@@ -71,9 +71,9 @@ extension UnifiedDe1Profile on UnifiedDe1 {
         );
       }
     }
-    final (stepShaperBlock, firmwareAnswered) = verifiedShaper == null
+    final stepShaperBlock = verifiedShaper == null
         ? await _acceptedStepShaperBlock(profile, curveShaperV2)
-        : (null, true);
+        : null;
     await _writeHeader(profile);
     await _writeSteps(profile, policy);
     if (verifiedShaper != null) {
@@ -83,7 +83,6 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     }
     await _writeTail(profile);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
-    return firmwareAnswered;
   }
 
   /// Encode a flow (ml/s) or pressure (bar) profile field to its wire byte,
@@ -453,38 +452,21 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return range;
   }
 
-  Future<(List<int>?, bool)> _acceptedStepShaperBlock(
+  Future<List<int>?> _acceptedStepShaperBlock(
     Profile profile,
     bool? curveShaperV2,
   ) async {
     final shaping = profile.stepShaper;
-    if (!isBengle || shaping == null) return (null, true);
-    final (accepted, answered, reason) = curveShaperV2 != null
-        ? (
-            curveShaperV2,
-            true,
-            'the CurveShaperLatched probe has no version 2 bit',
-          )
-        : await _probeStepShaperBlockV2();
-    if (accepted) return (shaping.toBlockBytes(), true);
-    _log.warning(
-      'Step Shaper block not sent for profile "${profile.title}": $reason; '
-      'uploading the steps without slots 21-24',
-    );
-    return (null, answered);
-  }
-
-  Future<(bool, bool, String)> _probeStepShaperBlockV2() async {
-    try {
-      final accepted = await _probeCurveShaperV2();
-      return (
-        accepted,
-        true,
-        'the CurveShaperLatched probe has no version 2 bit',
-      );
-    } catch (e) {
-      return (false, false, 'the CurveShaperLatched probe failed ($e)');
+    if (!isBengle || shaping == null) return null;
+    if (curveShaperV2 ?? await _probeCurveShaperV2()) {
+      return shaping.toBlockBytes();
     }
+    _log.warning(
+      'Step Shaper block not sent for profile "${profile.title}": the '
+      'CurveShaperLatched probe has no version 2 bit; uploading the steps '
+      'without slots 21-24',
+    );
+    return null;
   }
 
   Future<void> _writeStepShaperBlock(List<int> block) async {

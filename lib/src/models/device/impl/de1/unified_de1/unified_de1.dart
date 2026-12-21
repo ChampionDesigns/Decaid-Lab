@@ -1211,8 +1211,8 @@ class UnifiedDe1
     _currentProfile = null;
     _currentProfilePolicy = null;
     final rawProfileWrites = _rawProfileWrites;
-    final firmwareAnswered = await _sendProfile(profile, policy);
-    if (firmwareAnswered && rawProfileWrites == _rawProfileWrites) {
+    await _sendProfile(profile, policy);
+    if (rawProfileWrites == _rawProfileWrites) {
       _currentProfile = profile;
       _currentProfilePolicy = policy;
     }
