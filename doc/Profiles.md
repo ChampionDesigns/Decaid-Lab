@@ -235,6 +235,14 @@ profile without the block. The upload never refuses a profile because of the blo
 header write clears all slots, so a profile without the block runs the
 machine's own settings.
 
+Before the header write of a profile with the block, Decaid reads reg 66 byte
+3 (MMR `NativeShapeLatched`). Bit 1 set: Decaid writes the block. Bit 1 clear,
+or the unknown-address reply (Len 4, zeros): the steps upload without slots
+21-24 and Decaid logs one warning. No reply in 1 s, or a malformed reply: the
+upload fails before any write, as for a profile with `PumpShaping`. The
+workflow sync then tries the upload again and shows the skin one warning;
+`POST /api/v1/machine/profile` answers 500.
+
 A shot records what the machine reported that it ran in
 `workflow.machine.stepShaper` (see `doc/Api.md`, Shots). A record from an older
 version has the report under `nativeShaping`; Decaid reads that key when
