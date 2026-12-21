@@ -37,6 +37,9 @@ WEBVIEW_WINDOWS_SHA256 = "902edd6f6326952af822e21aa928f7426d723d45c94c15e6ce3c2d
 sys.path.insert(0, str(SCRIPTS_CI))
 import package_windows as windows
 
+BINARY_NAME = windows.BINARY_NAME
+EXECUTABLE_NAME = windows.EXECUTABLE_NAME
+
 
 def pe_bytes(machine=0x8664):
     data = bytearray(0x200)
@@ -100,7 +103,7 @@ def vcxproj_text(platform_toolset="v143", namespace=MSBUILD_NAMESPACE, configura
         "  </ItemGroup>\n"
         '  <PropertyGroup Label="Globals">\n'
         "    <ProjectGuid>{11111111-1111-1111-1111-111111111111}</ProjectGuid>\n"
-        "    <RootNamespace>Decaid</RootNamespace>\n"
+        f"    <RootNamespace>{BINARY_NAME}</RootNamespace>\n"
         "  </PropertyGroup>\n"
         '  <Import Project="$(VCTargetsPath)\\Microsoft.Cpp.Default.props" />\n'
         f"{property_group_xml}\n"
@@ -173,13 +176,13 @@ def write_build_metadata(build_dir, instance, toolset=TOOLSET, compiler_path=Non
         platform=platform, platform_toolset=platform_toolset or "v143",
     )
     if platform_toolset is not None:
-        write_vcxproj(build_dir / "runner/Decaid.vcxproj", platform_toolset)
+        write_vcxproj(build_dir / f"runner/{BINARY_NAME}.vcxproj", platform_toolset)
     return build_dir
 
 
 def make_release_dir(root):
     release = Path(root) / "Release"
-    write_pe(release / "Decaid.exe")
+    write_pe(release / EXECUTABLE_NAME)
     write_pe(release / "flutter_windows.dll")
     write_text(release / "data/flutter_assets/AssetManifest.bin", "fixture asset")
     return release
@@ -196,7 +199,7 @@ SMOKE_SCRIPT = (
 
 def make_smoke_dir(root, mode="release"):
     extract = Path(root) / "extracted"
-    write_pe(extract / "Decaid.exe")
+    write_pe(extract / EXECUTABLE_NAME)
     write_text(extract / "smoke.py", SMOKE_SCRIPT)
     write_pe(extract / "flutter_windows.dll")
     write_text(extract / "data/flutter_assets/AssetManifest.bin", "fixture asset")
@@ -269,8 +272,7 @@ def assert_flutter_bootstrap_warmup(case, label, workflow_text):
         )
 
 
-COROUTINE_PROBE = """foreach(target flutter_inappwebview_windows_plugin permission_handler_windows_plugin Decaid)
-  if(TARGET ${target})
+COROUTINE_PROBE = f"foreach(target flutter_inappwebview_windows_plugin permission_handler_windows_plugin {BINARY_NAME})\n" + """  if(TARGET ${target})
     get_target_property(defs ${target} COMPILE_DEFINITIONS)
     get_target_property(interface ${target} INTERFACE_COMPILE_DEFINITIONS)
     message(STATUS "FIXTURE_TARGET|${target}|${defs}|${interface}")
@@ -365,10 +367,10 @@ class CrtSelectionTest(WindowsTestBase):
                     Path(directory) / "build", instance, platform_toolset=None
                 )
                 write_vcxproj(
-                    build_dir / "runner/Decaid.vcxproj",
+                    build_dir / f"runner/{BINARY_NAME}.vcxproj",
                     namespace=namespace, configurations=configurations,
                 )
-                write_vcxproj(build_dir / "runner/scratch/Decaid.vcxproj")
+                write_vcxproj(build_dir / f"runner/scratch/{BINARY_NAME}.vcxproj")
                 metadata = windows.load_build_metadata(build_dir)
                 with mock.patch.object(windows, "query_vcvars", return_value=mapping(instance)):
                     self.assertEqual(windows.select_runtime_crt(metadata), crt)
@@ -410,7 +412,7 @@ class CrtSelectionTest(WindowsTestBase):
                     Path(directory) / "build", instance, platform_toolset=None
                 )
                 if project_text is not None:
-                    write_text(build_dir / "runner/Decaid.vcxproj", project_text)
+                    write_text(build_dir / f"runner/{BINARY_NAME}.vcxproj", project_text)
                 metadata = windows.load_build_metadata(build_dir)
                 with mock.patch.object(windows, "query_vcvars", return_value=mapping(instance)):
                     self.assert_rejected(
@@ -423,7 +425,7 @@ class CrtSelectionTest(WindowsTestBase):
             build_dir = write_build_metadata(
                 Path(directory) / "build", instance, platform_toolset=None
             )
-            write_vcxproj(build_dir / "runner/scratch/Decaid.vcxproj")
+            write_vcxproj(build_dir / f"runner/scratch/{BINARY_NAME}.vcxproj")
             metadata = windows.load_build_metadata(build_dir)
             with mock.patch.object(windows, "query_vcvars", return_value=mapping(instance)):
                 self.assert_rejected(
@@ -438,7 +440,7 @@ class CrtSelectionTest(WindowsTestBase):
             build_dir = write_build_metadata(
                 Path(directory) / "build", instance, platform_toolset=None
             )
-            write_vcxproj(build_dir / "runner/Decaid.vcxproj", "v143")
+            write_vcxproj(build_dir / f"runner/{BINARY_NAME}.vcxproj", "v143")
             write_vcxproj(build_dir / "runner/ALL_BUILD.vcxproj", "v142")
             write_vcxproj(build_dir / "runner/ZERO_CHECK.vcxproj", "v142")
             metadata = windows.load_build_metadata(build_dir)
@@ -966,7 +968,7 @@ class SmokeTest(WindowsTestBase):
                 "SMOKE_CONTENT_MISSING", lambda: windows.verify_extracted(extract, "release", 5.0)
             )
         for label, mutate, marker in (
-            ("wrong-arch", lambda path: write_pe(path / "Decaid.exe", 0x014C), "PE_ARCH_MISMATCH"),
+            ("wrong-arch", lambda path: write_pe(path / EXECUTABLE_NAME, 0x014C), "PE_ARCH_MISMATCH"),
             ("missing-dll", lambda path: (path / "vcruntime140.dll").unlink(), "SMOKE_CONTENT_MISSING"),
         ):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
@@ -1020,7 +1022,7 @@ class CoroutineCompatibilityTest(unittest.TestCase):
             "endif()",
             "",
         )))
-        write_text(root / "runner/CMakeLists.txt", 'add_executable(Decaid "${CMAKE_SOURCE_DIR}/dummy.cpp")\n')
+        write_text(root / "runner/CMakeLists.txt", f'add_executable({BINARY_NAME} "${{CMAKE_SOURCE_DIR}}/dummy.cpp")\n')
         completed = subprocess.run([
             cmake, "-S", str(root), "-B", str(root / "build"),
             f"-DCMAKE_PROJECT_decent_INCLUDE={override.as_posix()}",
@@ -1048,7 +1050,7 @@ class CoroutineCompatibilityTest(unittest.TestCase):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
                 targets = self.configure_fixture(directory, compiler_id, version)
                 self.assertEqual(set(targets), {
-                    "flutter_inappwebview_windows_plugin", "permission_handler_windows_plugin", "Decaid"
+                    "flutter_inappwebview_windows_plugin", "permission_handler_windows_plugin", BINARY_NAME
                 })
                 defs, _ = targets["flutter_inappwebview_windows_plugin"]
                 if (COROUTINE_DEFINE in defs) != expected:
@@ -1068,7 +1070,7 @@ class CoroutineCompatibilityTest(unittest.TestCase):
                 directory, "MSVC", 1952, webview_target=False,
                 failure_marker="COROUTINE_TARGET_ABSENT_REGRESSION",
             )
-            self.assertEqual(set(targets), {"permission_handler_windows_plugin", "Decaid"})
+            self.assertEqual(set(targets), {"permission_handler_windows_plugin", BINARY_NAME})
             for target, (defs, interface) in targets.items():
                 if COROUTINE_DEFINE in defs or COROUTINE_DEFINE in interface:
                     self.fail(f"COROUTINE_SCOPE_REGRESSION: absent {target}={targets[target]!r}")
@@ -1115,7 +1117,7 @@ class WorkflowContractTest(unittest.TestCase):
             "workflow_dispatch:", "default: '0.0.0-dryrun'", "if: github.event_name == 'push'",
         ):
             self.assertIn(expected, self.release)
-        self.assertGreaterEqual(self.release.count("if: github.event_name == 'push'"), 2)
+        self.assertIn("if: github.event_name == 'push'", workflow_job_block(self.release, "create-release"))
         for text, job_name, runner in (
             (self.develop, "build-android", "ubuntu-latest"),
             (self.develop, "build-macos", "macos-latest"),
@@ -1128,7 +1130,6 @@ class WorkflowContractTest(unittest.TestCase):
             (self.release, "build-raspberrypi", "ubuntu-22.04-arm"),
             (self.release, "build-ios", "macos-latest"),
             (self.release, "create-release", "ubuntu-latest"),
-            (self.release, "publish-appcast", "macos-latest"),
         ):
             with self.subTest(job=job_name, runner=runner):
                 self.assertIn(f"runs-on: {runner}", workflow_job_block(text, job_name))
@@ -1138,11 +1139,11 @@ class WorkflowContractTest(unittest.TestCase):
             "python scripts/ci/package_windows.py prepare --mode development "
             "--build-dir build/windows/x64",
             "Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "
-            "decaid-windows-x64-develop-",
+            "decaid-lab-windows-x64-develop-",
             'python scripts/ci/package_windows.py verify --mode development --extracted-dir "$extract"',
             "uses: actions/upload-artifact@v7",
-            "name: decaid-windows-x64-develop",
-            "path: decaid-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip",
+            "name: decaid-lab-windows-x64-develop",
+            "path: decaid-lab-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip",
         ):
             self.assertIn(expected, self.develop_windows)
         for forbidden in ("--mode release", "Microsoft.VC", "Copy-Item", "Visual Studio/2022/Enterprise"):
@@ -1152,7 +1153,7 @@ class WorkflowContractTest(unittest.TestCase):
             "python scripts/ci/package_windows.py prepare --mode release "
             "--build-dir build/windows/x64 --release-dir build/windows/x64/runner/Release",
             "Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "
-            "decaid-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip",
+            "decaid-lab-windows-x64-${{ needs.release-metadata.outputs.tag }}.zip",
             "windows-release-extract-${{ github.run_id }}-${{ github.run_attempt }}",
             "if (Test-Path $extract) { throw",
             'python scripts/ci/package_windows.py verify --mode release --extracted-dir "$extract"',

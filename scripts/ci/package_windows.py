@@ -13,8 +13,21 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+WINDOWS_CMAKE = Path(__file__).resolve().parents[2] / "windows" / "CMakeLists.txt"
+BINARY_NAME_RE = re.compile(r'^\s*set\(\s*BINARY_NAME\s+"([^"]+)"\s*\)\s*$', re.MULTILINE)
+
+
+def read_binary_name(cmake_path=WINDOWS_CMAKE):
+    match = BINARY_NAME_RE.search(Path(cmake_path).read_text(encoding="utf-8"))
+    if match is None:
+        raise RuntimeError(f"BINARY_NAME_MISSING: no set(BINARY_NAME ...) in {cmake_path}")
+    return match.group(1)
+
+
+BINARY_NAME = read_binary_name()
+EXECUTABLE_NAME = f"{BINARY_NAME}.exe"
 PE_MACHINE_AMD64 = 0x8664
-REQUIRED_RELEASE_FILES = ("Decaid.exe", "flutter_windows.dll")
+REQUIRED_RELEASE_FILES = (EXECUTABLE_NAME, "flutter_windows.dll")
 REQUIRED_RUNTIME_DLLS = ("vcruntime140.dll", "msvcp140.dll")
 SMOKE_TIMEOUT_SECONDS = 60.0
 TOOLSET_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -22,7 +35,7 @@ MSVC_COMPILER_VERSION_RE = re.compile(r"^19(?:\.\d+){2,}$")
 REDIST_VERSION_RE = re.compile(r"^\d+(?:\.\d+)+$")
 SET_VALUE_RE = re.compile(r'^\s*set\(\s*([A-Za-z0-9_]+)\s+"([^"]*)"\s*\)\s*$')
 PLATFORM_TOOLSET_RE = re.compile(r"^v(\d+)$")
-RUNNER_PROJECT = Path("runner") / "Decaid.vcxproj"
+RUNNER_PROJECT = Path("runner") / f"{BINARY_NAME}.vcxproj"
 RELEASE_X64_CONDITION_RE = re.compile(
     r"^'\$\(Configuration\)\|\$\(Platform\)'\s*==\s*'([^|']+)\|([^']+)'$",
     re.IGNORECASE,
@@ -399,7 +412,7 @@ def validate_extracted_tree(directory, mode):
             raise PackagingError(f"SMOKE_CONTENT_MISSING: {name} missing from {directory}")
     if not (directory / "data").is_dir():
         raise PackagingError(f"SMOKE_CONTENT_MISSING: data directory missing from {directory}")
-    binaries = [directory / "Decaid.exe"] + sorted(
+    binaries = [directory / EXECUTABLE_NAME] + sorted(
         path for path in directory.iterdir() if path.is_file() and path.suffix.lower() == ".dll")
     for binary in binaries:
         try:
@@ -427,7 +440,7 @@ def run_storage_paths_probe(executable, timeout):
 def verify_extracted(extracted_dir, mode="release", timeout=SMOKE_TIMEOUT_SECONDS):
     extracted_dir = Path(extracted_dir)
     validate_extracted_tree(extracted_dir, mode)
-    executable = extracted_dir / "Decaid.exe"
+    executable = extracted_dir / EXECUTABLE_NAME
     completed = run_storage_paths_probe(executable, timeout)
     if completed.returncode != 0:
         raise PackagingError(

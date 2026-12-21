@@ -449,7 +449,7 @@ jobs:
       - name: Verify Windows archive clean extraction and launch
         shell: pwsh
         run: |
-          $zip = 'decaid-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip'
+          $zip = 'decaid-lab-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip'
           $extract = Join-Path $env:RUNNER_TEMP "windows-develop-extract-${{ github.run_id }}-${{ github.run_attempt }}"
           if (Test-Path $extract) { throw "Extraction directory already exists: $extract" }
           Expand-Archive -Path $zip -DestinationPath $extract
@@ -460,7 +460,7 @@ jobs:
       - name: Record Windows archive SHA-256
         shell: pwsh
         run: |
-          $zip = 'decaid-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip'
+          $zip = 'decaid-lab-windows-x64-develop-${{ steps.build-id.outputs.short_sha }}.zip'
           $digest = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
           Write-Host "WINDOWS_ARCHIVE_SHA256=$digest  $zip"
 

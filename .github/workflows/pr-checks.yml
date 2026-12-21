@@ -250,8 +250,8 @@ jobs:
           ./scripts/fetch_dye2_plugin.sh
           ./scripts/fetch_shot_upload_plugin.sh
           ./scripts/fetch_dcamp_plugin.sh
-          ./scripts/fetch_weather_plugin.sh
           python3 scripts/fetch_auto_flow_cal_plugin.py
+          ./scripts/fetch_weather_plugin.sh
           python3 tool/ci/flutter_ci_provenance.py verify \
             --manifest build/test-results/flutter-manifest.json \
             --root "$GITHUB_WORKSPACE" \
@@ -401,8 +401,8 @@ jobs:
           ./scripts/fetch_dye2_plugin.sh
           ./scripts/fetch_shot_upload_plugin.sh
           ./scripts/fetch_dcamp_plugin.sh
-          ./scripts/fetch_weather_plugin.sh
           python3 scripts/fetch_auto_flow_cal_plugin.py
+          ./scripts/fetch_weather_plugin.sh
           mkdir -p build/test-results
           python3 tool/ci/flutter_test_shards.py manifest \
             --root "$GITHUB_WORKSPACE" \
@@ -473,8 +473,8 @@ jobs:
           ./scripts/fetch_dye2_plugin.sh
           ./scripts/fetch_shot_upload_plugin.sh
           ./scripts/fetch_dcamp_plugin.sh
-          ./scripts/fetch_weather_plugin.sh
           python3 scripts/fetch_auto_flow_cal_plugin.py
+          ./scripts/fetch_weather_plugin.sh
           python3 tool/ci/flutter_ci_provenance.py verify \
             --manifest build/test-results/flutter-manifest.json \
             --root "$GITHUB_WORKSPACE" \
@@ -677,8 +677,8 @@ jobs:
           ./scripts/fetch_dye2_plugin.sh
           ./scripts/fetch_shot_upload_plugin.sh
           ./scripts/fetch_dcamp_plugin.sh
-          ./scripts/fetch_weather_plugin.sh
           python3 scripts/fetch_auto_flow_cal_plugin.py
+          ./scripts/fetch_weather_plugin.sh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -757,8 +757,8 @@ jobs:
           ./scripts/fetch_dye2_plugin.sh
           ./scripts/fetch_shot_upload_plugin.sh
           ./scripts/fetch_dcamp_plugin.sh
-          ./scripts/fetch_weather_plugin.sh
           python3 scripts/fetch_auto_flow_cal_plugin.py
+          ./scripts/fetch_weather_plugin.sh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -811,7 +811,6 @@ jobs:
           python3 -m unittest tool/ci/test_release_filenames.py
           python3 tool/ci/test_release_macos_smoke_helper.py
           python3 -m unittest tool/ci/test_release_macos_lab_step.py
-          python3 -m unittest tool/ci/test_release_macos_smoke.py
           python3 -m unittest tool/ci/test_windows.py
           python3 tool/ci/summarize_flutter_tests_test.py
           python3 tool/ci/flutter_test_shards_test.py

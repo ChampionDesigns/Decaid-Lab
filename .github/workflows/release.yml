@@ -481,7 +481,7 @@ jobs:
           $new = Join-Path $env:APPDATA 'net.tadel\Decaid Lab'
           if (Test-Path $new) { throw "$new exists before the check" }
           try {
-            Expand-Archive -Path $zip -DestinationPath $extract
+            Expand-Archive -LiteralPath $zip -DestinationPath $extract
             New-Item -ItemType Directory -Path $old -Force | Out-Null
             Set-Content -Path (Join-Path $old 'move-marker.txt') -Value 'decide'
             $oldWebView2 = Join-Path $extract 'Decide.exe.WebView2'
