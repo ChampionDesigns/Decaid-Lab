@@ -1292,7 +1292,10 @@ class De1Controller {
             },
           );
         }
-        return upload.whenComplete(_supersedeQueuedStateRequests);
+        return upload.whenComplete(() {
+          _supersedeQueuedStateRequests();
+          _cancelPendingPistonPurgeStart();
+        });
       }, firmwareDiagnostic: true);
       if (queued) _pendingFirmwareWrite = _pendingDeviceWrites.last;
     } catch (_) {

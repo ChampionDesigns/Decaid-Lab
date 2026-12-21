@@ -376,6 +376,7 @@ Future<({Bengle bengle, FakeBleTransport transport})> _connectRealBengle(
   int featureCaps = 2,
   List<int> statusPayload = const [0, 0, 0, 0],
   List<int>? initialState,
+  Bengle Function(FakeBleTransport transport)? create,
 }) async {
   final transport = bleTransport ?? FakeBleTransport();
   transport.queueOnConnectResponses(v13Model: 128);
@@ -399,7 +400,7 @@ Future<({Bengle bengle, FakeBleTransport transport})> _connectRealBengle(
   ]) {
     transport.queueMmrResponseInt(item, 0);
   }
-  final bengle = Bengle(transport: transport);
+  final bengle = create?.call(transport) ?? Bengle(transport: transport);
   addTearDown(bengle.dispose);
   await _connectDevice(controller, bengle);
   await transport.completeStepShaperConnectRead();
@@ -412,6 +413,24 @@ Future<({Bengle bengle, FakeBleTransport transport})> _connectRealBengle(
     await pumpEventQueue(times: 5);
   }
   return (bengle: bengle, transport: transport);
+}
+
+final class _FirmwareHeldBengle extends Bengle {
+  _FirmwareHeldBengle({required super.transport});
+
+  bool fails = false;
+  Completer<void> firmwareStarted = Completer<void>();
+  Completer<void> firmwareRelease = Completer<void>();
+
+  @override
+  Future<void> updateFirmware(
+    Uint8List fwImage, {
+    required void Function(double progress) onProgress,
+  }) async {
+    firmwareStarted.complete();
+    await firmwareRelease.future;
+    if (fails) throw StateError('firmware validation failed');
+  }
 }
 
 final class _ScriptedTicket implements PistonPurgeStartTicket {
@@ -1397,6 +1416,43 @@ void main() {
       await _connectDevice(controller, device);
       final response = await _sendDirect(handler, 'POST', 'pistonPurge');
       expect(response.status, 404);
+    });
+
+    test('answers 409 and sends nothing when a firmware upload that ends '
+        'or fails was ahead of it', () async {
+      final controller = _newController();
+      final handler = await _handlerFor(controller);
+      late _FirmwareHeldBengle held;
+      final h = await _connectRealBengle(
+        controller,
+        create: (transport) => held = _FirmwareHeldBengle(transport: transport),
+      );
+      h.transport.emitNotification(Endpoint.stateInfo, [0x02, 0]);
+      await pumpEventQueue();
+      for (final fails in [false, true]) {
+        held
+          ..fails = fails
+          ..firmwareStarted = Completer<void>()
+          ..firmwareRelease = Completer<void>();
+        final firmware = controller
+            .updateFirmware(Uint8List(1), onProgress: (_) {})
+            .then<Object?>((_) => null, onError: (Object e) => e);
+        await held.firmwareStarted.future.timeout(_requestLimit);
+        h.transport.writes.clear();
+        final purge = _sendDirect(handler, 'POST', 'pistonPurge');
+        await pumpEventQueue();
+        held.firmwareRelease.complete();
+        expect(await firmware, fails ? isA<StateError>() : isNull);
+        final response = await purge;
+        expect(response.status, 409, reason: 'fails=$fails');
+        expect(
+          '${response.map['error']}',
+          startsWith('PistonPurgeStartCancelledException: '),
+        );
+        _expectNoStack(response.text, 'POST_PISTON_PURGE_FIRMWARE_END');
+        await pumpEventQueue();
+        expect(_requestedStateBytes(h.transport), isEmpty, reason: '$fails');
+      }
     });
 
     test('idle after the purge request sends request 0x02', () async {
