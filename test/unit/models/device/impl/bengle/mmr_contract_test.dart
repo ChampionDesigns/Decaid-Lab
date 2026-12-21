@@ -17,9 +17,9 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 
 /// The contract_version this registration table was written against.
 /// Bump deliberately, together with the enum updates the new contract needs.
-const int _expectedContractVersion = 8;
+const int _expectedContractVersion = 9;
 
-const int _expectedRegisterCount = 65;
+const int _expectedRegisterCount = 66;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -70,6 +70,7 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(BengleMmr.featureCaps, 'FeatureCaps'),
   ContractEntry(MMRItem.nativeShapeLatched, 'NativeShapeLatched'),
   ContractEntry(BengleMmr.pumpPurgeStatus, 'PumpPurgeStatus'),
+  ContractEntry(MMRItem.curveShaperDefaults, 'CurveShaperDefaults'),
   ContractEntry(BengleScaleMmr.endOfShotWeight, 'EndOfShotWeight'),
   ContractEntry(BengleScaleMmr.scaleTare, 'ScaleTare'),
   ContractEntry(BengleMmr.matSetPoint, 'MatSetPoint'),
@@ -501,6 +502,7 @@ registers:
         'FeatureCaps',
         'NativeShapeLatched',
         'PumpPurgeStatus',
+        'CurveShaperDefaults',
       ]);
       for (final row in unreleased) {
         expect(fixtureNames, isNot(contains(row.name)));
@@ -511,6 +513,26 @@ registers:
           reason: 'fw_row ${row.fwRow} of ${row.name} is a released row',
         );
       }
+    });
+
+    test('row 71 CurveShaperDefaults is a read-only 28-byte block beside '
+        'row 66', () {
+      final rows = _contract().rows;
+      final defaults = rows.singleWhere((r) => r.name == 'CurveShaperDefaults');
+      final latched = rows.singleWhere((r) => r.name == 'NativeShapeLatched');
+      expect(defaults.fwRow, 71);
+      expect(defaults.address, 0x00803AD0);
+      expect(defaults.length, 28);
+      expect(defaults.perms, 'R');
+      expect(defaults.valueKind, 'bytes');
+      expect(defaults.unreleased, isTrue);
+      expect(latched.length - 4, defaults.length);
+      expect(MMRItem.curveShaperDefaults.address, defaults.address);
+      expect(MMRItem.curveShaperDefaults.length, defaults.length);
+      expect(
+        rows.indexOf(defaults),
+        rows.indexWhere((r) => r.name == 'PumpPurgeStatus') + 1,
+      );
     });
 
     test('every since is a contract_version up to the current one, or '

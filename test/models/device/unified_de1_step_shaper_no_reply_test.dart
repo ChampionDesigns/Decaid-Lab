@@ -127,7 +127,8 @@ void main() {
         retryDelay: Duration(milliseconds: 150),
         requestTimeout: Duration(milliseconds: 400),
       );
-      final transport = StepShaperMachineTransport();
+      final transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
@@ -176,7 +177,7 @@ void main() {
 
     test('a short reply does not stop reg 66 reads: the next shot reads '
         'reg 66', () async {
-      final transport = _ShortReplyTransport();
+      final transport = _ShortReplyTransport()..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       final bengle = Bengle(
         transport: transport,
@@ -204,7 +205,8 @@ void main() {
     test('a pour tare at espresso entry + 1.2 s is written before entry + '
         '1.3 s', () {
       fakeAsync((async) {
-        final transport = _FakeAsyncMachineTransport();
+        final transport = _FakeAsyncMachineTransport()
+          ..curveShaperProbeFlags = 0x02;
         transport.queuePaletteHydrationResponses();
         transport.queueOnConnectResponses(v13Model: 128);
         final bengle = Bengle(transport: transport);

@@ -68,7 +68,7 @@ Profile nsProfile({String title = 'shaped'}) => Profile.fromJson(
 Future<(Bengle, StepShaperMachineTransport)> nsConnectBengle({
   int? connectLatch = 0,
 }) async {
-  final transport = StepShaperMachineTransport();
+  final transport = StepShaperMachineTransport()..curveShaperProbeFlags = 0x02;
   addTearDown(transport.dispose);
   final bengle = Bengle(transport: transport, stepShaperReadTimings: nsTimings);
   addTearDown(bengle.onDisconnect);

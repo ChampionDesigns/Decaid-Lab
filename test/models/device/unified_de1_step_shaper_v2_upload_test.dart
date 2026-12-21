@@ -46,7 +46,7 @@ Profile _profile({
 }
 
 Future<(Bengle, FakeBleTransport)> _connectBengle() async {
-  final transport = FakeBleTransport();
+  final transport = FakeBleTransport()..curveShaperProbeFlags = 0x02;
   addTearDown(transport.dispose);
   transport.queuePaletteHydrationResponses();
   transport.queueOnConnectResponses(
@@ -61,7 +61,7 @@ Future<(Bengle, FakeBleTransport)> _connectBengle() async {
 }
 
 Future<(UnifiedDe1, FakeBleTransport)> _connectDe1({required int model}) async {
-  final transport = FakeBleTransport();
+  final transport = FakeBleTransport()..curveShaperProbeFlags = 0x02;
   addTearDown(transport.dispose);
   transport.queueOnConnectResponses(v13Model: model, profileModeCaps: 0x7);
   final de1 = UnifiedDe1(transport: transport);

@@ -47,6 +47,8 @@ class FakeBleTransport extends BLETransport {
 
   final Set<int> failMmrReadsForAddresses = {};
 
+  int? curveShaperProbeFlags;
+
   final Set<int> failMmrWritesForAddresses = {};
 
   Duration? requestedStateSleepWriteTimeout;
@@ -455,6 +457,28 @@ class FakeBleTransport extends BLETransport {
       }
     }
     if (matchedAddr == null) {
+      final probeFlags = curveShaperProbeFlags;
+      final probe = ByteData(4)
+        ..setInt32(0, MMRItem.nativeShapeLatched.address, Endian.big);
+      if (probeFlags != null &&
+          data[0] == 0 &&
+          probe.getUint8(1) == addrMid1 &&
+          probe.getUint8(2) == addrMid2 &&
+          probe.getUint8(3) == addrLow) {
+        final cb = subscribers[Endpoint.readFromMMR.uuid];
+        if (cb != null) {
+          scheduleMicrotask(() {
+            final resp = Uint8List(20)
+              ..[0] = _mmrResponseHeaderByte(1)
+              ..[1] = addrMid1
+              ..[2] = addrMid2
+              ..[3] = addrLow
+              ..[7] = probeFlags;
+            cb(resp);
+          });
+        }
+        return;
+      }
       final featureCaps = ByteData(4)
         ..setInt32(0, BengleMmr.featureCaps.address, Endian.big);
       if (featureCaps.getUint8(1) == addrMid1 &&

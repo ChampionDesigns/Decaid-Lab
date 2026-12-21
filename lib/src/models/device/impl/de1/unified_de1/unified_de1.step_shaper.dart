@@ -187,6 +187,65 @@ extension UnifiedDe1StepShaper on UnifiedDe1 {
     return reply.sublist(4, 4 + _stepShaperHalfLength);
   }
 
+  void _forgetStepShaperDefaults() {
+    _stepShaperDefaultsEpoch++;
+    _stepShaperDefaults = null;
+    _stepShaperDefaultsRead = null;
+  }
+
+  Future<StepShaperDefaults> _queuedStepShaperDefaultsRead() {
+    final epoch = _stepShaperDefaultsEpoch;
+    final read = _profileUploadQueue.then((_) => _readCurveShaperDefaults());
+    _profileUploadQueue = read.then<void>((_) {}, onError: (Object _) {});
+    return read
+        .then((defaults) {
+          if (epoch == _stepShaperDefaultsEpoch) {
+            _stepShaperDefaults = defaults;
+          }
+          return defaults;
+        })
+        .whenComplete(() {
+          if (epoch == _stepShaperDefaultsEpoch) {
+            _stepShaperDefaultsRead = null;
+          }
+        });
+  }
+
+  Future<StepShaperDefaults> _readCurveShaperDefaults() async {
+    final timeout = stepShaperReadTimings.requestTimeout;
+    final head = await _readCurveShaperDefaultsHalf(0, timeout);
+    if (head[0] != StepShaper.version) {
+      return const StepShaperDefaults.unsupported();
+    }
+    final tail = await _readCurveShaperDefaultsHalf(
+      _stepShaperHalfLength,
+      timeout,
+    );
+    final tailLength =
+        MMRItem.curveShaperDefaults.length - _stepShaperHalfLength;
+    return StepShaperDefaults.fromRow([...head, ...tail.take(tailLength)]);
+  }
+
+  Future<List<int>> _readCurveShaperDefaultsHalf(
+    int offset,
+    Duration timeout,
+  ) async {
+    final reply = await _mmrReadRaw(
+      MMRItem.curveShaperDefaults.address + offset,
+      length: _stepShaperLenByte,
+      label: '${MMRItem.curveShaperDefaults.name}+$offset',
+      timeout: timeout,
+      retries: 0,
+    );
+    if (reply.length < 4 + _stepShaperHalfLength) {
+      throw FormatException(
+        'CurveShaperDefaults reply has ${reply.length} bytes, needs '
+        '${4 + _stepShaperHalfLength}',
+      );
+    }
+    return reply.sublist(4, 4 + _stepShaperHalfLength);
+  }
+
   void _markStepShaperUnanswered(int link) {
     if (link != _stepShaperLink || _stepShaperUnanswered) return;
     _stepShaperUnanswered = true;

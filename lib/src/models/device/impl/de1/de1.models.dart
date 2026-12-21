@@ -412,6 +412,13 @@ enum MMRItem implements MmrAddress {
     MmrValueKind.bytes,
     "NativeShapeLatched: the native shaping settings latched for the shot "
     "(source, block rule, latch count, flags, block bytes)",
+  ),
+  curveShaperDefaults(
+    0x00803AD0,
+    28,
+    MmrValueKind.bytes,
+    "CurveShaperDefaults: the firmware default shaping block, a version 2 "
+    "profile block that a profile with no block runs",
   );
 
   @override

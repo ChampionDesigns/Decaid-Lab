@@ -138,7 +138,8 @@ void main() {
 
     test('a Bengle with no reg 66 reply ends its connect without waiting for '
         'the read, and reads its palette first', () async {
-      final transport = StepShaperMachineTransport();
+      final transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       transport.queuePaletteHydrationResponses();
       transport.queueOnConnectResponses(v13Model: 128);
@@ -168,7 +169,8 @@ void main() {
     });
 
     test('reads one head on a Bengle connect and none on a DE1', () async {
-      final bengleTransport = StepShaperMachineTransport();
+      final bengleTransport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(bengleTransport.dispose);
       bengleTransport.queuePaletteHydrationResponses();
       bengleTransport.queueOnConnectResponses(v13Model: 128);
@@ -178,7 +180,8 @@ void main() {
         stepShaperReadTimings: nsTimings,
       );
       addTearDown(bengle.onDisconnect);
-      final de1Transport = StepShaperMachineTransport();
+      final de1Transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(de1Transport.dispose);
       de1Transport.queueOnConnectResponses(v13Model: 1);
       de1Transport.image = nsImage(latch: 3);
@@ -199,7 +202,8 @@ void main() {
 
     test('case (b): a shot that starts before the connect read ends takes the '
         'first good read and logs one line', () async {
-      final transport = StepShaperMachineTransport();
+      final transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       transport.queuePaletteHydrationResponses();
       transport.queueOnConnectResponses(v13Model: 128);
