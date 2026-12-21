@@ -11,6 +11,9 @@ import 'package:reaprime/src/models/errors.dart';
 import 'package:rxdart/rxdart.dart';
 
 class _IntegrityTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final _connectionState = BehaviorSubject.seeded(ConnectionState.discovered);
   final writes = <Uint8List>[];
   ConnectionState _nativeState = ConnectionState.disconnected;

@@ -23,6 +23,9 @@ import 'package:reaprime/src/services/device_matcher.dart';
 
 class _MockBLETransport extends BLETransport {
   @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
+  @override
   String get id => 'AA:BB:CC:DD:EE:FF';
 
   @override

@@ -8,6 +8,8 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1_transport.dart'
     show defaultStopRecoveryDeadline;
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/device/transport/ble_transport.dart';
+import 'package:reaprime/src/services/ble/ble_admission_transport.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../../../../../../helpers/fake_time.dart';
@@ -25,8 +27,20 @@ int _pendingInQueue(QueueRoutedBleTransport transport) =>
     UniversalBle.getQueueDiagnostics(transport.ble.id).pendingOperations;
 
 void main() {
+  for (final admission in [false, true]) {
+    group(
+      admission
+          ? 'through the BLE admission transport'
+          : 'on the BLE transport',
+      () => _queueFaultTests(admission: admission),
+    );
+  }
+}
+
+void _queueFaultTests({required bool admission}) {
   late QueueFaultBlePlatform platform;
   late QueueRoutedBleTransport transport;
+  late BLETransport machineTransport;
   late UnifiedDe1 de1;
   late FakeTime time;
   late PendingStops pendingStops;
@@ -40,8 +54,15 @@ void main() {
         newStopwatch: time.newStopwatch,
       );
       transport.queueOnConnectResponses();
+      machineTransport = admission
+          ? BleAdmissionTransport(
+              transport: transport,
+              reserve: Object.new,
+              release: (_) {},
+            )
+          : transport;
       de1 = UnifiedDe1(
-        transport: transport,
+        transport: machineTransport,
         newStopwatch: time.newStopwatch,
         pendingStops: pendingStops,
       );
@@ -92,7 +113,7 @@ void main() {
 
         await reconnect(
           UnifiedDe1(
-            transport: transport,
+            transport: machineTransport,
             newStopwatch: time.newStopwatch,
             pendingStops: pendingStops,
           ),

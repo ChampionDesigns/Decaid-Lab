@@ -10,6 +10,9 @@ import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 import 'package:rxdart/rxdart.dart';
 
 class _RecordingTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final BehaviorSubject<ConnectionState> states = BehaviorSubject.seeded(
     ConnectionState.discovered,
   );

@@ -9,6 +9,9 @@ import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 import 'package:rxdart/rxdart.dart';
 
 class _MockEurekaBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _MockEurekaBleTransport({required this.serviceUUIDs});
 
   final List<String> serviceUUIDs;

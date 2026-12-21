@@ -17,6 +17,9 @@ typedef FakeBleWrite = ({
 });
 
 class FakeBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   FakeBleTransport({this.traceEnabled = false, this.maxTraceEntries = 256})
     : assert(maxTraceEntries >= 0);
 

@@ -49,6 +49,9 @@ class _TimeoutAfterDispatchFakeTransport extends FakeBleTransport {
 }
 
 class _RecoveryFakeTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _RecoveryFakeTransport({required this.reconnectSucceeds});
 
   final bool reconnectSucceeds;
