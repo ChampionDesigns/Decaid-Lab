@@ -1364,6 +1364,7 @@ class UnifiedDe1Transport {
         device.ConnectionState.connected) {
       return;
     }
+    if (!_mayClaimIdleForLostStop) return;
     if (!_pendingStops.claimIdle(id)) return;
     try {
       await _writeIdleForLostStop();

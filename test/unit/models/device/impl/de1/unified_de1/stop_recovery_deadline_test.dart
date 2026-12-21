@@ -103,6 +103,34 @@ void main() {
     });
   }
 
+  test('an idle for a lost stop whose own write and late resend fail on a '
+      'standing link is not sent a third time', () async {
+    await start();
+    final stall = transport.disconnectHold = Completer<void>();
+    final (espresso, mmr, cancelled) = await espressoThenFillerThenIdle(
+      stop: MachineState.sleeping,
+    );
+    expect(
+      (await settled(cancelled)).$1,
+      isA<BleOperationCancelledException>(),
+    );
+    platform.failState(_idle, UniversalBleErrorCode.gattError);
+    final secondStall = Completer<void>();
+
+    stall.complete();
+    transport.disconnectHold = secondStall;
+    await time.drive(() => espresso);
+    await time.drive(() => mmr);
+    await time.elapse(_deadline + _margin);
+    expect(platform.requestedStates, [_espresso, _idle]);
+    platform.failState(_idle, UniversalBleErrorCode.gattError);
+    transport.disconnectHold = null;
+    secondStall.complete();
+    await time.elapse(const Duration(seconds: 3));
+
+    expect(platform.requestedStates, [_espresso, _idle, _idle]);
+  });
+
   test('a sleep cancelled by a queue fault is not sent when the queue '
       'recovers at the deadline, and one idle goes out for it', () async {
     const pollDeadline = Duration(milliseconds: 50);
