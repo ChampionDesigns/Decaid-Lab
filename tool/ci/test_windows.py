@@ -992,6 +992,27 @@ class NativePluginLockPinTest(unittest.TestCase):
                 self.fail(f"LOCK_PIN_REGRESSION: {name} {version} {sha256}")
 
 
+class BinaryNameTest(unittest.TestCase):
+    def test_lab_binary_name_comes_from_windows_cmake(self):
+        self.assertEqual(windows.BINARY_NAME, "Decaid-Lab")
+        self.assertEqual(windows.EXECUTABLE_NAME, "Decaid-Lab.exe")
+        self.assertEqual(windows.RUNNER_PROJECT, Path("runner") / "Decaid-Lab.vcxproj")
+        self.assertEqual(windows.REQUIRED_RELEASE_FILES[0], "Decaid-Lab.exe")
+
+    def test_read_binary_name_parses_set_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cmake = Path(directory) / "CMakeLists.txt"
+            write_text(cmake, 'project(x)\nset( BINARY_NAME  "Fixture-App" )\nset(OTHER "y")\n')
+            self.assertEqual(windows.read_binary_name(cmake), "Fixture-App")
+
+    def test_read_binary_name_refuses_missing_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cmake = Path(directory) / "CMakeLists.txt"
+            write_text(cmake, 'project(x)\n# set(BINARY_NAME "Commented")\n')
+            with self.assertRaisesRegex(RuntimeError, "BINARY_NAME_MISSING"):
+                windows.read_binary_name(cmake)
+
+
 class CoroutineCompatibilityTest(unittest.TestCase):
     def configure_fixture(self, directory, compiler_id, msvc_version, webview_target=True,
                           failure_marker="COROUTINE_FIXTURE_CONFIGURE_FAILED"):
