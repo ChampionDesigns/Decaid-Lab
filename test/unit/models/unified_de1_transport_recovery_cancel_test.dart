@@ -27,8 +27,8 @@ class _Rig {
     _states = de1.connectionState.listen(states.add);
   }
 
-  Future<void> timeoutWrite() => de1
-      .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+  Future<void> timeoutWrite({int state = 0x02}) => de1
+      .write(Endpoint.requestedState, Uint8List.fromList([state]))
       .then<void>((_) {}, onError: (Object e) => writeError = e);
 
   Future<void> close() async {
@@ -108,11 +108,12 @@ void main() {
         );
 
         test(
-          'a timeout that lands after the app reconnected starts no recovery',
+          'a timeout that lands after the app reconnected starts no '
+          'recovery, and one idle goes out for the stop lost with the link',
           () async {
             final connects = rig.transport.connectCalls;
             final gate = rig.transport.timeoutGate = Completer<void>();
-            final write = rig.timeoutWrite();
+            final write = rig.timeoutWrite(state: 0x00);
             await settle();
 
             await rig.de1.disconnect();
@@ -124,7 +125,7 @@ void main() {
             expect(rig.writeError, isA<BleTimeoutException>());
             expect(rig.transport.connectCalls, connects + 1);
             expect(rig.transport.linked, isTrue);
-            expect(requestedStateWrites(rig.transport), 0);
+            expect(requestedStates(rig.transport), [0x02]);
             expect(rig.states.last, ConnectionState.connected);
           },
         );

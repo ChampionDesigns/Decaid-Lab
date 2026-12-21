@@ -100,7 +100,7 @@ void main() {
   });
 
   test('a sleep cancelled by a queue fault is not sent when the queue '
-      'recovers at the deadline', () async {
+      'recovers at the deadline, and one idle goes out for it', () async {
     const pollDeadline = Duration(milliseconds: 50);
     time = FakeTime();
     await time.drive(
@@ -122,7 +122,7 @@ void main() {
 
     expect(outcome, isA<BleOperationCancelledException>());
     await time.elapse(const Duration(milliseconds: 300));
-    expect(platform.requestedStates, [_espresso]);
+    expect(platform.requestedStates, [_espresso, _idle]);
   });
 
   Future<Object?> idleTimedOutWhileLinkRecoveryStalls() async {

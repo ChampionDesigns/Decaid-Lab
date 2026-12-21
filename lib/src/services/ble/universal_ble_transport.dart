@@ -629,6 +629,10 @@ class UniversalBleTransport extends BLETransport {
     return _queueRecoverySettled?.future ?? Future<void>.value();
   }
 
+  @override
+  Future<void> queueRecoverySettled() =>
+      _queueRecoverySettled?.future ?? Future<void>.value();
+
   void _startQueueRecovery(int generation, String context) {
     if (_recoveringQueueGeneration == generation) return;
     _recoveringQueueGeneration = generation;

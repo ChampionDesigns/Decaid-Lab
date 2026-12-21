@@ -18,6 +18,8 @@ import '../../../../../../helpers/fake_ble_transport.dart';
 int _code(MachineState state) => De1StateEnum.fromMachineState(state).hexValue;
 
 final int _idle = _code(MachineState.idle);
+final int _sleep = _code(MachineState.sleeping);
+final int _espresso = _code(MachineState.espresso);
 
 Future<Object?> _outcome(Future<void> request) =>
     request.then<Object?>((_) => null, onError: (Object e) => e);
@@ -25,6 +27,8 @@ Future<Object?> _outcome(Future<void> request) =>
 final class _LossyBleTransport extends FakeBleTransport {
   bool timeOutNextMmrWrite = false;
   bool failNextStateWrite = false;
+  Completer<void>? holdNextState;
+  bool failHeldState = true;
   Completer<void>? disconnectHold;
   Completer<void> linkDown = Completer<void>();
 
@@ -50,6 +54,12 @@ final class _LossyBleTransport extends FakeBleTransport {
       withResponse: withResponse,
       timeout: timeout,
     );
+    final hold = holdNextState;
+    if (characteristicUUID == Endpoint.requestedState.uuid && hold != null) {
+      holdNextState = null;
+      await hold.future;
+      if (failHeldState) throw StateError('GATT write failed late');
+    }
     if (characteristicUUID == Endpoint.requestedState.uuid &&
         failNextStateWrite) {
       failNextStateWrite = false;
@@ -173,6 +183,22 @@ void main() {
       expect(transport.requestedStates, isEmpty);
     });
 
+    test('sends one idle on the recovered link when a stop in flight at the '
+        'reconnect fails after it', () async {
+      final held = transport.holdNextState = Completer<void>();
+      final sleep = _outcome(de1.requestState(MachineState.sleeping));
+      await settle();
+      final hold = await loseLink();
+      await reconnect(hold);
+      expect(transport.requestedStates, [_sleep]);
+
+      held.complete();
+      expect(await sleep, isA<StateError>());
+      await settle();
+
+      expect(transport.requestedStates, [_sleep, _idle]);
+    });
+
     test('a confirmed idle clears the lost stop, so a second reconnect sends '
         'nothing', () async {
       final first = await loseLink();
@@ -269,6 +295,77 @@ void main() {
       await settle();
 
       expect(thirdLink.requestedStates, isEmpty);
+    });
+
+    Future<(UnifiedDe1, Completer<void>, Future<Object?>)>
+    oldStopHeldAcrossTheLoss({bool fails = true}) async {
+      firstLink = _LossyBleTransport();
+      final old = await connected(firstLink);
+      firstLink.writes.clear();
+      final held = firstLink.holdNextState = Completer<void>();
+      firstLink.failHeldState = fails;
+      final stop = _outcome(old.requestState(MachineState.sleeping));
+      await settle();
+      firstLink.loseLink();
+      await settle();
+      return (old, held, stop);
+    }
+
+    test('a late failure of the old machine stop sends one idle on the new '
+        'connection', () async {
+      final (_, held, stop) = await oldStopHeldAcrossTheLoss();
+      final link = _LossyBleTransport();
+      await connected(link);
+      await settle();
+      expect(link.requestedStates, isEmpty);
+
+      held.complete();
+      expect(await stop, isA<StateError>());
+      await settle();
+
+      expect(link.requestedStates, [_idle]);
+      expect(firstLink.requestedStates, [_sleep]);
+    });
+
+    test('a late failure of the old machine stop after a newer start on the '
+        'new machine sends no idle', () async {
+      final (_, held, stop) = await oldStopHeldAcrossTheLoss();
+      final link = _LossyBleTransport();
+      final machine = await connected(link);
+      await settle();
+      expect(await _outcome(machine.requestState(MachineState.espresso)), null);
+
+      held.complete();
+      await stop;
+      await settle();
+      final thirdLink = _LossyBleTransport();
+      await connected(thirdLink);
+      await settle();
+
+      expect(link.requestedStates, [_espresso]);
+      expect(thirdLink.requestedStates, isEmpty);
+    });
+
+    test('a late success of the old machine stop does not clear a newer lost '
+        'stop', () async {
+      final (_, held, stop) = await oldStopHeldAcrossTheLoss(fails: false);
+      final link = _LossyBleTransport();
+      final machine = await connected(link);
+      await settle();
+      link.loseLink();
+      expect(
+        await _outcome(machine.requestState(MachineState.idle)),
+        isA<DeviceNotConnectedException>(),
+      );
+
+      held.complete();
+      expect(await stop, isNull);
+      await settle();
+      final thirdLink = _LossyBleTransport();
+      await connected(thirdLink);
+      await settle();
+
+      expect(thirdLink.requestedStates, [_idle]);
     });
 
     test('machines that the BLE matcher and the BLE factory make share the '

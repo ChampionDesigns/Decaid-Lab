@@ -26,6 +26,8 @@ abstract class BLETransport extends DataTransport {
 
   Future<ConnectionState> getConnectionState();
 
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   Future<void> disconnectConfirmed() => Future.error(
     UnsupportedError('Transport does not support confirmed BLE teardown'),
   );
