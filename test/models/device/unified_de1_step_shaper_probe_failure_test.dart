@@ -128,6 +128,7 @@ Profile _shapedProfile() => Profile.fromJson(_shapedProfileJson());
 
 Future<void> _until(bool Function() ok) async {
   for (var i = 0; i < 500 && !ok(); i++) {
+    // real-time-test: the probe and the sync retry run on real timers; the poll is bounded to 500 attempts of 10ms
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
 }
@@ -201,6 +202,7 @@ void main() {
         );
         await _until(() => transport.probeReads.isNotEmpty);
         await _until(() => de1.setProfileCalls >= 1);
+        // real-time-test: waits past the real 1s Step Shaper probe timeout
         await Future<void>.delayed(const Duration(milliseconds: 1200));
 
         expect(de1.setProfileDone, 0);
@@ -256,6 +258,7 @@ void main() {
         workflow.setWorkflow(
           workflow.currentWorkflow.copyWith(profile: _shapedProfile()),
         );
+        // real-time-test: absence check; no upload may start on real timers in this window
         await Future<void>.delayed(const Duration(milliseconds: 300));
 
         expect(de1.setProfileCalls, calls);
