@@ -897,6 +897,11 @@ class De1Handler {
       return await call();
     } on RequestBodyReadException {
       rethrow;
+    } on SerialGuardedWriteQueueFullException catch (e) {
+      return jsonServiceUnavailable({
+        'error': 'Machine write queue is full',
+        'message': '$e',
+      });
     } on De1WriteQueueFullException catch (e) {
       return jsonServiceUnavailable({
         'error': 'Machine write queue is full',

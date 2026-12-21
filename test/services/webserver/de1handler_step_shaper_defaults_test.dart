@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
@@ -35,6 +36,37 @@ class _ReaderDe1 extends TestDe1 implements StepShaperDefaultsReader {
   @override
   Future<StepShaperDefaults> readStepShaperDefaults() => answers[reads++]();
 }
+
+class _FullQueueDe1 extends TestDe1 {
+  int uploads = 0;
+
+  @override
+  Future<void> setProfile(Profile profile) {
+    uploads++;
+    return Future.error(const SerialGuardedWriteQueueFullException());
+  }
+}
+
+Map<String, dynamic> _pressureProfile() => {
+  'version': '2',
+  'title': 'Pressure',
+  'beverage_type': 'espresso',
+  'steps': <dynamic>[
+    {
+      'name': 'pressure',
+      'pump': 'pressure',
+      'transition': 'fast',
+      'volume': 100,
+      'seconds': 30,
+      'temperature': 93,
+      'sensor': 'coffee',
+      'pressure': 9.0,
+    },
+  ],
+  'tank_temperature': 0.0,
+  'target_weight': 36.0,
+  'target_volume_count_start': 0,
+};
 
 void main() {
   late Handler handler;
@@ -165,6 +197,30 @@ void main() {
         body['settings'],
         StepShaper.fromBlockBytes(firmwareDefaultBlock).toJson(),
       );
+    });
+  });
+
+  group('POST /api/v1/machine/profile', () {
+    test('a full serial write queue answers 503', () async {
+      final machine = _FullQueueDe1();
+      await wireWith(machine);
+
+      final response = await handler(
+        Request(
+          'POST',
+          Uri.parse('http://localhost/api/v1/machine/profile'),
+          body: jsonEncode(_pressureProfile()),
+          headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+        ),
+      );
+      final body =
+          jsonDecode(await response.readAsString()) as Map<String, dynamic>;
+
+      expect(machine.uploads, 1);
+      expect(response.statusCode, 503);
+      expect(body['error'], 'Machine write queue is full');
+      expect(body['message'], contains('SerialGuardedWriteQueueFullException'));
+      expect(body.containsKey('st'), isFalse);
     });
   });
 
