@@ -645,13 +645,11 @@ class UniversalBleTransport extends BLETransport {
     if (!settled.isCompleted) settled.complete();
   }
 
-  Future<void> _settleAfterDisconnect(Completer<void> settled) async {
-    try {
-      await _connectionStateSubject.stream
-          .firstWhere((state) => state == device.ConnectionState.disconnected)
-          .timeout(_linkProbeTimeout);
-    } catch (_) {}
-    _settle(settled);
+  void _settleOnDisconnectedEvent(Completer<void> settled) {
+    final subscription = _connectionStateSubject.stream
+        .where((state) => state == device.ConnectionState.disconnected)
+        .listen((_) => _settle(settled), onDone: () => _settle(settled));
+    settled.future.whenComplete(subscription.cancel).ignore();
   }
 
   Future<void> _recoverFaultedQueue(int generation, String context) async {
@@ -682,7 +680,7 @@ class UniversalBleTransport extends BLETransport {
             );
           }
           final settled = _queueRecoverySettled;
-          if (settled != null) unawaited(_settleAfterDisconnect(settled));
+          if (settled != null) _settleOnDisconnectedEvent(settled);
         }
         await Future<void>.delayed(_faultRecoveryPollInterval);
       }

@@ -10,6 +10,9 @@ import 'package:reaprime/src/plugins/plugin_ble_session.dart';
 import 'package:reaprime/src/services/ble/universal_ble_transport.dart';
 import 'package:universal_ble/universal_ble.dart';
 
+import 'helpers/fake_time.dart';
+import 'helpers/queue_fault_ble.dart' show QueueFaultFakeTime;
+
 const _serviceUuid = '0000a000-0000-1000-8000-00805f9b34fb';
 const _charUuid = '0000a00e-0000-1000-8000-00805f9b34fb';
 const _writeTimeout = Duration(milliseconds: 50);
@@ -683,24 +686,98 @@ void main() {
       );
     });
 
-    test('a stuck queue whose disconnect fails still settles the '
-        'recovery', () async {
-      platform.hangWrites = true;
-      platform.emitDisconnectEvent = false;
-      final active = timedOutWrite();
-      final pending = cancelledWrite(2);
-      await active;
-      final error = await pending as BleOperationCancelledException;
+    group('after a failed recovery disconnect', () {
+      late FakeTime time;
+      late UniversalBleTransport stuck;
+      late String stuckId;
+      late Completer<void> nativeWrite;
 
-      await error.recovery.timeout(const Duration(seconds: 4));
-      expect(
-        UniversalBle.getQueueDiagnostics(deviceId).state,
-        QueueDiagnosticsState.faulted,
-      );
-      expect(
-        observedStates,
-        isNot(contains(device.ConnectionState.disconnected)),
-      );
+      Future<BleOperationCancelledException> faultQueue() async {
+        time = FakeTime();
+        stuckId = '$deviceId-stuck';
+        stuck = time.run(
+          () => UniversalBleTransport(
+            device: bleDevice(stuckId),
+            isAndroidOverride: false,
+            isLinuxOverride: false,
+            faultRecoveryGrace: const Duration(milliseconds: 200),
+            faultRecoveryDisconnectTimeout: const Duration(milliseconds: 20),
+            newStopwatch: time.newStopwatch,
+          ),
+        );
+        await time.drive(stuck.connect);
+        addTearDown(() async {
+          if (!nativeWrite.isCompleted) nativeWrite.complete();
+          await time.drive(stuck.dispose);
+        });
+        platform.hangWrites = true;
+        platform.emitDisconnectEvent = false;
+        nativeWrite = platform.writeBlocker = Completer<void>();
+        Future<Object?> write(int value, Duration timeout) => time.run(
+          () => stuck
+              .write(
+                _serviceUuid,
+                _charUuid,
+                Uint8List.fromList([value]),
+                timeout: timeout,
+              )
+              .then<Object?>((_) => null, onError: (Object e) => e),
+        );
+        final active = write(1, _writeTimeout);
+        final pending = write(2, const Duration(seconds: 5));
+        expect(await time.drive(() => active), isA<TimeoutException>());
+        final error = await time.drive(() => pending);
+        return error as BleOperationCancelledException;
+      }
+
+      Future<bool Function()> watch(Future<void> recovery) async {
+        var settled = false;
+        unawaited(time.run(() => recovery.then((_) => settled = true)));
+        await time.until(() => platform.disconnectCalls.contains(stuckId));
+        return () => settled;
+      }
+
+      test('a stuck queue does not settle the recovery while the queue '
+          'stays faulted', () async {
+        final error = await faultQueue();
+        final settled = await watch(error.recovery);
+
+        await time.elapse(const Duration(seconds: 5));
+
+        expect(settled(), isFalse);
+        expect(
+          UniversalBle.getQueueDiagnostics(stuckId).state,
+          QueueDiagnosticsState.faulted,
+        );
+      });
+
+      test('the recovery settles when the queue recovers after the link '
+          'probe', () async {
+        final error = await faultQueue();
+        final settled = await watch(error.recovery);
+        await time.elapse(const Duration(seconds: 3));
+        expect(settled(), isFalse);
+
+        nativeWrite.complete();
+        await time.until(settled);
+
+        expect(
+          UniversalBle.getQueueDiagnostics(stuckId).state,
+          isNot(QueueDiagnosticsState.faulted),
+        );
+      });
+
+      test('the recovery settles on a disconnected event after the link '
+          'probe', () async {
+        final error = await faultQueue();
+        final settled = await watch(error.recovery);
+        await time.elapse(const Duration(seconds: 3));
+        expect(settled(), isFalse);
+
+        platform.connectionStateResult = BleConnectionState.disconnected;
+        time.run(() => platform.updateConnection(stuckId, false));
+        await time.until(settled);
+      });
     });
   });
 
