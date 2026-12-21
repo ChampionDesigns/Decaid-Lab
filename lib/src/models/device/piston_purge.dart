@@ -1,143 +1,201 @@
-const int featureCapsPistonPurgeBit = 0x2;
+import 'package:reaprime/src/models/errors.dart';
 
-const int appFeatureFlagUserNotPresent = 0x1;
-
-const int appFeatureFlagPistonPurgeState = 0x4;
-
-enum PistonPurgeStage {
-  check(1),
-  open(2),
-  fill(3),
-  fast(4),
-  bottom(5),
-  retractM1(6),
-  walkM1(7),
-  seatM1(8),
-  retractM2(9),
-  walkM2(10),
-  seatM2(11),
-  retractSlow(12),
-  flush(13),
-  done(14);
-
-  final int substate;
-
-  const PistonPurgeStage(this.substate);
-
-  static PistonPurgeStage? fromSubstate(int substate) {
-    for (final stage in values) {
-      if (stage.substate == substate) return stage;
-    }
-    return null;
-  }
-}
-
-enum PistonPurgeCause {
-  none,
-  transport,
-  reserved,
-  service,
-  readError,
-  unknown;
-
-  static PistonPurgeCause fromCode(int code) => switch (code) {
-    0 => none,
-    1 => transport,
-    2 || 3 => reserved,
-    4 => service,
-    5 => readError,
-    _ => unknown,
-  };
-}
-
-enum PistonPurgeResult {
-  none,
-  done,
-  timeLimit,
-  stopped,
-  interrupted,
-  needsSetup,
-  notReady,
-  oldFirmware,
-  stepFailed,
-  overPressure,
-  outletBlocked,
-  sensorFault,
-  lowWater,
-  pumpFault,
-  unknown;
-
-  static PistonPurgeResult fromCode(int code) =>
-      code >= 0 && code < unknown.index ? values[code] : unknown;
-}
+const int kAppPresenceFeatureBit = 0x01;
+const int kAppPistonPurgeFeatureBit = 0x04;
+const int kPistonPurgeFeatureCapsBit = 0x02;
 
 class PistonPurgeStatus {
-  PistonPurgeStatus.fromWord(int word) : raw = word & 0xFFFFFFFF;
+  const PistonPurgeStatus({
+    required this.requiredFlag,
+    required this.cause,
+    required this.stage,
+    required this.lastResult,
+  });
 
-  final int raw;
-
-  int get flagByte => raw & 0xFF;
-  int get causeCode => (raw >> 8) & 0xFF;
-  int get stageCode => (raw >> 16) & 0xFF;
-  int get lastResultCode => (raw >> 24) & 0xFF;
-
-  bool get purgeRequired => flagByte != 0;
-  PistonPurgeCause get cause => PistonPurgeCause.fromCode(causeCode);
-  PistonPurgeStage? get stage => PistonPurgeStage.fromSubstate(stageCode);
-  PistonPurgeResult get lastResult =>
-      PistonPurgeResult.fromCode(lastResultCode);
-
-  String? get _stageName {
-    if (stageCode == 0) return null;
-    return stage?.name ?? _unknownName(stageCode);
-  }
-
-  String get _causeName =>
-      cause == PistonPurgeCause.unknown ? _unknownName(causeCode) : cause.name;
-
-  String get _lastResultName => lastResult == PistonPurgeResult.unknown
-      ? _unknownName(lastResultCode)
-      : lastResult.name;
-
-  static String _unknownName(int code) => 'unknown ($code)';
+  final bool requiredFlag;
+  final int cause;
+  final int stage;
+  final int lastResult;
 
   Map<String, dynamic> toJson() => {
-    'purgeRequired': purgeRequired,
-    'cause': _causeName,
-    'causeCode': causeCode,
-    'stage': _stageName,
-    'stageCode': stageCode,
-    'lastResult': _lastResultName,
-    'lastResultCode': lastResultCode,
-    'raw': raw,
+    'required': requiredFlag,
+    'cause': cause,
+    'stage': stage,
+    'lastResult': lastResult,
   };
+
+  static PistonPurgeStatus decodeFrame(
+    List<int> frame, {
+    required int expectedAddress,
+  }) {
+    if (frame.length < 8) {
+      throw PistonPurgeProtocolException(
+        'PumpPurgeStatus frame too short (${frame.length} bytes)',
+      );
+    }
+    final address = (frame[1] << 16) | (frame[2] << 8) | frame[3];
+    if (address != expectedAddress) {
+      throw PistonPurgeProtocolException(
+        'PumpPurgeStatus response address 0x'
+        '${address.toRadixString(16)} does not match 0x'
+        '${expectedAddress.toRadixString(16)}',
+      );
+    }
+    final flag = frame[4];
+    if (flag != 0 && flag != 1) {
+      throw PistonPurgeProtocolException(
+        'PumpPurgeStatus required flag $flag is invalid',
+      );
+    }
+    return PistonPurgeStatus(
+      requiredFlag: flag == 1,
+      cause: frame[5],
+      stage: frame[6],
+      lastResult: frame[7],
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
-      other is PistonPurgeStatus && other.raw == raw;
+      other is PistonPurgeStatus &&
+      requiredFlag == other.requiredFlag &&
+      cause == other.cause &&
+      stage == other.stage &&
+      lastResult == other.lastResult;
 
   @override
-  int get hashCode => raw.hashCode;
-
-  @override
-  String toString() => 'PistonPurgeStatus(${toJson()})';
-}
-
-abstract interface class PistonPurgeInterface {
-  bool get pistonPurgeSupported;
-
-  PistonPurgeStatus? get latestPistonPurgeStatus;
-
-  Stream<PistonPurgeStatus?> get pistonPurgeStatus;
-
-  Future<void> requestPistonPurge();
-}
-
-class PistonPurgeUnsupportedException implements Exception {
-  const PistonPurgeUnsupportedException();
+  int get hashCode => Object.hash(requiredFlag, cause, stage, lastResult);
 
   @override
   String toString() =>
-      'Piston Purge is not supported by the connected machine '
-      '(FeatureCaps bit 1 is clear, or the machine is not a Bengle)';
+      'PistonPurgeStatus(required: $requiredFlag, cause: $cause, '
+      'stage: $stage, lastResult: $lastResult)';
+}
+
+abstract interface class PistonPurgeCapability {
+  bool get pistonPurgeSupported;
+
+  Future<PistonPurgeStatus> readPistonPurgeStatus();
+
+  PistonPurgeStartTicket beginPistonPurgeStart();
+
+  Future<void> dispatchPistonPurgeStart(
+    PistonPurgeStartTicket ticket, {
+    void Function()? verifyOwner,
+  });
+}
+
+abstract interface class PistonPurgeStartTicket {
+  bool get dispatched;
+
+  bool get isCancelled;
+
+  void cancel();
+}
+
+class PistonPurgeUnsupportedException implements Exception {
+  final String message;
+
+  const PistonPurgeUnsupportedException([
+    this.message = 'pistonPurge is not supported',
+  ]);
+
+  @override
+  String toString() => 'PistonPurgeUnsupportedException: $message';
+}
+
+class PistonPurgeProtocolException implements Exception {
+  final String message;
+
+  const PistonPurgeProtocolException(this.message);
+
+  @override
+  String toString() => 'PistonPurgeProtocolException: $message';
+}
+
+class PistonPurgeSessionChangedException implements Exception {
+  const PistonPurgeSessionChangedException();
+
+  @override
+  String toString() =>
+      'PistonPurgeSessionChangedException: pistonPurge session changed';
+}
+
+class PistonPurgeStateConflictException implements Exception {
+  const PistonPurgeStateConflictException([
+    this.message =
+        'pistonPurge requires current raw Idle StateInfo on a negotiated '
+        'Bengle session',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'PistonPurgeStateConflictException: $message';
+}
+
+class PistonPurgeStartPendingException implements Exception {
+  const PistonPurgeStartPendingException([
+    this.message = 'a pistonPurge start is already pending',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'PistonPurgeStartPendingException: $message';
+}
+
+class PistonPurgeStartCancelledException implements Exception {
+  const PistonPurgeStartCancelledException([
+    this.message = 'the pistonPurge start was superseded before dispatch',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'PistonPurgeStartCancelledException: $message';
+}
+
+class PistonPurgeStatusUnavailableException
+    implements PistonPurgeCommandTimeoutException, MmrTimeoutException {
+  PistonPurgeStatusUnavailableException({
+    this.quarantined = false,
+    this.cause,
+    this.timeout = const Duration(seconds: 2),
+  });
+
+  final bool quarantined;
+
+  @override
+  final Object? cause;
+
+  @override
+  final Duration timeout;
+
+  @override
+  bool get outcomeUnknown => true;
+
+  @override
+  String get mmrItemName => 'pumpPurgeStatus';
+
+  @override
+  String toString() =>
+      'PistonPurgeStatusUnavailableException: pistonPurge status unavailable'
+      '${quarantined ? ' (awaiting late reply discard)' : ''}'
+      '${cause == null ? '' : ' ($cause)'}';
+}
+
+class PistonPurgeCommandTimeoutException implements Exception {
+  const PistonPurgeCommandTimeoutException({
+    required this.outcomeUnknown,
+    this.cause,
+  });
+
+  final bool outcomeUnknown;
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'PistonPurgeCommandTimeoutException: commanded start acknowledgement '
+      'was lost (outcomeUnknown: $outcomeUnknown)${cause == null ? '' : ' ($cause)'}';
 }

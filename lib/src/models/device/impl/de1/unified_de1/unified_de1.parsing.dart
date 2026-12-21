@@ -1,6 +1,17 @@
 part of 'unified_de1.dart';
 
 extension MessageParsing on UnifiedDe1 {
+  MachineStateSnapshot _parseStateInfo(
+    ByteData stateSample, {
+    required bool bengle,
+  }) {
+    return mapDe1StateInfoToMachineStateSnapshot(
+      stateByte: stateSample.getUint8(0),
+      substateByte: stateSample.getUint8(1),
+      bengle: bengle,
+    );
+  }
+
   MachineSnapshot _parseStateAndShotSample(
     ByteData stateSample,
     ByteData shotSample,
@@ -20,14 +31,9 @@ extension MessageParsing on UnifiedDe1 {
     final frameNumber = shotSample.getUint8(17);
     final steamTemp = shotSample.getUint8(18);
 
-    var state = De1StateEnum.fromHexValue(stateSample.getUint8(0));
-
     return MachineSnapshot(
       timestamp: DateTime.now(),
-      state: MachineStateSnapshot(
-        state: mapDe1ToMachineState(state),
-        substate: mapDe1StateSubstate(state, stateSample.getUint8(1)),
-      ),
+      state: _parseStateInfo(stateSample, bengle: false),
       pressure: groupPressure,
       flow: groupFlow,
       mixTemperature: mixTemp,
@@ -47,14 +53,10 @@ extension MessageParsing on UnifiedDe1 {
   ) {
     final sample = decodeBengleShotSample(shotSample);
     if (sample == null) return null;
-    final state = De1StateEnum.fromHexValue(stateSample.getUint8(0));
 
     return MachineSnapshot(
       timestamp: DateTime.now(),
-      state: MachineStateSnapshot(
-        state: mapDe1ToMachineState(state),
-        substate: mapDe1StateSubstate(state, stateSample.getUint8(1)),
-      ),
+      state: _parseStateInfo(stateSample, bengle: true),
       pressure: sample.groupPressure,
       flow: sample.groupFlow,
       mixTemperature: sample.mixTemperature,

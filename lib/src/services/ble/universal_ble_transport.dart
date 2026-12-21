@@ -26,6 +26,7 @@ class UniversalBleTransport extends BLETransport {
 
   bool _linkDeadDeclared = false;
   int _connectionGeneration = 0;
+  int _teardownEpoch = 0;
   int? _maintenanceGeneration;
   bool _disposed = false;
   int? _recoveringQueueGeneration;
@@ -367,12 +368,16 @@ class UniversalBleTransport extends BLETransport {
   @override
   Future<void> disconnect() {
     _connectionGeneration++;
+    _teardownEpoch++;
     return _lifecycleGate.run(_device.deviceId, _disconnectLocked);
   }
 
   @override
-  Future<void> disconnectConfirmed() =>
-      _lifecycleGate.run(_device.deviceId, _disconnectConfirmedLocked);
+  Future<void> disconnectConfirmed() {
+    _connectionGeneration++;
+    _teardownEpoch++;
+    return _lifecycleGate.run(_device.deviceId, _disconnectConfirmedLocked);
+  }
 
   Future<void> _disconnectConfirmedLocked() async {
     _connectionGeneration++;
@@ -480,10 +485,21 @@ class UniversalBleTransport extends BLETransport {
   }
 
   @override
-  Future<List<String>> discoverServices() =>
-      _lifecycleGate.run(_device.deviceId, _discoverServicesLocked);
+  Future<List<String>> discoverServices() {
+    final teardownEpoch = _teardownEpoch;
+    return _lifecycleGate.run(
+      _device.deviceId,
+      () => _discoverServicesLocked(teardownEpoch),
+    );
+  }
 
-  Future<List<String>> _discoverServicesLocked() async {
+  Future<List<String>> _discoverServicesLocked(int teardownEpoch) async {
+    if (teardownEpoch != _teardownEpoch || _disposed) {
+      throw UniversalBleException(
+        code: UniversalBleErrorCode.operationCancelled,
+        message: 'BLE service discovery was cancelled',
+      );
+    }
     if (!_isLinux) {
       final services = await UniversalBle.discoverServices(
         _device.deviceId,
@@ -588,6 +604,9 @@ class UniversalBleTransport extends BLETransport {
 
   @override
   String get name => _device.name ?? "Unknown";
+
+  @override
+  String get rawName => _device.rawName ?? '';
 
   @override
   TransportType get transportType => TransportType.ble;
@@ -943,6 +962,72 @@ class UniversalBleTransport extends BLETransport {
   );
 
   @override
+  Future<void> writeGuarded(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    Duration? timeout,
+    required void Function() beforeDispatch,
+  }) async {
+    final generation = _connectionGeneration;
+    final teardownEpoch = _teardownEpoch;
+    final path = '$serviceUUID/$characteristicUUID';
+    bool isCurrent() =>
+        !_disposed &&
+        generation == _connectionGeneration &&
+        teardownEpoch == _teardownEpoch &&
+        !_linkDeadDeclared &&
+        _nativeDisconnectOperation == null &&
+        _maintenanceGeneration == null &&
+        _connectionStateSubject.valueOrNull == device.ConnectionState.connected;
+
+    void ensureCurrent(String stage) {
+      if (isCurrent()) return;
+      throw BleGuardedWriteCancelledException(
+        'GATT write($path) $stage cancelled: transport session changed',
+      );
+    }
+
+    var guardThrew = false;
+    void guardedDispatch() {
+      try {
+        ensureCurrent('dispatch');
+        beforeDispatch();
+      } catch (_) {
+        guardThrew = true;
+        rethrow;
+      }
+    }
+
+    try {
+      await UniversalBle.write(
+        _device.deviceId,
+        BleUuidParser.string(serviceUUID),
+        BleUuidParser.string(characteristicUUID),
+        data,
+        timeout: timeout,
+        beforeDispatch: guardedDispatch,
+      );
+    } catch (error) {
+      if (guardThrew) rethrow;
+      if (!isCurrent()) {
+        throw BleGuardedWriteCancelledException(
+          'GATT write($path) failed after transport session changed',
+        );
+      }
+      if (error is TimeoutException) {
+        _onOperationTimeout('write', path);
+        rethrow;
+      }
+      if (error is UniversalBleException) {
+        _handleGattError(error, 'write', path);
+      }
+      rethrow;
+    }
+    ensureCurrent('completion');
+  }
+
+  @override
   Future<void> setTransportPriority(bool prioritized) async {
     if (!BleCapabilities.supportsConnectionPriorityApi) return;
     try {
@@ -960,6 +1045,7 @@ class UniversalBleTransport extends BLETransport {
   @override
   Future<void> dispose() {
     _connectionGeneration++;
+    _teardownEpoch++;
     _disposed = true;
     return _lifecycleGate.run(_device.deviceId, _disposeLocked);
   }

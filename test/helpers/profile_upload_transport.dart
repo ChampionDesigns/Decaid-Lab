@@ -117,7 +117,8 @@ class ProfileUploadBleTransport extends FakeBleTransport {
   }
 }
 
-class ProfileUploadSerialTransport extends SerialTransport {
+class ProfileUploadSerialTransport extends SerialTransport
+    implements GuardedSerialTransport {
   final _connState = BehaviorSubject<ConnectionState>.seeded(
     ConnectionState.connected,
   );
@@ -164,6 +165,15 @@ class ProfileUploadSerialTransport extends SerialTransport {
 
   @override
   Future<void> writeHexCommand(Uint8List command) async {}
+
+  @override
+  Future<void> writeCommandGuarded(
+    String command, {
+    required void Function() beforeDispatch,
+  }) async {
+    beforeDispatch();
+    await writeCommand(command);
+  }
 
   @override
   Future<void> writeCommand(String command) async {

@@ -40,6 +40,11 @@ Done means: format idempotent on the files you touched, analyze clean, suite gre
 formatting churn in the diff, and the numbers quoted in your report. A focused run is evidence for a
 mid-change check, not for completion.
 
+On this repo the full suite is roughly four minutes for about 10,600 tests (measured 2026-12-11). Budget
+**one candidate-bound full run per candidate**: between passes a writer runs `flutter analyze` plus the
+tests for the files it touched, and the full suite runs against the frozen candidate that review will
+read. A lane that runs it after every small edit spends hours on suites that cannot change.
+
 ### Formatting policy
 
 CI enforces formatting. The `Dart format check` step in `.github/workflows/pr-checks.yml` runs
@@ -56,6 +61,13 @@ workflow pins. So:
   an older one leaves code CI would reflow; either way the failure is not your change. Check out the
   pinned SDK instead of reformatting files to match your local one.
 
+### Anchors
+
+`edit` matches exact text, and these files repeat blocks, so anchors fail often: on 2026-12-11, 61 of
+340 tool errors were `edit` failures (33 anchor not found, 12 overlapping batch, 6 non-unique). Give each
+`oldText` enough surrounding context to be unique, keep batched edits in one call disjoint, and on
+failure re-read the region instead of re-guessing the text.
+
 ## Worktrees
 
 `AGENTS.md` -> "Worktrees and local verification" is authoritative for worktree build inputs and for
@@ -63,8 +75,8 @@ the keystore rules; read it rather than working from memory. What it means in th
 
 - A fresh worktree checks out tracked files only, so `assets/plugins/*.reaplugin` (except the tracked
   `time-to-ready`) and `assets/bundled_skins` are missing. Their `flutter analyze` asset warnings and
-  the bundled-plugin test failures are baseline noise you did not cause. Copy the untracked inputs
-  from the primary checkout when you need a green run.
+  the bundled-plugin test failures are baseline noise you did not cause. Fetch the pinned Auto Flow bundle as described there;
+  copy the other untracked inputs from the primary checkout when you need a green run.
 - Copy `android/app/debug.keystore` only when a debug build needs it, and never overwrite a keystore
   that is already there.
 - Never commit the copies: no gitignored build inputs, no bundled plugin binaries, no keystores.

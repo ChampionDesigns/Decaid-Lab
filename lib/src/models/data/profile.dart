@@ -3,6 +3,7 @@ import 'package:equatable/equatable.dart';
 import 'package:logging/logging.dart';
 
 import 'step_shaper.dart';
+import 'pump_shaping.dart';
 import 'utils.dart';
 
 @immutable
@@ -19,6 +20,7 @@ class Profile extends Equatable {
   final double tankTemperature;
   final StepShaper? stepShaper;
   final Map<String, dynamic>? retiredStepShaperJson;
+  final PumpShaping? pumpShaping;
 
   const Profile({
     required this.version,
@@ -33,6 +35,7 @@ class Profile extends Equatable {
     required this.tankTemperature,
     this.stepShaper,
     this.retiredStepShaperJson,
+    this.pumpShaping,
   });
 
   @override
@@ -49,6 +52,7 @@ class Profile extends Equatable {
     tankTemperature,
     stepShaper,
     retiredStepShaperJson,
+    pumpShaping,
   ];
 
   static const unknownTitle = 'Unknown profile';
@@ -145,6 +149,8 @@ class Profile extends Equatable {
     double? tankTemperature,
     StepShaper? stepShaper,
     bool clearStepShaper = false,
+    PumpShaping? pumpShaping,
+    bool clearPumpShaping = false,
   }) {
     return Profile(
       version: version ?? this.version,
@@ -162,6 +168,7 @@ class Profile extends Equatable {
       retiredStepShaperJson: clearStepShaper || stepShaper != null
           ? null
           : retiredStepShaperJson,
+      pumpShaping: clearPumpShaping ? null : pumpShaping ?? this.pumpShaping,
     );
   }
 

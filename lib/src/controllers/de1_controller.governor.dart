@@ -19,6 +19,7 @@ final class _PendingDe1Write<T> {
     this.firmwareDiagnostic,
     this.admissionLease,
     this.stateRequest,
+    this.pistonPurgeStart,
   });
 
   final Future<T> Function(De1Interface device) call;
@@ -30,6 +31,7 @@ final class _PendingDe1Write<T> {
   final _FirmwareDiagnosticContext? firmwareDiagnostic;
   final HostOperationLease? admissionLease;
   final MachineState? stateRequest;
+  final PistonPurgeStartTicket? pistonPurgeStart;
 }
 
 final class MachineStateRequestSupersededException
@@ -66,6 +68,7 @@ extension De1Governor on De1Controller {
     String? coalescingKey,
     bool firmwareDiagnostic = false,
     MachineState? stateRequest,
+    PistonPurgeStartTicket? pistonPurgeStart,
   }) {
     final admission = _admission;
     final admissionResult = admission?.tryAcquireHostOperation(
@@ -96,6 +99,7 @@ extension De1Governor on De1Controller {
           : null,
       admissionLease: admissionLease,
       stateRequest: stateRequest,
+      pistonPurgeStart: pistonPurgeStart,
     );
 
     if (coalescingKey != null) {

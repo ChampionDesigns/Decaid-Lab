@@ -17,6 +17,18 @@ replacement or adapter shutdown invalidate it. Failed watch connections back off
 before re-arming, while native-driver reconnection and auxiliary reservations
 retain their existing paths.
 
+On Android the background watch scans with an OS-level filter for the preferred
+scale's Bluetooth address, taken from a native scale's ID or from the end of a
+plugin scale's `plugin:<plugin>:<driver>:<address>` ID, so Android does not
+suppress or demote it in the background. Without a usable address the watch
+keeps its unfiltered scan and logs why. A sighting still passes plugin and
+native ownership arbitration before any connection (#1335).
+
+Changing the preferred scale in Settings or through the settings API stops the
+old watch before reacquiring the new preference. Changes received while the
+scan is stopping use the latest preference. Clearing the preference stops the
+watch; restarting still follows the existing machine, power and ownership rules.
+
 When a Bengle is primary, automatic external primary-scale selection remains
 disabled and the integrated Bengle scale remains the ScaleController scale.
 Explicit auxiliary discovery and connection still use the normal device scanner
@@ -1969,6 +1981,25 @@ A complete observation proving a required field absent is a definite non-match.
 Pending and conflict exclude native fallback and remain visible in BLE diagnostics
 through the normal scan deadline. Evidence is generation-scoped and replaced as
 whole observations, never merged across packets.
+
+Recognised machine names and aliases (DE1, Bengle, nRF5x) and advertised `a000`
+remain native even with a matching plugin. Shared `ffff` is not positive machine
+identification, but an advertisement carrying it is plugin-eligible only when a
+matching plugin name predicate is present; a service-only `ffff` matcher does not
+grant access.
+
+Before granting plugin GATT authority, the host discovers services on the
+connected device while the session is still connecting. It rejects normalized
+`a000` in the inventory and denies authority on discovery failure, timeout,
+malformed, empty or generic GAP/GATT-only evidence. A rejected attempt retires
+without plugin connect or cleanup authority and leaves native discovery and
+retry available once confirmed teardown releases the physical claim. The verified
+inventory answers the plugin session's `discoverServices` call, so a plugin
+request cannot start another native discovery or BlueZ maintenance reconnect;
+there is no persistent or cross-connection verdict cache. Plugin GATT reads,
+writes, subscriptions and cleanup independently reject normalized `a000` before
+the transport, regardless of discovery results. Native machine access is
+unchanged.
 
 Loading or unloading a driver re-evaluates unconnected candidates. Occupied links
 keep their ownership until teardown; native admission and plugin admission both

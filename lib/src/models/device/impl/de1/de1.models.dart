@@ -123,7 +123,9 @@ enum De1StateEnum {
       case MachineState.fwUpgrade:
         return De1StateEnum.fwUpgrade;
       case MachineState.pistonPurge:
-        return De1StateEnum.pistonPurge;
+        throw UnsupportedError(
+          'pistonPurge requires a negotiated Bengle session',
+        );
       case MachineState.busy:
         return De1StateEnum.busy;
       case MachineState.schedIdle:
@@ -209,6 +211,34 @@ enum De1SubState {
       (e) => e.hexValue == hex,
       orElse: () => De1SubState.noState,
     );
+  }
+}
+
+enum De1PistonPurgeStage {
+  check(0x01),
+  open(0x02),
+  fill(0x03),
+  fast(0x04),
+  bottom(0x05),
+  retractM1(0x06),
+  walkM1(0x07),
+  seatM1(0x08),
+  retractM2(0x09),
+  walkM2(0x0A),
+  seatM2(0x0B),
+  retractSlow(0x0C),
+  flush(0x0D),
+  done(0x0E);
+
+  final int hexValue;
+
+  const De1PistonPurgeStage(this.hexValue);
+
+  static De1PistonPurgeStage? fromHexValue(int hex) {
+    for (final stage in values) {
+      if (stage.hexValue == hex) return stage;
+    }
+    return null;
   }
 }
 
@@ -375,19 +405,6 @@ enum MMRItem implements MmrAddress {
     MmrValueKind.int32,
     "ProfileModeCaps bitmask: 0x1 = per-frame Power, 0x2 = per-frame Lever, "
     "0x4 = per-frame HOLD, 0x8 = cross-variable power exit",
-  ),
-  featureCaps(
-    0x00803970,
-    4,
-    MmrValueKind.int32,
-    "FeatureCaps bitmask, read only: 0x2 = Piston Purge (state 0x17)",
-  ),
-  pumpPurgeStatus(
-    0x00803994,
-    4,
-    MmrValueKind.int32,
-    "PumpPurgeStatus, read only: byte0 flag, byte1 cause, "
-    "byte2 stage + 1, byte3 last result",
   ),
   nativeShapeLatched(
     0x00803974,
