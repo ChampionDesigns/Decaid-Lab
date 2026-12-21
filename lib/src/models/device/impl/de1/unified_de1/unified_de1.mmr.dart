@@ -6,6 +6,8 @@ const _mmrReadRetries = 2;
 
 const _mmrReadRetrySettle = Duration(milliseconds: 300);
 
+enum _MmrReadBound { none, afterAdmission, fromRequest }
+
 extension UnifiedDe1MMR on UnifiedDe1 {
   Future<List<int>> _mmrRead(
     MMRItem item, {
@@ -33,13 +35,15 @@ extension UnifiedDe1MMR on UnifiedDe1 {
     int? retries,
     Duration? retrySettle,
     bool strictResponse = false,
+    _MmrReadBound bound = _MmrReadBound.none,
     bool retryOnTimeout = true,
     void Function()? beforeDispatch,
     bool Function()? shouldRetryAfterRecovery,
   }) {
     final logLabel = label ?? '0x${address.toRadixString(16)}';
     final explicitTimeout = timeout;
-    if (explicitTimeout == null || !strictResponse) {
+    if (explicitTimeout == null ||
+        !(strictResponse || bound != _MmrReadBound.none)) {
       return _firmwareMmrGate.runMmr(
         () => _mmrReadRawPermitted(
           address,
@@ -57,6 +61,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
     }
     return _firmwareMmrGate.runMmrBounded<List<int>>(
       timeout: explicitTimeout,
+      boundAdmission: strictResponse || bound == _MmrReadBound.fromRequest,
       timeoutError: () => MmrTimeoutException(logLabel, explicitTimeout),
       operation: (deadline) => _mmrReadRawPermitted(
         address,
@@ -110,21 +115,24 @@ extension UnifiedDe1MMR on UnifiedDe1 {
       var responseConsumed = false;
       var deadlineElapsed = false;
       var dispatchIngressSeq = -1;
+      final guardedDispatch = strictResponse || deadline != null;
       Completer<List<int>>? responseCompleter;
       Completer<void>? deadlineCompleter;
       StreamSubscription<(int, ByteData)>? strictSubscription;
-      Timer? strictTimeoutTimer;
-      final Future<List<int>> responseFuture;
-      if (strictResponse) {
-        responseCompleter = Completer<List<int>>();
+      Timer? attemptTimer;
+      if (guardedDispatch) {
+        responseCompleter = strictResponse ? Completer<List<int>>() : null;
         deadlineCompleter = Completer<void>();
-        strictTimeoutTimer = Timer(attemptTimeout ?? readTimeout, () {
+        attemptTimer = Timer(attemptTimeout ?? readTimeout, () {
           deadlineElapsed = true;
           if (!deadlineCompleter!.isCompleted) deadlineCompleter.complete();
-          if (!responseCompleter!.isCompleted) {
+          if (responseCompleter != null && !responseCompleter.isCompleted) {
             responseCompleter.complete(<int>[]);
           }
         });
+      }
+      final Future<List<int>> responseFuture;
+      if (strictResponse) {
         strictSubscription = _transport.mmrIngress.listen((event) {
           if (!dispatched || responseConsumed) return;
           final (seq, d) = event;
@@ -134,7 +142,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
             responseCompleter.complete(d.buffer.asUint8List().toList());
           }
         });
-        responseFuture = responseCompleter.future;
+        responseFuture = responseCompleter!.future;
       } else {
         responseFuture = _mmr
             .map((d) => d.buffer.asUint8List().toList())
@@ -149,19 +157,22 @@ extension UnifiedDe1MMR on UnifiedDe1 {
       }
 
       try {
-        if (strictResponse) {
+        if (guardedDispatch) {
+          final guard = strictResponse || _transport.supportsGuardedDispatch;
           final writeFuture = _transport.writeWithResponse(
             Endpoint.readFromMMR,
             Uint8List.fromList(buffer),
             retryOnTimeout: retryOnTimeout,
-            beforeDispatch: () {
-              if (deadlineElapsed || (deadline?.isExpired ?? false)) {
-                throw MmrTimeoutException(logLabel, readTimeout);
-              }
-              beforeDispatch?.call();
-              dispatchIngressSeq = _transport.mmrIngressSequence;
-              dispatched = true;
-            },
+            beforeDispatch: guard
+                ? () {
+                    if (deadlineElapsed || (deadline?.isExpired ?? false)) {
+                      throw MmrTimeoutException(logLabel, readTimeout);
+                    }
+                    beforeDispatch?.call();
+                    dispatchIngressSeq = _transport.mmrIngressSequence;
+                    dispatched = true;
+                  }
+                : beforeDispatch,
             shouldRetryAfterRecovery: shouldRetryAfterRecovery,
           );
           final writeCompleted = await Future.any<bool>([
@@ -191,7 +202,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
         }
       } finally {
         responseConsumed = true;
-        strictTimeoutTimer?.cancel();
+        attemptTimer?.cancel();
         unawaited(strictSubscription?.cancel());
       }
 

@@ -38,7 +38,11 @@ class _FirmwareMmrGate {
     required Duration timeout,
     required Object Function() timeoutError,
     required Future<T> Function(_MmrReadDeadline deadline) operation,
+    bool boundAdmission = true,
   }) async {
+    if (!boundAdmission) {
+      return runMmr(() => operation(_MmrReadDeadline(timeout)));
+    }
     final deadline = _MmrReadDeadline(timeout);
     if (deadline.isExpired) throw timeoutError();
     if (_canAcquireMmrImmediately) {

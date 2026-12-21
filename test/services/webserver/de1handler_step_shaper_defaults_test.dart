@@ -10,6 +10,7 @@ import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
+import 'package:reaprime/src/models/device/transport/serial_port.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/webserver_service.dart';
 import 'package:reaprime/src/settings/settings_controller.dart';
@@ -134,6 +135,23 @@ void main() {
       expect(failed, 504);
       expect(status, 200);
       expect(body['settings']['pump_curve'], isEmpty);
+      expect(machine.reads, 2);
+    });
+
+    test('a full serial write queue answers 503, and the next request reads '
+        'again', () async {
+      final machine = _ReaderDe1([
+        () => Future.error(const SerialGuardedWriteQueueFullException()),
+        () async => StepShaperDefaults.fromRow(zeroDefaultBlock),
+      ]);
+      await wireWith(machine);
+
+      final (failed, failedBody) = await get(_path);
+      final (status, _) = await get(_path);
+
+      expect(failed, 503);
+      expect(failedBody['error'], 'Machine write queue is full');
+      expect(status, 200);
       expect(machine.reads, 2);
     });
 

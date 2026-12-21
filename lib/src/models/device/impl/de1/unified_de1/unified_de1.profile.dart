@@ -205,6 +205,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
       label: 'CurveShaperLatched',
       timeout: _kCurveShaperProbeTimeout,
       retries: 0,
+      bound: _MmrReadBound.afterAdmission,
     );
     if (response.length < 8 || response[0] != 4) {
       final declared = response.isEmpty ? 'no' : '${response[0]}';
