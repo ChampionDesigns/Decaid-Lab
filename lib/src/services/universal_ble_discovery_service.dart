@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:reaprime/src/models/adapter_state.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/remembered_device.dart';
 import 'package:reaprime/src/models/device/transport/ble_connect_exception.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
@@ -111,6 +112,7 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
   StreamSubscription<int>? _registrySubscription;
   Future<void> _registryReconciliation = Future.value();
   bool _watchIncludesPluginDrivers = false;
+  String? _watchScanAddress;
   _ScaleWatchHandover? _scaleWatchHandover;
 
   void _invalidateScaleWatchHandover() {
@@ -259,6 +261,21 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
     if (_isWatchedPreferred(deviceId)) {
       _watchHeardPreferred = true;
     }
+  }
+
+  ({String? address, String reason}) _preferredWatchAddress(
+    DeviceWatchFilter filter,
+  ) {
+    final id = filter.preferredDeviceId;
+    if (id == null) return (address: null, reason: 'no preferred scale');
+    final address = _bleAddressOf(id);
+    if (address == null) {
+      return (
+        address: null,
+        reason: 'preferred id $id has no Bluetooth address',
+      );
+    }
+    return (address: address, reason: 'preferred scale');
   }
 
   bool _isWatchedPreferred(String physicalId) =>
@@ -441,6 +458,13 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
       return DeviceWatchStartResult.queuedBehindBurst;
     }
     try {
+      if (_watchScanActive &&
+          _preferredWatchAddress(filter).address != _watchScanAddress) {
+        await _deactivateWatchScan(
+          stopOsScan: true,
+          context: 'preferred address change',
+        );
+      }
       await _startWatchScan();
     } catch (e) {
       if (requestGeneration == _watchRequestGeneration &&
@@ -600,11 +624,22 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
 
     final namePrefix = filter.namePrefix;
     _watchIncludesPluginDrivers = _plugins?.registry.hasDrivers == true;
+    final (:address, :reason) = _preferredWatchAddress(filter);
+    _watchScanAddress = address;
+    log.info(
+      address != null
+          ? 'Watch scan filtered to preferred address $address'
+          : 'Watch scan not address-filtered: $reason',
+    );
     _logOsScanStart(BleScanOwner.watch);
     try {
       await UniversalBle.startScan(
         scanFilter: ScanFilter(
-          withNamePrefix: namePrefix != null && !_watchIncludesPluginDrivers
+          withDeviceIds: [?address],
+          withNamePrefix:
+              address == null &&
+                  namePrefix != null &&
+                  !_watchIncludesPluginDrivers
               ? [namePrefix]
               : [],
           withServices: [],
@@ -764,6 +799,7 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
   }
 
   final Map<String, Device> _devices = {};
+  final PendingStops _pendingStops = PendingStops();
   final Map<String, _AdvertisementStats> _advertisements = {};
   final Map<String, Future<Device?>> _candidateInFlight = {};
 
@@ -1452,6 +1488,7 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
             : DeviceMatcher.match(
                 transport: _nativeTransport(device),
                 advertisedName: name,
+                pendingStops: _pendingStops,
               ),
       );
 
@@ -1541,7 +1578,11 @@ class UniversalBleDiscoveryService extends BleDiscoveryService
       return null;
     }
     final transport = _nativeTransport(bleDevice);
-    final device = DeviceFactory.createBle(impl, transport);
+    final device = DeviceFactory.createBle(
+      impl,
+      transport,
+      pendingStops: _pendingStops,
+    );
     if (device == null) {
       log.warning('Quick-connect: DeviceFactory returned null for $impl');
       return null;
@@ -1648,4 +1689,20 @@ bool _preferenceNamesPhysicalDevice(String preferredId, String physicalId) {
   final physical = normalizeBleDeviceId(physicalId);
   if (preferred == physical) return true;
   return preferred.startsWith('plugin:') && preferred.endsWith(':$physical');
+}
+
+final _bleAddressPattern = RegExp(r'^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$');
+
+String? _bleAddressOf(String deviceId) {
+  if (_bleAddressPattern.hasMatch(deviceId)) return deviceId.toUpperCase();
+  const addressLength = 17;
+  if (!deviceId.startsWith('plugin:') || deviceId.length <= addressLength) {
+    return null;
+  }
+  final owner = deviceId.substring(0, deviceId.length - addressLength);
+  final address = deviceId.substring(deviceId.length - addressLength);
+  if (owner.split(':').length != 4 || !_bleAddressPattern.hasMatch(address)) {
+    return null;
+  }
+  return address.toUpperCase();
 }

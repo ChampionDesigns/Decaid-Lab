@@ -11,6 +11,9 @@ import 'package:rxdart/rxdart.dart';
 import '../../helpers/bookoo_packets.dart';
 
 class _BookooTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final BehaviorSubject<ConnectionState> states = BehaviorSubject.seeded(
     ConnectionState.discovered,
   );

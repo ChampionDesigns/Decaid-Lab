@@ -8,9 +8,14 @@ import 'package:reaprime/src/home_feature/forms/steam_form.dart';
 import 'package:reaprime/src/models/data/workflow.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/device.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
+import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/errors.dart';
 
+import '../helpers/fake_ble_transport.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 
@@ -109,6 +114,29 @@ Future<void> _connect(
   machine.emitShotSettings(_shotSettings());
   await controller.initSettled.firstWhere((generation) => generation != null);
 }
+
+final class _FirmwareHeldBengle extends Bengle {
+  _FirmwareHeldBengle({required super.transport, required this.fails});
+
+  final bool fails;
+  final firmwareStarted = Completer<void>();
+  final firmwareRelease = Completer<void>();
+
+  @override
+  Future<void> updateFirmware(
+    Uint8List fwImage, {
+    required void Function(double progress) onProgress,
+  }) async {
+    firmwareStarted.complete();
+    await firmwareRelease.future;
+    if (fails) throw StateError('firmware validation failed');
+  }
+}
+
+List<List<int>> _requestedStates(FakeBleTransport transport) => transport.writes
+    .where((w) => w.characteristicUUID == Endpoint.requestedState.uuid)
+    .map((w) => w.data.toList())
+    .toList();
 
 void main() {
   late DeviceController devices;
@@ -227,6 +255,17 @@ void main() {
       expect(machine.writtenShotSettings?.targetHotWaterTemp, 82);
     },
   );
+
+  for (final (current, expected) in [(250, 255), (245, 255), (255, 255)]) {
+    test('steam extension from $current caps at $expected seconds', () async {
+      machine.emitShotSettings(
+        _shotSettings().copyWith(targetSteamDuration: current),
+      );
+
+      expect(await controller.extendSteamDuration(10), expected);
+      expect(machine.writtenShotSettings?.targetSteamDuration, expected);
+    });
+  }
 
   test(
     'coalesces pending rinse writes and applies only the final value',
@@ -725,6 +764,56 @@ void main() {
       await ordinary;
       expect(ordinaryRan, isTrue);
       expect(machine.events, isEmpty);
+    });
+  }
+
+  for (final fails in [false, true]) {
+    test('a firmware upload that ${fails ? 'fails' : 'ends'} cancels the '
+        'Piston Purge start queued behind it', () async {
+      final bengleDevices = DeviceController([MockDeviceDiscoveryService()]);
+      await bengleDevices.initialize();
+      final bengleController = De1Controller(controller: bengleDevices);
+      addTearDown(bengleController.dispose);
+      final transport = FakeBleTransport();
+      final bengle = _FirmwareHeldBengle(transport: transport, fails: fails);
+      transport.queueOnConnectResponses(v13Model: 128, serialN: 12345);
+      transport.queuePaletteHydrationResponses();
+      transport.queueMmrResponseInt(BengleMmr.featureCaps, 2);
+      transport.queueMmrResponseInt(BengleMmr.pumpPurgeStatus, 0);
+      await bengleController.connectToDe1(bengle);
+      await pumpEventQueue();
+      await transport.completeStepShaperConnectRead();
+      final generation = bengleController.connectionGeneration;
+      await bengleController.initSettled.firstWhere((s) => s == generation);
+      expect(bengle.pistonPurgeSupported, isTrue);
+      transport.emitNotification(Endpoint.stateInfo, [0x02, 0]);
+      await pumpEventQueue();
+
+      final firmware = bengleController
+          .updateFirmware(Uint8List(1), onProgress: (_) {})
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await bengle.firmwareStarted.future;
+      transport.writes.clear();
+      final purge = bengleController
+          .requestMachineState(MachineState.pistonPurge)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      final espresso = bengleController
+          .requestMachineState(MachineState.espresso)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+
+      bengle.firmwareRelease.complete();
+
+      expect(await firmware, fails ? isA<StateError>() : isNull);
+      expect(await purge, isA<PistonPurgeStartCancelledException>());
+      expect(await espresso, isA<De1WriteSupersededException>());
+      await pumpEventQueue();
+      expect(_requestedStates(transport), isEmpty);
+
+      transport.writes.clear();
+      await bengleController.requestMachineState(MachineState.pistonPurge);
+      expect(_requestedStates(transport), [
+        [0x17],
+      ]);
     });
   }
 

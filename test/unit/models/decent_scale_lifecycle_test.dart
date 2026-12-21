@@ -16,6 +16,9 @@ const _hdsV258Status = [0x03, 0x0A, 0x00, 0x00, 0x64, 0x02, 0x58];
 const _hdsV3114Status = [0x03, 0x0A, 0x00, 0x00, 0x64, 0x03, 0x1E];
 
 class _LifecycleBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _LifecycleBleTransport({
     this.respondToVoltage = false,
     this.respondToStatus = true,

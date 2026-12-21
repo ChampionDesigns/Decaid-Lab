@@ -26,6 +26,8 @@ class BleAdmissionTransport extends BLETransport {
   @override
   String get name => transport.name;
   @override
+  String get rawName => transport.rawName;
+  @override
   Stream<ConnectionState> get connectionState => transport.connectionState;
 
   @override
@@ -88,6 +90,10 @@ class BleAdmissionTransport extends BLETransport {
   @override
   Future<ConnectionState> getConnectionState() =>
       transport.getConnectionState();
+
+  @override
+  Future<void> queueRecoverySettled() => transport.queueRecoverySettled();
+
   Future<T> _owned<T>(Future<T> Function() operation) async {
     if (_claim == null || _disposed) {
       throw const DeviceNotConnectedException.unknown();
@@ -124,6 +130,59 @@ class BleAdmissionTransport extends BLETransport {
       timeout: timeout,
     ),
   );
+  @override
+  Future<void> writeGuarded(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    Duration? timeout,
+    required void Function() beforeDispatch,
+  }) {
+    final claim = _claim;
+    if (claim == null || _disposed) {
+      return Future.error(const DeviceNotConnectedException.unknown());
+    }
+    bool isCurrent() =>
+        !_disposed && identical(_claim, claim) && _closing == null;
+    if (!isCurrent()) {
+      return Future.error(
+        const BleGuardedWriteCancelledException('BLE candidate is closing'),
+      );
+    }
+    Future<void> run() async {
+      try {
+        await transport.writeGuarded(
+          serviceUUID,
+          characteristicUUID,
+          data,
+          timeout: timeout,
+          beforeDispatch: () {
+            if (!isCurrent()) {
+              throw const BleGuardedWriteCancelledException(
+                'BLE candidate closed before dispatch',
+              );
+            }
+            beforeDispatch();
+          },
+        );
+      } catch (error) {
+        if (!isCurrent() && error is! BleGuardedWriteCancelledException) {
+          throw const BleGuardedWriteCancelledException(
+            'BLE candidate closed during write',
+          );
+        }
+        rethrow;
+      }
+      if (!isCurrent()) {
+        throw const BleGuardedWriteCancelledException(
+          'BLE candidate closed during write',
+        );
+      }
+    }
+
+    return run();
+  }
+
   @override
   Future<void> subscribe(
     String serviceUUID,

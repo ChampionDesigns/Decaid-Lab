@@ -537,17 +537,19 @@ void _failedRecoveryStateGroup(BleLinkPath path) {
         ..loseOnNextStateSubscribe = true
         ..timeoutsLeft = 1;
       await expectLater(
-        de1.write(Endpoint.requestedState, Uint8List.fromList([0x02])),
+        de1.write(Endpoint.requestedState, Uint8List.fromList([0x00])),
         throwsA(anything),
       );
       await settle();
+      expect(requestedStates(link), isEmpty);
 
       await de1.connect();
+      expect(requestedStates(link), [0x02]);
       await de1.write(Endpoint.requestedState, Uint8List.fromList([0x02]));
 
       expect(link.linked, isTrue);
       expect(await de1.connectionState.first, ConnectionState.connected);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStates(link), [0x02, 0x02]);
     });
   });
 }
@@ -683,8 +685,8 @@ void _cancelGroup(BleLinkPath path) {
     late UnifiedDe1Transport de1;
     Object? writeError;
 
-    Future<void> timeoutWrite() => de1
-        .write(Endpoint.requestedState, Uint8List.fromList([0x02]))
+    Future<void> timeoutWrite({int state = 0x02}) => de1
+        .write(Endpoint.requestedState, Uint8List.fromList([state]))
         .then<void>((_) {}, onError: (Object e) => writeError = e);
 
     int estimatorSubscribes() =>
@@ -755,12 +757,14 @@ void _cancelGroup(BleLinkPath path) {
     test('a cancelled estimator restore does not taint the new link', () async {
       final restore = link.subscribeGates[Endpoint.estimator.uuid] =
           Completer<void>();
-      final write = timeoutWrite();
+      final write = timeoutWrite(state: 0x00);
       await settle();
       expect(estimatorSubscribes(), 2);
 
       await de1.disconnect();
+      expect(requestedStates(link), isEmpty);
       await de1.connect();
+      expect(requestedStates(link), [0x02]);
       restore.complete();
       await write;
       await settle();
@@ -772,13 +776,13 @@ void _cancelGroup(BleLinkPath path) {
 
       expect(estimatorSubscribes(), 2);
       expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isFalse);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStates(link), [0x02, 0x02]);
       expect(link.linked, isTrue);
     });
 
     test('a later recovery does not restore the cancelled estimator', () async {
       final gate = link.connectGate = Completer<void>();
-      final write = timeoutWrite();
+      final write = timeoutWrite(state: 0x00);
       await settle();
       final disconnect = de1.disconnect();
       await settle();
@@ -786,15 +790,17 @@ void _cancelGroup(BleLinkPath path) {
       await disconnect;
       await write;
       await settle();
+      expect(requestedStates(link), isEmpty);
 
       await de1.connect();
+      expect(requestedStates(link), [0x02]);
       link.timeoutsLeft = 1;
       await timeoutWrite();
       await settle();
 
       expect(estimatorSubscribes(), 1);
       expect(link.subscribers.containsKey(Endpoint.estimator.uuid), isFalse);
-      expect(requestedStateWrites(link), 1);
+      expect(requestedStates(link), [0x02, 0x02]);
     });
   });
 }

@@ -159,7 +159,8 @@ void main() {
     }
 
     test('a DE1 sends no reg 66 read', () async {
-      final transport = StepShaperMachineTransport();
+      final transport = StepShaperMachineTransport()
+        ..curveShaperProbeFlags = 0x02;
       addTearDown(transport.dispose);
       transport.queueOnConnectResponses(v13Model: 1);
       final de1 = UnifiedDe1(

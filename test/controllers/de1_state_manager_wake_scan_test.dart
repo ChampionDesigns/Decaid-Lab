@@ -106,6 +106,9 @@ class _DisplayScale extends TestScale {
 }
 
 class _ControllerBleTransport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   _ControllerBleTransport({this.respondToVoltage = false});
 
   final bool respondToVoltage;

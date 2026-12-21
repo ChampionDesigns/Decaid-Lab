@@ -355,7 +355,7 @@ This behavior depends on DE1 firmware. See
 **Root cause (three mechanisms; each leaves the watch armed while no scan results arrive):**
 1. `SafeScanner`'s scan-frequency throttle (>5 starts/30s) silently swallows a start: the Dart call returns success while the real start is deferred via `handler.postDelayed`, and any `stopScan` in between cancels the deferral (`removeCallbacksAndMessages(null)`). Scan churn (bursts + watch pause/resume around machine reconnects) is the trigger.
 2. Android fails a scan after a successful start (`onScanFailed`). At the pinned fork revision (`7c8b6f86`) `SafeScanner` clears its scanning flag, the plugin forwards the failure through Pigeon, and Dart exposes it as `UniversalBle.scanFailureStream`. Decaid does not consume that stream, so nothing reacts to the failure itself; the watch learns of it from its next `isScanning()` probe.
-3. Android's scan timeout. `ScanManager.regularScanTimeout` moves an **unfiltered** scan that has run longer than `scan_timeout_millis` to `SCAN_MODE_OPPORTUNISTIC`: the scanner stays registered, the fork's `isScanning()` stays true, and results arrive only while some other app is scanning. A filtered scan is downgraded instead of silenced, but the fork applies only service-UUID and manufacturer-data filters at OS level (no name or address filter), so the watch scans unfiltered. The timeout counts from the app's scan start and a stop/start resets it. AOSP defaults are 30 minutes through Android 13 and 10 minutes from Android 14, and the value is a `DeviceConfig` flag (namespace `bluetooth`) that can differ per device.
+3. Android's scan timeout. `ScanManager.regularScanTimeout` moves an **unfiltered** scan that has run longer than `scan_timeout_millis` to `SCAN_MODE_OPPORTUNISTIC`: the scanner stays registered, the fork's `isScanning()` stays true, and results arrive only while some other app is scanning. A filtered scan is downgraded instead of silenced. The fork applies service-UUID, manufacturer-data and device-address filters at OS level, but not name filters (#1335). The watch therefore filters to the preferred scale's address when it has one, and otherwise scans unfiltered. The timeout counts from the app's scan start and a stop/start resets it. AOSP defaults are 30 minutes through Android 13 and 10 minutes from Android 14, and the value is a `DeviceConfig` flag (namespace `bluetooth`) that can differ per device.
 
 **Field evidence for mechanism 3 (2026-12-02, Teclast M50 Mini on Android 14, Bookoo Mini Scale, DE1):** on the two wakes where the scale stayed off for longer than 5 minutes, the `advertisements[*].lastSeen` values in `GET /api/v1/diagnostics/ble` stopped about 5 minutes after `Background device watch started` (4m57s and 5m00s), with the watch still reported active and nothing logged; the scale stayed disconnected for another 6 and 9 minutes until a manual burst sighted it within 150ms. On the three wakes in the same log where the scale was powered on inside 5 minutes, the watch connected it within seconds. The timeout mechanism is read from AOSP source, and the tablet's own setting matches the observed value: `adb shell device_config get bluetooth scan_timeout_millis` returned `300000`. With the fix on the same tablet the same day: the watch restarted every 4 minutes (30-50ms between stop and start), a scale powered on 5m32s after the wake was sighted and connected 2.5s later, and a second watch heard advertisements for its whole 9m20s with no gap over 1s.
 
@@ -363,11 +363,12 @@ This behavior depends on DE1 firmware. See
 - `_armWatchRefresh` stops and restarts the watch scan every 4 minutes, inside the shortest scan timeout observed. The original 25-minute interval assumed the 30-minute default; against the 10-minute default it leaves the watch deaf from minute 10 to minute 25 of every cycle on Android 14 and later.
 - `_armWatchLiveness` runs every 30s. It probes `UniversalBle.isScanning()`, which is false after a swallowed start and after `onScanFailed` (mechanisms 1 and 2), and it treats a scan that was hearing advertisements and then heard none for a whole probe interval as silenced (mechanism 3, wherever other BLE devices advertise in range). A scan that has heard nothing since it started is left alone: a quiet neighbourhood or a screen-off suspension is not evidence of death, and restarting on it would only churn the scanner. Probe errors fail open — an unprovable probe must not churn the session; ownership is re-checked after the await (a burst may have taken the session).
 
-**Coverage limit:** `isScanning()` reflects SafeScanner's *host-side bookkeeping*, not adapter truth. The bookkeeping is false for mechanisms 1 and 2, so the probe catches both within one interval. Mechanism 3 leaves it true, because Android reports nothing when it demotes a scan: the silence check catches it within two probe intervals where there is ambient traffic, and it is otherwise bounded by the 4-minute refresh. A device with a shorter scan timeout and no BLE neighbours is still deaf for part of each cycle. Not done here: consuming `UniversalBle.scanFailureStream` to react to a failed scan at once, and an OS-level device-address filter in the fork so the watch is never an unfiltered scan.
+**Coverage limit:** `isScanning()` reflects SafeScanner's *host-side bookkeeping*, not adapter truth. The bookkeeping is false for mechanisms 1 and 2, so the probe catches both within one interval. Mechanism 3 leaves it true, because Android reports nothing when it demotes a scan: the silence check catches it within two probe intervals where there is ambient traffic, and it is otherwise bounded by the 4-minute refresh. A device with a shorter scan timeout and no BLE neighbours is still deaf for part of each cycle. Not done here: consuming `UniversalBle.scanFailureStream` to react to a failed scan at once.
 
 **Field triage:** `ScaleWatch` logs sightings at INFO. `Background device watch started` with no `Preferred scale … sighted` → scan/screen problem (this footgun, or unfiltered-scan screen-off suspension). `sighted` with no connect → connect-path problem. To tell mechanism 3 apart, compare the `advertisements[*].lastSeen` values in `GET /api/v1/diagnostics/ble` with the watch start time: a cluster that ends a fixed interval after the start while `scan.nativeIsScanning` is true is the scan timeout, and `adb shell device_config get bluetooth scan_timeout_millis` reads that device's timeout directly. `Watch scan stopped hearing advertisements; restarting` (INFO) marks the silence guard firing; seeing it at a steady period means the device's scan timeout is shorter than the refresh interval.
 
 **Watch diagnostics (#1334, INFO):** these lines separate the causes behind a watch that never sights the scale.
+- `Watch scan filtered to preferred address <address>` or `Watch scan not address-filtered: <reason>` precedes each watch scan start (#1335). The address comes from the preferred scale ID: a Bluetooth address, or the address at the end of a plugin scale's `plugin:<plugin>:<driver>:<address>` ID. Any other ID (simulated, Wi-Fi, an Apple UUID) is not filtered and is never guessed at; the reason names it. An address filter replaces the watch's name prefix, because the fork moves a name-prefixed scan to its unfiltered software path. A sighting under the filter still goes through the normal plugin and native ownership arbitration. Changing the preferred scale while the watch is active restarts the scan on the new address. Burst scans are never address-filtered.
 - `Scale watch started: app=<state>, preferred=<id>, cached=<state>` follows each watch scan start. `app` is the Flutter lifecycle state, so `paused` or `hidden` means Android may be suppressing an unfiltered background scan. `cached` is the connection state of the discovery cache's device for the preferred ID, or `none`. A plugin-backed preference (`plugin:<pluginId>:<driverId>:<physicalId>`) is matched against the physical BLE ID that advertisements and the cache use, so `preferredHeard` and the ignore lines below cover plugin scales too; the ignore lines name the physical ID.
 - `Watch interval: advertisements=<n>, preferredHeard=<bool>` comes from the 30s liveness probe. It is logged for the first probe after each watch scan start and then only when whether anything was heard, or whether the preferred scale was heard, changes, so a long standby adds about one line per 4-minute refresh. Zero advertisements across intervals while backgrounded points at scan suppression; advertisements with `preferredHeard=false` mean the scan works but the scale is not advertising or not in range.
 - `Ignoring preferred device <id>: <reason>` is logged once per reason per watch scan start, when discovery drops an observation of the preferred scale. A cached state other than `disconnected` here means the cache, not the scan, blocks reconnection.
@@ -435,6 +436,10 @@ Dart `Future.timeout()` does not cancel the native BLE Future. When a queued ope
 
 A queue can produce only one wrapper timeout per faulted generation; followers are cancelled rather than dispatched. Therefore the old "three consecutive operation timeouts" policy is invalid under 2.2.1. The bounded unresolved-operation grace period is now the dead-link policy. Recovery tasks and asynchronous OS probes carry the transport connection generation so late completion from an old connection cannot clear a replacement queue or emit stale state.
 
+The `recovery` Future that a cancelled write carries settles only when the queue leaves the faulted state or a `disconnected` event arrives. It does not settle when the recovery disconnect fails and the queue stays faulted. An Idle or Sleep that the fault cancelled waits for that Future inside its 10 s stop deadline, so a failed teardown no longer makes the stop fail at about 2.3 s.
+
+After a BLE link loss, `UnifiedDe1Transport` sends Idle on reconnect only when a stop was lost. A stop (Idle or Sleep) that fails, or that is answered with an error before it is confirmed, marks the machine ID in `PendingStops` when the link was lost: the write found no connection, a link recovery or a queue fault started during the write, or one was still running when it failed. A stop that fails while the link stays up does not mark the machine. A confirmed stop, or a newer pump-start admitted by the app, clears it; the newest state write decides. On the in-app link recovery and on the next BLE `connect()`, a marked machine gets one Idle through `writeWithResponse` (the stop deadline applies, and the Idle is refused if the mark was cleared before dispatch). No Idle is sent while a stop is still in flight at the reconnect: that stop goes out after the reconnect, and its result decides the mark for the next reconnect. A machine reconnect makes a new `UnifiedDe1`, so `UniversalBleDiscoveryService` owns one `PendingStops` and passes it to every machine it creates. Without a lost stop, a reconnect sends no state, so a shot that the user started on the machine during the loss continues. Serial still sends Idle on every connect.
+
 `operationCancelled` means local queue recovery, never physical disconnect. It is benign Crashlytics noise. `deviceDisconnected` remains reserved for a confirmed or forced physical disconnect. The legacy `Exception('Queue Cancelled')` string sentinel is not part of the 2.2.1 path.
 
 ## Stale Disconnect vs Queued GATT Work
@@ -462,6 +467,45 @@ A host-bound BLE plugin device connects in two phases. `PluginProtocolDevice.pre
 The split exists because platform acquisition and recovery are transport policy: a slow Android connect, a BlueZ cache-refresh retry, or an MTU negotiation can legitimately outlive any budget a plugin timeout would pick, and killing them there reports a healthy recovery as a plugin failure. Raising the plugin timeout instead would only move the same ownership error and weaken the bound on a stalled plugin, so the phases stay separate. Cancellation or disposal in either phase must settle without publishing `connected` and must retire the physical session the attempt prepared, even when the logical session was already cleared.
 
 A plugin that creates a first-packet readiness promise must attach its own rejection handler when it creates it. Startup can fail before that promise is awaited, and a later disconnect or silence watchdog would otherwise reject an unobserved promise. The Bookoo reference plugin and `scripts/test_bookoo_readiness_rejection.mjs` show the pattern and its regression.
+
+## Plugin Peer Verification (#1407)
+
+Shared `ffff` is not positive machine evidence, despite also being the DE1
+advertisement identifier. `PluginBleRegistry` keeps recognised machine names
+(DE1, Bengle, nRF5x) and normalized `a000` native, but when an advertisement
+carries `ffff` only drivers with a matching name predicate are eligible; a
+service-only `ffff` matcher must not claim it. Normal conflict handling still
+applies among eligible drivers.
+
+`PluginBleSession.connect()` verifies the connected peer before granting GATT
+authority: the session stays `connecting` while the host calls
+`transport.discoverServices()` under its own bounded deadline, independent of
+`invocationTimeout`. Any normalized `a000`, malformed UUID, empty list, GAP/GATT
+(1800/1801)-only inventory, discovery error, timeout, link loss or revocation
+rejects the session. The verified list is stored per session and returned by
+the plugin's existing `discoverServices` call rather than calling the transport
+again, so plugin code cannot trigger a BlueZ maintenance reconnect after
+authority is granted. There is no cross-connection verdict cache.
+
+Rejected sessions retire without plugin connect or cleanup authority. Protocol
+cleanup authority is granted only when the exact session was handed off to the
+plugin connect handler; an abandoned verified session gets none. Direct
+adapter disposal aborts its exact prepared domain session through an internal
+binding callback instead of waiting for blocked native preparation, so disposal
+returns promptly while the physical claim stays held until confirmed teardown
+and queue drain. Pre-handoff sessions have no JavaScript session record or
+cleanup authority, so they emit no plugin terminal callback that could postpone
+the generation fence; an already-started native verification operation may
+settle, but stale verification cannot start further BlueZ recovery or grant
+authority. The physical
+claim keeps using the existing confirmed-teardown release, so a timeout alone
+never allows overlapping native and plugin access. Confirmed teardown
+invalidates the current connection generation before waiting for the lifecycle
+gate, so a pending Linux BlueZ service recovery cancels before its reconnect
+while the teardown still waits for the native disconnected confirmation and
+drained queue. `PluginBleSession` also independently rejects normalized `a000`
+at the GATT operation boundary for reads, writes, subscriptions and cleanup,
+without restricting the native transport.
 
 ## BLE Scanning
 

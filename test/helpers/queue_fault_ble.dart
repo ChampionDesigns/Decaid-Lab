@@ -292,6 +292,10 @@ final class QueueRoutedBleTransport extends FakeBleTransport {
       routeWrites ? ble.connectionState : super.connectionState;
 
   @override
+  Future<void> queueRecoverySettled() =>
+      routeWrites ? ble.queueRecoverySettled() : super.queueRecoverySettled();
+
+  @override
   Future<void> write(
     String serviceUUID,
     String characteristicUUID,

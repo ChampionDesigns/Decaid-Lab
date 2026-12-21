@@ -11,6 +11,9 @@ import 'package:reaprime/src/services/device_factory.dart';
 
 class _FakeBleTransport extends BLETransport {
   @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
+  @override
   String get id => 'fake-ble';
 
   @override

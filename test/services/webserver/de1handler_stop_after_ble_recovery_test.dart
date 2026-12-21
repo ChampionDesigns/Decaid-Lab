@@ -116,14 +116,14 @@ void main() {
     return (channel, frames, errorFrame.future);
   }
 
-  void sendRawIdle(IOWebSocketChannel channel) {
+  void sendRawIdle(IOWebSocketChannel channel, {int state = 0x02}) {
     channel.sink.add(
       jsonEncode(
         De1RawMessage(
           type: De1RawMessageType.request,
           operation: De1RawOperationType.write,
           characteristicUUID: Endpoint.requestedState.uuid,
-          payload: '02',
+          payload: state.toRadixString(16).padLeft(2, '0'),
         ).toJson(),
       ),
     );
@@ -174,56 +174,66 @@ void main() {
     });
   });
 
-  test('REST: PUT state/idle cancelled on the GATT error path answers an '
-      'error by the deadline when the link recovery stalls', () async {
-    await start();
-    final stall = transport.disconnectHold = Completer<void>();
-    addTearDown(() {
-      if (!stall.isCompleted) stall.complete();
+  for (final stop in [MachineState.idle, MachineState.sleeping]) {
+    test('REST: PUT state/${stop.name} cancelled on the GATT error path '
+        'answers an error by the deadline when the link recovery stalls, is '
+        'not sent later, and the reconnect sends one idle for the lost '
+        'stop', () async {
+      await start();
+      final stall = transport.disconnectHold = Completer<void>();
+      addTearDown(() {
+        if (!stall.isCompleted) stall.complete();
+      });
+      late Future<HttpClientResponse> stopped;
+      await gattErrorWithIdleBehindFiller(
+        () => stopped = put('/api/v1/machine/state/${stop.name}'),
+      );
+
+      final (response, elapsed) = await time.settled(
+        stopped,
+        within: _stopDeadline + _margin,
+      );
+
+      expect(elapsed, lessThan(_stopDeadline + _margin));
+      response as HttpClientResponse;
+      expect(response.statusCode, 500);
+      expect((await body(response))['error'], contains('operationCancelled'));
+      expect(platform.requestedStates, [_espresso]);
+      stall.complete();
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_espresso, _idle]);
     });
-    late Future<HttpClientResponse> stopped;
-    await gattErrorWithIdleBehindFiller(
-      () => stopped = put('/api/v1/machine/state/idle'),
-    );
 
-    final (response, elapsed) = await time.settled(
-      stopped,
-      within: _stopDeadline + _margin,
-    );
+    test('raw WebSocket: a ${stop.name} cancelled on the GATT error path gets '
+        'an error frame by the deadline when the link recovery stalls, is not '
+        'sent later, and the reconnect sends one idle for the lost '
+        'stop', () async {
+      await start();
+      final stall = transport.disconnectHold = Completer<void>();
+      addTearDown(() {
+        if (!stall.isCompleted) stall.complete();
+      });
+      final (channel, frames, errorFrame) = await rawSocket();
+      await gattErrorWithIdleBehindFiller(
+        () => sendRawIdle(channel, state: _code(stop)),
+      );
 
-    expect(elapsed, lessThan(_stopDeadline + _margin));
-    response as HttpClientResponse;
-    expect(response.statusCode, 500);
-    expect((await body(response))['error'], contains('operationCancelled'));
-    stall.complete();
-    await time.elapse(const Duration(milliseconds: 300));
-    expect(platform.requestedStates, [_espresso]);
-  });
+      final (_, elapsed) = await time.settled(
+        errorFrame,
+        within: _stopDeadline + _margin,
+      );
 
-  test('raw WebSocket: an idle cancelled on the GATT error path gets an '
-      'error frame by the deadline when the link recovery stalls', () async {
-    await start();
-    final stall = transport.disconnectHold = Completer<void>();
-    addTearDown(() {
-      if (!stall.isCompleted) stall.complete();
+      expect(elapsed, lessThan(_stopDeadline + _margin));
+      expect(
+        frames.where((f) => f.containsKey('error')).single['error'],
+        contains('operationCancelled'),
+      );
+      expect(platform.requestedStates, [_espresso]);
+      stall.complete();
+      await time.elapse(const Duration(milliseconds: 300));
+      expect(platform.requestedStates, [_espresso, _idle]);
     });
-    final (channel, frames, errorFrame) = await rawSocket();
-    await gattErrorWithIdleBehindFiller(() => sendRawIdle(channel));
-
-    final (_, elapsed) = await time.settled(
-      errorFrame,
-      within: _stopDeadline + _margin,
-    );
-
-    expect(elapsed, lessThan(_stopDeadline + _margin));
-    expect(
-      frames.where((f) => f.containsKey('error')).single['error'],
-      contains('operationCancelled'),
-    );
-    stall.complete();
-    await time.elapse(const Duration(milliseconds: 300));
-    expect(platform.requestedStates, [_espresso]);
-  });
+  }
 
   group('a stop whose own write times out while the link recovery is '
       'slow', () {

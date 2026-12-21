@@ -235,6 +235,14 @@ profile without the block. The upload never refuses a profile because of the blo
 header write clears all slots, so a profile without the block runs the
 machine's own settings.
 
+Before the header write of a profile with the block, Decaid reads reg 66 byte
+3 (MMR `NativeShapeLatched`). Bit 1 set: Decaid writes the block. Bit 1 clear,
+or the unknown-address reply (Len 4, zeros): the steps upload without slots
+21-24 and Decaid logs one warning. No reply in 1 s, or a malformed reply: the
+upload fails before any write, as for a profile with `PumpShaping`. The
+workflow sync then tries the upload again and shows the skin one warning;
+`POST /api/v1/machine/profile` answers 500.
+
 A shot records what the machine reported that it ran in
 `workflow.machine.stepShaper` (see `doc/Api.md`, Shots). A record from an older
 version has the report under `nativeShaping`; Decaid reads that key when
@@ -243,11 +251,14 @@ machine's Step Shaper report (MMR `NativeShapeLatched`, 32 bytes) after the
 machine enters espresso. Bytes 4-31 hold the latched version 2 block. A block
 with another version gives a report with no settings. The read takes bytes 0-15 and 16-31, then bytes 0-15
 again; the latch count (byte 2) of the first and the last read must agree, or
-the read starts again (at most three passes). Each read waits 1 s for a reply.
+the read starts again (at most three passes). Each read waits at most 1 s
+for MMR admission, then 1 s for a reply.
 When a read gets no reply in that time (firmware without the report), Decaid
 logs that reg 66 did not answer and makes no more reg 66 reads until the next
 connect: no shot read, no read after an upload. A short reply, an error or a
-latch count that changed on each pass does not stop the reads. Decaid keeps a
+latch count that changed on each pass does not stop the reads. A read that
+times out before Decaid sends it (it waits for MMR admission, or its deadline
+ends before dispatch) fails, but does not stop the reads. Decaid keeps a
 report only when its latch count differs from the count of the last read before the shot. It
 forgets that count at each connect, then reads bytes 0-15 once after the
 connect sequence, and again after each profile upload. A shot that starts
@@ -777,6 +788,28 @@ maintenance workaround) are uploaded through a private maintenance path that is
 exempt and keeps its pre-existing wire frames. The exemption follows that
 internal upload path, not a profile title or beverage type: a user profile
 named `onestep_cold` is defaulted.
+
+#### Pump shaping slots on Bengle
+
+A non-null in-memory `PumpShaping` is written as four extra slot frames after
+every step and limiter extension frame and before the tail frame. Slots use
+frame indices 21-24, so a shaped upload to a capable Bengle requires 1 to 20
+steps; shaped uploads outside that range abort before the header.
+
+Before the header frame, a shaped Bengle upload probes CurveShaper v2 support.
+If the machine does not advertise support (older firmware replies with zeros),
+the profile uploads unchanged without slot frames and the omission is logged.
+If the probe fails or returns a malformed response, the upload aborts before
+the header so no speculative slots are sent. The probe timeout starts when the
+probe gets MMR admission and covers the write and the reply, so a stalled
+write fails the probe and the next upload goes ahead. The probe waits at most
+3 seconds for MMR admission; when it gets no admission, the upload fails
+before any write.
+
+An ordinary profile upload with a valid header clears all pump shaping slots;
+clearing a shape means uploading a profile with no `PumpShaping`. `PumpShaping`
+is strictly in-memory and is not part of profile JSON, the REST or WebSocket
+API, or stored profile records.
 
 ### Profile Synchronization with Hardware
 

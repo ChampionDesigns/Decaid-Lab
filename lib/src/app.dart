@@ -53,6 +53,7 @@ import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/plugins/plugin_loader_service.dart';
 import 'package:reaprime/src/plugins/plugin_source_service.dart';
+import 'package:reaprime/src/notifications/account_migration_notifications.dart';
 import 'package:reaprime/src/notifications/notification_actions.dart';
 import 'package:reaprime/src/notifications/update_notifications.dart';
 import 'package:reaprime/src/services/android_updater.dart';
@@ -342,6 +343,7 @@ class _MyAppState extends State<MyApp> {
   Timer? _restartTimer;
   late final OnboardingController _onboardingController;
   late final NotificationActions _notificationActions;
+  AccountMigrationNotifications? _accountMigrationNotifications;
   UpdateNotifications? _updateNotifications;
 
   bool _degradedAndroid = false;
@@ -365,6 +367,12 @@ class _MyAppState extends State<MyApp> {
       onOpenAccount: () => NavigationService.navigatorKey.currentState
           ?.pushNamed(AccountPage.routeName),
     );
+    if (widget.decentAccountService case final account?) {
+      _accountMigrationNotifications = AccountMigrationNotifications(
+        center: widget.pluginLoaderService.pluginManager.notifications,
+        account: account,
+      );
+    }
     if (widget.updateCheckService case final service?) {
       _updateNotifications = UpdateNotifications(
         center: widget.pluginLoaderService.pluginManager.notifications,
@@ -495,6 +503,7 @@ class _MyAppState extends State<MyApp> {
     _onboardingController.dispose();
     _restartTimer?.cancel();
     _notificationActions.dispose();
+    unawaited(_accountMigrationNotifications?.dispose());
     unawaited(_updateNotifications?.dispose());
     super.dispose();
   }
@@ -727,6 +736,7 @@ class _MyAppState extends State<MyApp> {
                     case AdvancedPage.routeName:
                       return AdvancedPage(
                         controller: widget.settingsController,
+                        pluginManager: widget.pluginLoaderService.pluginManager,
                         credentials: widget.credentials,
                         firmwareReleaseCheck: widget.firmwareReleaseCheck,
                       );

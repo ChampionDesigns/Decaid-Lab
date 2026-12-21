@@ -6,6 +6,7 @@ import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/blackcoffee/blackcoffee_scale.dart';
 import 'package:reaprime/src/models/device/impl/bookoo/miniscale.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale.dart';
 import 'package:reaprime/src/models/device/impl/decent_temp/temperature.dart';
 import 'package:reaprime/src/models/device/impl/difluid/difluid_r2_sensor.dart';
@@ -20,6 +21,9 @@ import 'package:reaprime/src/models/device/transport/ble_transport.dart';
 import 'package:reaprime/src/models/device/impl/weighmaster/weighmaster_scale.dart';
 
 class DeviceMatcher {
+  static bool _matchesDifluidScaleName(String nameLower) =>
+      nameLower.contains('difluid') || nameLower.startsWith('microbalance');
+
   static List<String> serviceUuidsFor(DeviceType type) => switch (type) {
     DeviceType.scale => [
       DecentScale.serviceIdentifier.long,
@@ -95,7 +99,9 @@ class DeviceMatcher {
     if (nameLower.contains('hiroia') || nameLower.contains('jimmy')) {
       return DeviceImplementation.hiroiaScale;
     }
-    if (nameLower.contains('difluid')) return DeviceImplementation.difluidScale;
+    if (_matchesDifluidScaleName(nameLower)) {
+      return DeviceImplementation.difluidScale;
+    }
     if (nameLower.contains('atomheart') || nameLower.contains('eclair')) {
       return DeviceImplementation.atomheartScale;
     }
@@ -112,6 +118,7 @@ class DeviceMatcher {
   static Future<Device?> match({
     required BLETransport transport,
     required String advertisedName,
+    PendingStops? pendingStops,
   }) async {
     final name = advertisedName;
     final nameLower = name.toLowerCase();
@@ -122,10 +129,10 @@ class DeviceMatcher {
     }
 
     if (name == 'DE1' || nameLower == 'nrf5x' || nameLower.startsWith('de1')) {
-      return UnifiedDe1(transport: transport);
+      return UnifiedDe1(transport: transport, pendingStops: pendingStops);
     }
     if (name == 'Bengle' || nameLower.startsWith("bengle")) {
-      return Bengle(transport: transport);
+      return Bengle(transport: transport, pendingStops: pendingStops);
     }
 
     if (nameLower.startsWith('felicita')) {
@@ -164,7 +171,7 @@ class DeviceMatcher {
     if (nameLower.contains('hiroia') || nameLower.contains('jimmy')) {
       return HiroiaScale(transport: transport);
     }
-    if (nameLower.contains('difluid')) {
+    if (_matchesDifluidScaleName(nameLower)) {
       return DifluidScale(transport: transport);
     }
     if (nameLower.contains('atomheart') || nameLower.contains('eclair')) {

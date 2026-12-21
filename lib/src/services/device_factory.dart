@@ -5,6 +5,7 @@ import 'package:reaprime/src/models/device/impl/atomheart/atomheart_scale.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/blackcoffee/blackcoffee_scale.dart';
 import 'package:reaprime/src/models/device/impl/bookoo/miniscale.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale_serial.dart';
@@ -29,11 +30,18 @@ class DeviceFactory {
 
   static Device? createBle(
     DeviceImplementation implementation,
-    BLETransport transport,
-  ) {
+    BLETransport transport, {
+    PendingStops? pendingStops,
+  }) {
     return switch (implementation) {
-      DeviceImplementation.unifiedDe1 => UnifiedDe1(transport: transport),
-      DeviceImplementation.bengle => Bengle(transport: transport),
+      DeviceImplementation.unifiedDe1 => UnifiedDe1(
+        transport: transport,
+        pendingStops: pendingStops,
+      ),
+      DeviceImplementation.bengle => Bengle(
+        transport: transport,
+        pendingStops: pendingStops,
+      ),
       DeviceImplementation.decentScale => DecentScale(transport: transport),
       DeviceImplementation.skale2 => Skale2Scale(transport: transport),
       DeviceImplementation.acaiaScale => AcaiaScale(transport: transport),

@@ -18,6 +18,9 @@ typedef _WriteRecord = ({
 });
 
 class _FakeR2Transport extends BLETransport {
+  @override
+  Future<void> queueRecoverySettled() => Future<void>.value();
+
   final BehaviorSubject<ConnectionState> _states = BehaviorSubject.seeded(
     ConnectionState.discovered,
   );
