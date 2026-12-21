@@ -433,6 +433,52 @@ final class _FirmwareHeldBengle extends Bengle {
   }
 }
 
+bool _matchesSchema(Object? value, YamlMap schema, YamlMap schemas) {
+  final ref = schema[r'$ref'];
+  if (ref is String &&
+      !_matchesSchema(
+        value,
+        schemas[ref.split('/').last] as YamlMap,
+        schemas,
+      )) {
+    return false;
+  }
+  final type = schema['type'];
+  if (type == 'object' && value is! Map) return false;
+  if (type == 'string' && value is! String) return false;
+  final allowed = schema['enum'];
+  if (allowed is YamlList && !allowed.contains(value)) return false;
+  final pattern = schema['pattern'];
+  if (pattern is String &&
+      (value is! String || !RegExp(pattern).hasMatch(value))) {
+    return false;
+  }
+  final oneOf = schema['oneOf'];
+  if (oneOf is YamlList &&
+      _matchingBranches(value, oneOf, schemas).length != 1) {
+    return false;
+  }
+  if (value is! Map) return true;
+  final required = schema['required'];
+  if (required is YamlList && !required.every(value.containsKey)) return false;
+  final properties = schema['properties'];
+  if (properties is! YamlMap) return true;
+  return properties.entries.every(
+    (entry) =>
+        !value.containsKey(entry.key) ||
+        _matchesSchema(value[entry.key], entry.value as YamlMap, schemas),
+  );
+}
+
+List<Object?> _matchingBranches(
+  Object? value,
+  YamlList branches,
+  YamlMap schemas,
+) => [
+  for (final branch in branches)
+    if (_matchesSchema(value, branch as YamlMap, schemas)) branch[r'$ref'],
+];
+
 final class _ScriptedTicket implements PistonPurgeStartTicket {
   _ScriptedTicket(this._device);
 
@@ -1462,6 +1508,67 @@ void main() {
       expect(idle.status, 200);
       expect(_requestedStateBytes(h.transport), [0x17, 0x02]);
     });
+  });
+
+  test('every 409 body of the state and purge routes matches exactly one '
+      'branch of its schema', () async {
+    final spec = loadYaml(File('assets/api/rest_v1.yml').readAsStringSync());
+    final schemas = spec['components']['schemas'] as YamlMap;
+    YamlMap conflictSchema(String path, String method) =>
+        spec['paths'][path][method]['responses']['409']['content']['application/json']['schema']
+            as YamlMap;
+    final routes = {
+      'PUT': conflictSchema('/api/v1/machine/state/{newState}', 'put'),
+      'POST': conflictSchema('/api/v1/machine/pistonPurge', 'post'),
+    };
+    final bodies = <String, Object?>{};
+
+    final h = await _openScripted();
+    for (final entry in <String, Object>{
+      'not idle': const PistonPurgeStateConflictException(),
+      'pending': const PistonPurgeStartPendingException(),
+      'cancelled': const PistonPurgeStartCancelledException(),
+      'superseded': const MachineStateRequestSupersededException(
+        MachineState.pistonPurge,
+      ),
+    }.entries) {
+      h.device.dispatchError = entry.value;
+      for (final route in [
+        ('PUT', 'state/pistonPurge'),
+        ('POST', 'pistonPurge'),
+      ]) {
+        final response = await _sendDirect(h.handler, route.$1, route.$2);
+        expect(response.status, 409, reason: '${route.$1} ${entry.key}');
+        bodies['${route.$1} ${entry.key}'] = jsonDecode(response.text);
+      }
+    }
+    h.device.dispatchError = null;
+
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final active = h.controller.runDeviceWrite((_) async {
+      entered.complete();
+      await release.future;
+    });
+    await entered.future.timeout(_requestLimit);
+    final espresso = _sendDirect(h.handler, 'PUT', 'state/espresso');
+    await pumpEventQueue();
+    expect((await _sendDirect(h.handler, 'PUT', 'state/idle')).status, 200);
+    release.complete();
+    await active;
+    final superseded = await espresso;
+    expect(superseded.status, 409);
+    bodies['PUT superseded espresso'] = jsonDecode(superseded.text);
+
+    for (final entry in bodies.entries) {
+      final schema = routes[entry.key.split(' ').first]!;
+      expect(
+        _matchingBranches(entry.value, schema['oneOf'] as YamlList, schemas),
+        hasLength(1),
+        reason: '${entry.key}: ${entry.value}',
+      );
+      expect(_matchesSchema(entry.value, schema, schemas), isTrue);
+    }
   });
 
   test('no rest_v1.yml schema uses a type list or the null type', () {

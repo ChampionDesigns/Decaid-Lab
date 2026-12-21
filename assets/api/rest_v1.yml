@@ -8837,6 +8837,13 @@ components:
       properties:
         error:
           type: string
+          description: >-
+            The name of the refusal, then its text. The machine is not idle,
+            a start is pending, or the start was cancelled.
+          pattern: "^PistonPurge(StateConflict|StartPending|StartCancelled)Exception: "
+          example: >-
+            PistonPurgeStartCancelledException: the pistonPurge start was
+            superseded before dispatch
     MachineCapabilities:
       type: object
       required: [capabilities]
