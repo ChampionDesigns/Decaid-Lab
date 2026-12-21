@@ -141,7 +141,9 @@ channels:
       A raw write of idle (0x02) or sleep (0x00) to the requested-state
       characteristic acts as a stop: state requests that still wait in the
       machine write queue are dropped and never sent, and their REST callers
-      get 409 "Machine write was superseded". A raw write whose payload is not
+      get 409 "Machine write was superseded". When the stop is admitted, a
+      Piston Purge start that waits in the queue is also dropped, and its REST
+      caller gets 409 with PistonPurgeStartCancelledException. A raw write whose payload is not
       whole hex bytes is not sent and drops nothing. A raw write of a state that starts the
       pump is not sent, and gets no write receipt, when an idle (0x02) or
       sleep (0x00) request, raw or REST, was made after it and before it went

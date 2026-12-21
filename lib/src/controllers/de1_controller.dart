@@ -1031,12 +1031,10 @@ class De1Controller {
 
   Future<void> sendRawMessage(De1RawMessage message) async {
     final device = connectedDe1();
-    if (message.requestsStop) {
-      _supersedeQueuedStateRequests();
-      _cancelPendingPistonPurgeStart();
-    }
+    if (message.requestsStop) _supersedeQueuedStateRequests();
     final admission = _admission;
     if (admission == null) {
+      if (message.requestsStop) _cancelPendingPistonPurgeStart();
       await device.sendRawMessage(message);
       return;
     }
@@ -1045,6 +1043,7 @@ class De1Controller {
     );
     final lease = result.value;
     if (lease == null) throw DeviceOperationAdmissionException(result.code!);
+    if (message.requestsStop) _cancelPendingPistonPurgeStart();
     await admission.trackBackend(
       lease,
       Future.sync(() => device.sendRawMessage(message)),

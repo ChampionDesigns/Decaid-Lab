@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
@@ -160,6 +161,48 @@ void main() {
       ], reason: 'CONTROLLER_FRESH_START_AFTER_QUEUED_CANCEL');
     },
   );
+
+  test('CONTROLLER_RAW_IDLE_CANCELS_QUEUED_START_AFTER_ADMISSION', () async {
+    final h = await _openHarness(admission: DeviceOperationAdmission());
+    final release = Completer<void>();
+    final started = Completer<void>();
+    final ordinary = h.controller.runDeviceWrite((_) async {
+      started.complete();
+      await release.future;
+    });
+    await started.future;
+    h.transport.writes.clear();
+
+    final start = h.controller.requestMachineState(MachineState.pistonPurge);
+    expect(h.controller.pendingDeviceWriteCount, 1);
+    final startResult = expectLater(
+      start.timeout(const Duration(milliseconds: 500)),
+      throwsA(isA<PistonPurgeStartCancelledException>()),
+      reason: 'CONTROLLER_RAW_IDLE_CANCELS_QUEUED_START',
+    );
+
+    await h.controller.sendRawMessage(
+      De1RawMessage(
+        type: De1RawMessageType.request,
+        operation: De1RawOperationType.write,
+        characteristicUUID: Endpoint.requestedState.uuid,
+        payload: '02',
+      ),
+    );
+    expect(
+      h.controller.pendingDeviceWriteCount,
+      0,
+      reason: 'CONTROLLER_RAW_IDLE_REMOVES_QUEUED_START',
+    );
+    await startResult;
+
+    release.complete();
+    await ordinary;
+    await pumpEventQueue();
+    expect(_requestedStateBytes(h.transport), [
+      0x02,
+    ], reason: 'CONTROLLER_RAW_IDLE_ZERO_0x17_AFTER_RELEASE');
+  });
 
   test('CONTROLLER_IDLE_CANCELS_START_WAITING_IN_TRANSPORT', () async {
     final h = await _openHarness();
