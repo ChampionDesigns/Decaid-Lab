@@ -590,6 +590,8 @@ class UnifiedDe1
   bool _stepShaperUnanswered = false;
   int? _lastStateByteSeen;
   StreamSubscription<ByteData>? _stepShaperStateSubscription;
+  StreamSubscription<ByteData>? _machineStateLogSubscription;
+  int? _lastLoggedStateWord;
 
   @override
   StepShaperReport? get lastStepShaperReport => _stepShaperReport;
@@ -640,6 +642,7 @@ class UnifiedDe1
     _forgetFlowEstimation();
     try {
       await _transport.connect();
+      _watchMachineStateForLog();
       _watchShotStateForStepShaper();
 
       _currentProfile = null;
@@ -748,10 +751,38 @@ class UnifiedDe1
   int get appFeatureFlagWord => appFeatureFlagUserNotPresent;
 
   Future<void> onDisconnect() async {
+    _stopMachineStateLog();
     _stopStepShaperWatch();
     _sessionOwner = null;
     _managedFirmwareSessionToken = null;
     _forgetFlowEstimation();
+  }
+
+  void _watchMachineStateForLog() {
+    _stopMachineStateLog();
+    _machineStateLogSubscription = _transport.state.listen(
+      _logMachineStateChange,
+      onError: (Object _) {},
+    );
+  }
+
+  void _stopMachineStateLog() {
+    _machineStateLogSubscription?.cancel();
+    _machineStateLogSubscription = null;
+    _lastLoggedStateWord = null;
+  }
+
+  void _logMachineStateChange(ByteData data) {
+    final rawState = data.getUint8(0);
+    final rawSubstate = data.getUint8(1);
+    final stateWord = (rawState << 8) | rawSubstate;
+    if (stateWord == _lastLoggedStateWord) return;
+    _lastLoggedStateWord = stateWord;
+    final state = De1StateEnum.fromHexValue(rawState);
+    _log.info(
+      'Machine state: ${mapDe1ToMachineState(state).name} / '
+      '${mapDe1StateSubstate(state, rawSubstate).name} ($rawSubstate)',
+    );
   }
 
   final StreamController<De1RawMessage> _rawMessageController =
