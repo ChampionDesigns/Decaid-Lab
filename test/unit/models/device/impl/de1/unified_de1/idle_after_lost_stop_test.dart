@@ -24,6 +24,7 @@ Future<Object?> _outcome(Future<void> request) =>
 
 final class _LossyBleTransport extends FakeBleTransport {
   bool timeOutNextMmrWrite = false;
+  bool failNextStateWrite = false;
   Completer<void>? disconnectHold;
   Completer<void> linkDown = Completer<void>();
 
@@ -49,6 +50,11 @@ final class _LossyBleTransport extends FakeBleTransport {
       withResponse: withResponse,
       timeout: timeout,
     );
+    if (characteristicUUID == Endpoint.requestedState.uuid &&
+        failNextStateWrite) {
+      failNextStateWrite = false;
+      throw StateError('GATT write rejected');
+    }
     if (characteristicUUID == Endpoint.writeToMMR.uuid && timeOutNextMmrWrite) {
       timeOutNextMmrWrite = false;
       throw BleTimeoutException('MMR write');
@@ -147,6 +153,21 @@ void main() {
         isA<DeviceNotConnectedException>(),
       );
 
+      await reconnect(hold);
+
+      expect(transport.requestedStates, isEmpty);
+    });
+
+    test('sends no state after the reconnect when the stop failed while the '
+        'link was up', () async {
+      transport.failNextStateWrite = true;
+      expect(
+        await _outcome(de1.requestState(MachineState.idle)),
+        isA<StateError>(),
+      );
+      transport.writes.clear();
+
+      final hold = await loseLink();
       await reconnect(hold);
 
       expect(transport.requestedStates, isEmpty);

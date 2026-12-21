@@ -155,6 +155,7 @@ class UnifiedDe1Transport {
   int _appConnects = 0;
   final StopEpoch _stopEpoch = StopEpoch();
   int _newestPendingStopDecision = 0;
+  int _linkLosses = 0;
   final Set<Future<void>> _stopWritesInFlight = {};
   Future<bool>? _recovery;
   Future<void>? _queueRecoveryAfterCancellation;
@@ -298,6 +299,7 @@ class UnifiedDe1Transport {
     _cacheCleared = false;
     await _connectionStateSubscription?.cancel();
     _connectionStateSubscription = _transport.connectionState.listen((state) {
+      if (state == device.ConnectionState.disconnected) _linkLosses++;
       if (state == device.ConnectionState.disconnected && !_recovering) {
         _serialResponses.failAll(
           StateError(
@@ -1274,10 +1276,11 @@ class UnifiedDe1Transport {
 
   Future<void> _trackStop(StateWriteTicket ticket, Future<void> write) {
     if (!ticket.stop || transportType != TransportType.ble) return write;
+    final lossesAtDispatch = _linkLosses;
     final tracked = write.then(
       (_) => _decidePendingStop(ticket, pending: false),
       onError: (Object error, StackTrace trace) {
-        if (error is! De1WriteSupersededException) {
+        if (_stopLostWithLink(error, lossesAtDispatch)) {
           _decidePendingStop(ticket, pending: true);
         }
         Error.throwWithStackTrace(error, trace);
@@ -1285,6 +1288,14 @@ class UnifiedDe1Transport {
     );
     _holdStopInFlight(tracked);
     return tracked;
+  }
+
+  bool _stopLostWithLink(Object error, int lossesAtDispatch) {
+    if (error is De1WriteSupersededException) return false;
+    return error is DeviceNotConnectedException ||
+        _linkLosses != lossesAtDispatch ||
+        _recovery != null ||
+        _queueRecoveryAfterCancellation != null;
   }
 
   void _holdStopInFlight(Future<void> work) {
@@ -1834,6 +1845,7 @@ class UnifiedDe1Transport {
   }
 
   void _noteQueueRecovery(BleOperationCancelledException error) {
+    _linkLosses++;
     if (error.linkRecoveryRequired) return;
     late final Future<void> recovery;
     recovery = error.recovery
@@ -1876,6 +1888,7 @@ class UnifiedDe1Transport {
 
   Future<bool> _recoverBleLink() async {
     _log.warning('BLE write timed out, attempting reconnect');
+    _linkLosses++;
     final generation = _linkGeneration;
     final appConnects = _appConnects;
     _recovering = true;
