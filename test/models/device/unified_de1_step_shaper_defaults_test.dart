@@ -464,6 +464,64 @@ void main() {
       );
     });
 
+    test('after a probe with no reply, the same profile again probes and '
+        'writes slots 21-24 when the probe answers', () async {
+      final (bengle, transport) = await _connectBengle();
+      final profile = _shapedProfile();
+
+      await bengle.setProfile(profile);
+      expect(_slotWrites(transport), isEmpty);
+
+      transport
+        ..probeFlags = 0x02
+        ..writes.clear();
+      await bengle.setProfile(profile);
+
+      expect(transport.probeReads, hasLength(1));
+      expect(_slotWrites(transport), _blockSlots);
+    });
+
+    test('after a malformed probe reply, the same profile again probes and '
+        'writes slots 21-24 when the probe answers', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport.answerProbeMalformed = true;
+      final profile = _shapedProfile();
+
+      await bengle.setProfile(profile);
+      expect(_slotWrites(transport), isEmpty);
+
+      transport
+        ..answerProbeMalformed = false
+        ..probeFlags = 0x02
+        ..writes.clear();
+      await bengle.setProfile(profile);
+
+      expect(transport.probeReads, hasLength(1));
+      expect(_slotWrites(transport), _blockSlots);
+    });
+
+    test('after a probe with a clear version 2 bit, the same profile again '
+        'sends nothing', () async {
+      final (bengle, transport) = await _connectBengle();
+      transport.probeFlags = 0x00;
+      final profile = _shapedProfile();
+
+      await bengle.setProfile(profile);
+      expect(_slotWrites(transport), isEmpty);
+
+      transport
+        ..probeFlags = 0x02
+        ..writes.clear();
+      await bengle.setProfile(profile);
+
+      expect(transport.probeReads, isEmpty);
+      expect(_frames(transport), isEmpty);
+      expect(
+        warnings.where((r) => r.message.contains('Step Shaper')),
+        hasLength(1),
+      );
+    });
+
     test('a profile with no block sends no probe', () async {
       final (bengle, transport) = await _connectBengle();
 
