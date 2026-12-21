@@ -628,7 +628,9 @@ paths:
         "409":
           description: >-
             Nothing is sent to the machine. For `pistonPurge`: the machine is
-            not idle, a start is pending, or the start was cancelled. For other
+            not idle, a start is pending, or the start was cancelled because an
+            `idle` or `sleep` request or the end of a firmware update came
+            while it still waited in the machine write queue. For other
             states: an `idle` request arrived while this request still waited
             in the machine write queue. An `idle` or `sleep` request is sent at once
             and drops every state request that waits in the queue. A firmware
