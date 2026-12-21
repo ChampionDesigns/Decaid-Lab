@@ -98,6 +98,7 @@ void main() {
 
     Future<void> reconnect(Completer<void> hold) async {
       transport.disconnectHold = null;
+      transport.queueOnConnectResponses();
       hold.complete();
       await settle();
     }
