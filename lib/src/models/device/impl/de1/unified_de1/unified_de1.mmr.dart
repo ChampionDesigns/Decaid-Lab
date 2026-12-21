@@ -36,6 +36,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
     Duration? retrySettle,
     bool strictResponse = false,
     _MmrReadBound bound = _MmrReadBound.none,
+    Duration? admissionCeiling,
     bool retryOnTimeout = true,
     void Function()? beforeDispatch,
     bool Function()? shouldRetryAfterRecovery,
@@ -61,7 +62,9 @@ extension UnifiedDe1MMR on UnifiedDe1 {
     }
     return _firmwareMmrGate.runMmrBounded<List<int>>(
       timeout: explicitTimeout,
-      boundAdmission: strictResponse || bound == _MmrReadBound.fromRequest,
+      admissionTimeout: !strictResponse && bound == _MmrReadBound.afterAdmission
+          ? admissionCeiling ?? explicitTimeout
+          : null,
       timeoutError: () => MmrTimeoutException(logLabel, explicitTimeout),
       operation: (deadline) => _mmrReadRawPermitted(
         address,
@@ -116,6 +119,9 @@ extension UnifiedDe1MMR on UnifiedDe1 {
       var deadlineElapsed = false;
       var dispatchIngressSeq = -1;
       final guardedDispatch = strictResponse || deadline != null;
+      final guard =
+          guardedDispatch &&
+          (strictResponse || _transport.supportsGuardedDispatch);
       Completer<List<int>>? responseCompleter;
       Completer<void>? deadlineCompleter;
       StreamSubscription<(int, ByteData)>? strictSubscription;
@@ -148,6 +154,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
             .map((d) => d.buffer.asUint8List().toList())
             .firstWhere(
               (element) =>
+                  (!guard || dispatched) &&
                   buffer[1] == element[1] &&
                   buffer[2] == element[2] &&
                   buffer[3] == element[3],
@@ -158,7 +165,6 @@ extension UnifiedDe1MMR on UnifiedDe1 {
 
       try {
         if (guardedDispatch) {
-          final guard = strictResponse || _transport.supportsGuardedDispatch;
           final writeFuture = _transport.writeWithResponse(
             Endpoint.readFromMMR,
             Uint8List.fromList(buffer),

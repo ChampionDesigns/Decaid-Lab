@@ -799,7 +799,9 @@ the profile uploads unchanged without slot frames and the omission is logged.
 If the probe fails or returns a malformed response, the upload aborts before
 the header so no speculative slots are sent. The probe timeout starts when the
 probe gets MMR admission and covers the write and the reply, so a stalled
-write fails the probe and the next upload goes ahead.
+write fails the probe and the next upload goes ahead. The probe waits at most
+3 seconds for MMR admission; when it gets no admission, the upload fails
+before any write.
 
 An ordinary profile upload with a valid header clears all pump shaping slots;
 clearing a shape means uploading a profile with no `PumpShaping`. `PumpShaping`

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/data/profile.dart';
+import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
@@ -48,9 +49,38 @@ class _StallTransport extends StepShaperMachineTransport {
   final _release = Completer<void>();
   final List<Uint8List> stalled = [];
   List<int>? defaultsBlock;
+  bool Function(Uint8List data)? holdDispatchWhen;
+  final _dispatchRelease = Completer<void>();
+  final List<Uint8List> heldDispatch = [];
 
   void release() {
     if (!_release.isCompleted) _release.complete();
+  }
+
+  void releaseDispatch() {
+    if (!_dispatchRelease.isCompleted) _dispatchRelease.complete();
+  }
+
+  @override
+  Future<void> writeGuarded(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    Duration? timeout,
+    required void Function() beforeDispatch,
+  }) async {
+    final hold = holdDispatchWhen;
+    if (hold != null && data.length >= 4 && hold(data)) {
+      heldDispatch.add(data);
+      await _dispatchRelease.future;
+    }
+    return super.writeGuarded(
+      serviceUUID,
+      characteristicUUID,
+      data,
+      timeout: timeout,
+      beforeDispatch: beforeDispatch,
+    );
   }
 
   Iterable<FakeBleWrite> get headers =>
@@ -116,6 +146,7 @@ Future<(Bengle, _StallTransport)> _connect() async {
   final transport = _StallTransport();
   addTearDown(transport.dispose);
   addTearDown(transport.release);
+  addTearDown(transport.releaseDispatch);
   final bengle = Bengle(transport: transport, stepShaperReadTimings: nsTimings);
   addTearDown(bengle.onDisconnect);
   await nsConnect(bengle, transport);
@@ -229,6 +260,12 @@ void main() {
 
       expect(transport.headers, hasLength(1));
       expect(transport.slotWrites, _blockSlots);
+      expect(
+        transport.stalled,
+        hasLength(1),
+        reason: 'the timed-out read marks reg 66 unanswered for the link',
+      );
+      expect(transport.reportRequests, isEmpty);
     }, timeout: _bound);
 
     test('a probe whose write stalls fails the upload before any write; the '
@@ -251,6 +288,56 @@ void main() {
 
       expect(transport.headers, hasLength(1));
       expect(transport.slotWrites, _blockSlots);
+    }, timeout: _bound);
+
+    test('a probe that cannot get MMR admission fails the upload at the '
+        'admission ceiling before any write', () async {
+      final (bengle, transport) = await _connect();
+      transport.stallWhen = (uuid, data) =>
+          uuid == Endpoint.writeToMMR.uuid && _isSteamFlowWrite(data);
+      final holder = bengle.setSteamFlow(1.0);
+      holder.ignore();
+      await nsUntil(() => transport.stalled.isNotEmpty);
+
+      final started = DateTime.now();
+      await expectLater(
+        bengle.setProfile(nsProfile()).timeout(_uploadLimit),
+        throwsA(isA<MmrTimeoutException>()),
+      );
+      final waited = DateTime.now().difference(started);
+
+      expect(waited, greaterThanOrEqualTo(const Duration(milliseconds: 2900)));
+      expect(transport.headers, isEmpty);
+      expect(transport.slotWrites, isEmpty);
+      transport
+        ..stallWhen = null
+        ..release();
+      await holder;
+    }, timeout: _bound);
+
+    test('a bounded read ignores a matching reply that arrives before its '
+        'own dispatch', () async {
+      final (bengle, transport) = await _connect();
+      transport
+        ..defaultsBlock = firmwareDefaultBlock
+        ..holdDispatchWhen = (data) =>
+            _addressOf(data) == (curveShaperDefaultsAddress & 0xFFFFFF);
+
+      final read = bengle.readStepShaperDefaults();
+      await nsUntil(() => transport.heldDispatch.isNotEmpty);
+      final staleHead = Uint8List(20)
+        ..setRange(0, 4, transport.heldDispatch.single)
+        ..setRange(4, 20, defaultsHead(zeroDefaultBlock));
+      transport.emitNotification(Endpoint.readFromMMR, staleHead);
+      await pumpEventQueue();
+      transport
+        ..holdDispatchWhen = null
+        ..releaseDispatch();
+
+      expect(
+        (await read).settings,
+        StepShaper.fromBlockBytes(firmwareDefaultBlock),
+      );
     }, timeout: _bound);
 
     test('a defaults read that cannot get MMR admission fails at its '
