@@ -9,6 +9,8 @@ import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart'
+    show StepShaperReadTimings;
 import 'package:reaprime/src/models/device/transport/serial_port.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/services/serial/serial_writer.dart';
@@ -52,6 +54,7 @@ class _StallTransport extends StepShaperMachineTransport {
   bool Function(Uint8List data)? holdDispatchWhen;
   final _dispatchRelease = Completer<void>();
   final List<Uint8List> heldDispatch = [];
+  int refusedDispatch = 0;
 
   void release() {
     if (!_release.isCompleted) _release.complete();
@@ -79,7 +82,14 @@ class _StallTransport extends StepShaperMachineTransport {
       characteristicUUID,
       data,
       timeout: timeout,
-      beforeDispatch: beforeDispatch,
+      beforeDispatch: () {
+        try {
+          beforeDispatch();
+        } catch (_) {
+          refusedDispatch++;
+          rethrow;
+        }
+      },
     );
   }
 
@@ -142,12 +152,14 @@ Profile _plainProfile() => Profile.fromJson(
       as Map<String, dynamic>,
 );
 
-Future<(Bengle, _StallTransport)> _connect() async {
+Future<(Bengle, _StallTransport)> _connect({
+  StepShaperReadTimings timings = nsTimings,
+}) async {
   final transport = _StallTransport();
   addTearDown(transport.dispose);
   addTearDown(transport.release);
   addTearDown(transport.releaseDispatch);
-  final bengle = Bengle(transport: transport, stepShaperReadTimings: nsTimings);
+  final bengle = Bengle(transport: transport, stepShaperReadTimings: timings);
   addTearDown(bengle.onDisconnect);
   await nsConnect(bengle, transport);
   return (bengle, transport);
@@ -310,7 +322,12 @@ void main() {
       transport
         ..holdDispatchWhen = null
         ..releaseDispatch();
-      expect(transport.reportRequests, isEmpty);
+      await pumpEventQueue();
+      expect(
+        transport.refusedDispatch,
+        greaterThanOrEqualTo(1),
+        reason: 'the read whose deadline ended is not sent',
+      );
 
       transport.enterState(nsIdle);
       await pumpEventQueue();
@@ -320,6 +337,51 @@ void main() {
         reason:
             'a read that was never sent is not a reg 66 that does '
             'not answer',
+      );
+    }, timeout: _bound);
+
+    test('a reg 66 shot read sent after a long MMR admission wait gets its '
+        'full reply window', () async {
+      final (bengle, transport) = await _connect(
+        timings: const StepShaperReadTimings(
+          firstReadDelay: Duration(milliseconds: 20),
+          retryDelay: Duration(milliseconds: 150),
+          requestTimeout: Duration(milliseconds: 400),
+        ),
+      );
+      final replyRelease = Completer<void>();
+      addTearDown(() {
+        if (!replyRelease.isCompleted) replyRelease.complete();
+      });
+      transport.stallWhen = (uuid, data) =>
+          uuid == Endpoint.writeToMMR.uuid && _isSteamFlowWrite(data);
+      final holder = bengle.setSteamFlow(1.0);
+      holder.ignore();
+      await nsUntil(() => transport.stalled.isNotEmpty);
+
+      transport.enterState(nsEspresso);
+      // real-time-test: the shot read must wait 300 ms of its 400 ms request timeout for MMR admission
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      transport
+        ..replyGate = replyRelease.future
+        ..stallWhen = null
+        ..release();
+      await holder;
+      await nsUntil(() => transport.reportRequests.isNotEmpty);
+      // real-time-test: the reply comes 250 ms after the send, past the time left from the request
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      replyRelease.complete();
+      await nsUntil(() => transport.reportRequests.length >= 3);
+      final firstShotReads = transport.reportRequests.length;
+
+      transport.enterState(nsIdle);
+      await pumpEventQueue();
+      transport.enterState(nsEspresso);
+      await nsUntil(
+        () => transport.reportRequests.length > firstShotReads,
+        reason:
+            'a read that got its reply in its own window is not a '
+            'reg 66 that does not answer',
       );
     }, timeout: _bound);
 

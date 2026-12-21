@@ -173,7 +173,8 @@ extension UnifiedDe1StepShaper on UnifiedDe1 {
         label: '${MMRItem.nativeShapeLatched.name}+$offset',
         timeout: timeout,
         retries: 0,
-        bound: _MmrReadBound.fromRequest,
+        bound: _MmrReadBound.afterAdmission,
+        admissionCeiling: timeout,
       );
     } on _MmrNotSentException {
       rethrow;
