@@ -175,6 +175,8 @@ extension UnifiedDe1StepShaper on UnifiedDe1 {
         retries: 0,
         bound: _MmrReadBound.fromRequest,
       );
+    } on _MmrNotSentException {
+      rethrow;
     } on MmrTimeoutException {
       _markStepShaperUnanswered(link);
       rethrow;

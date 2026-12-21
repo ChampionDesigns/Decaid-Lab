@@ -268,6 +268,61 @@ void main() {
       expect(transport.reportRequests, isEmpty);
     }, timeout: _bound);
 
+    test('a reg 66 shot read that times out before it is sent does not '
+        'stop the reg 66 reads of the next shot', () async {
+      final (bengle, transport) = await _connect();
+      transport.stallWhen = (uuid, data) =>
+          uuid == Endpoint.writeToMMR.uuid && _isSteamFlowWrite(data);
+      final holder = bengle.setSteamFlow(1.0);
+      holder.ignore();
+      await nsUntil(() => transport.stalled.isNotEmpty);
+
+      transport.enterState(nsEspresso);
+      // real-time-test: the shot read must reach its real 100 ms deadline while it waits for MMR admission
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      transport
+        ..stallWhen = null
+        ..release();
+      await holder;
+      expect(transport.reportRequests, isEmpty);
+
+      transport.enterState(nsIdle);
+      await pumpEventQueue();
+      transport.enterState(nsEspresso);
+      await nsUntil(
+        () => transport.reportRequests.isNotEmpty,
+        reason:
+            'a read that was never sent is not a reg 66 that does '
+            'not answer',
+      );
+    }, timeout: _bound);
+
+    test('a reg 66 shot read whose deadline ends before dispatch does not '
+        'stop the reg 66 reads of the next shot', () async {
+      final (bengle, transport) = await _connect();
+      transport.holdDispatchWhen = (data) =>
+          _addressOf(data) == stepShaperReportAddress;
+
+      transport.enterState(nsEspresso);
+      await nsUntil(() => transport.heldDispatch.isNotEmpty);
+      // real-time-test: the held shot read must reach its real 100 ms deadline before dispatch
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      transport
+        ..holdDispatchWhen = null
+        ..releaseDispatch();
+      expect(transport.reportRequests, isEmpty);
+
+      transport.enterState(nsIdle);
+      await pumpEventQueue();
+      transport.enterState(nsEspresso);
+      await nsUntil(
+        () => transport.reportRequests.isNotEmpty,
+        reason:
+            'a read that was never sent is not a reg 66 that does '
+            'not answer',
+      );
+    }, timeout: _bound);
+
     test('a probe whose write stalls fails the upload before any write; the '
         'same profile again probes and uploads', () async {
       final (bengle, transport) = await _connect();
@@ -299,14 +354,17 @@ void main() {
       holder.ignore();
       await nsUntil(() => transport.stalled.isNotEmpty);
 
-      final started = DateTime.now();
+      final waited = Stopwatch()..start();
       await expectLater(
         bengle.setProfile(nsProfile()).timeout(_uploadLimit),
         throwsA(isA<MmrTimeoutException>()),
       );
-      final waited = DateTime.now().difference(started);
+      waited.stop();
 
-      expect(waited, greaterThanOrEqualTo(const Duration(milliseconds: 2900)));
+      expect(
+        waited.elapsed,
+        greaterThanOrEqualTo(const Duration(milliseconds: 2900)),
+      );
       expect(transport.headers, isEmpty);
       expect(transport.slotWrites, isEmpty);
       transport
@@ -362,6 +420,7 @@ void main() {
         ..release();
       await holder;
       expect((await bengle.readStepShaperDefaults()).supported, isTrue);
+      expect(transport.defaultsReads, isNotEmpty);
     }, timeout: _bound);
   });
 

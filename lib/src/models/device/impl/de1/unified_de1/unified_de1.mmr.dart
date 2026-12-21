@@ -65,7 +65,9 @@ extension UnifiedDe1MMR on UnifiedDe1 {
       admissionTimeout: !strictResponse && bound == _MmrReadBound.afterAdmission
           ? admissionCeiling ?? explicitTimeout
           : null,
-      timeoutError: () => MmrTimeoutException(logLabel, explicitTimeout),
+      timeoutError: () => strictResponse
+          ? MmrTimeoutException(logLabel, explicitTimeout)
+          : _MmrNotSentException(logLabel, explicitTimeout),
       operation: (deadline) => _mmrReadRawPermitted(
         address,
         length: length,
@@ -103,11 +105,15 @@ extension UnifiedDe1MMR on UnifiedDe1 {
     bytes.setInt32(0, address, Endian.big);
     var buffer = bytes.buffer.asUint8List();
     buffer[0] = (length % 0xFF);
+    var sent = false;
+    MmrTimeoutException timedOut() => strictResponse || sent
+        ? MmrTimeoutException(logLabel, readTimeout)
+        : _MmrNotSentException(logLabel, readTimeout);
 
     for (var attempt = 0; ; attempt++) {
       final attemptTimeout = deadline?.remaining;
       if (attemptTimeout != null && attemptTimeout <= Duration.zero) {
-        throw MmrTimeoutException(logLabel, readTimeout);
+        throw timedOut();
       }
       _log.info("mmr read: $logLabel${attempt > 0 ? ' (retry $attempt)' : ''}");
       _log.fine(
@@ -165,6 +171,7 @@ extension UnifiedDe1MMR on UnifiedDe1 {
 
       try {
         if (guardedDispatch) {
+          if (!guard) sent = true;
           final writeFuture = _transport.writeWithResponse(
             Endpoint.readFromMMR,
             Uint8List.fromList(buffer),
@@ -172,11 +179,12 @@ extension UnifiedDe1MMR on UnifiedDe1 {
             beforeDispatch: guard
                 ? () {
                     if (deadlineElapsed || (deadline?.isExpired ?? false)) {
-                      throw MmrTimeoutException(logLabel, readTimeout);
+                      throw timedOut();
                     }
                     beforeDispatch?.call();
                     dispatchIngressSeq = _transport.mmrIngressSequence;
                     dispatched = true;
+                    sent = true;
                   }
                 : beforeDispatch,
             shouldRetryAfterRecovery: shouldRetryAfterRecovery,
@@ -187,9 +195,10 @@ extension UnifiedDe1MMR on UnifiedDe1 {
           ]);
           if (!writeCompleted) {
             writeFuture.ignore();
-            throw MmrTimeoutException(logLabel, readTimeout);
+            throw timedOut();
           }
         } else {
+          sent = true;
           await _transport.writeWithResponse(
             Endpoint.readFromMMR,
             Uint8List.fromList(buffer),
@@ -386,4 +395,8 @@ extension UnifiedDe1MMR on UnifiedDe1 {
   Future<void> _writeMMRScaled(MMRItem item, double value) async {
     await _writeMMRInt(item, _scaledClampedMMRInt(item, value));
   }
+}
+
+class _MmrNotSentException extends MmrTimeoutException {
+  const _MmrNotSentException(super.mmrItemName, super.timeout);
 }
