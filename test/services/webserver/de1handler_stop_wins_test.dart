@@ -187,6 +187,20 @@ void main() {
       expect(_requestedStates(transport), [_idle]);
     });
 
+    test('a shot step skip queued before idle is dropped', () async {
+      final outcome = controller
+          .requestShotStepSkip(() => true)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await _settle();
+
+      await controller.requestMachineState(MachineState.idle);
+      slowWrite.complete();
+
+      expect(await outcome, isA<De1WriteSupersededException>());
+      await _settle();
+      expect(_requestedStates(transport), [_idle]);
+    });
+
     test('a raw idle write drops queued REST espresso and pistonPurge '
         'requests', () async {
       final espresso = send('PUT', '/api/v1/machine/state/espresso');

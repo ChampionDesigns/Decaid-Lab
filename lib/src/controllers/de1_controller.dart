@@ -16,6 +16,7 @@ import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/device_identity.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/managed_firmware_upload.dart';
@@ -965,6 +966,58 @@ class De1Controller {
     }
   }
 
+  Future<void> requestGuidedDescaleStart(GuidedDescalePhase phase) async {
+    final device = connectedDe1();
+    if (device is! GuidedDescaleCapability) {
+      throw const GuidedDescaleUnsupportedException();
+    }
+    final capability = device as GuidedDescaleCapability;
+    final ticket = capability.beginGuidedDescaleStart(phase);
+    try {
+      await _enqueueDeviceWrite((queuedDevice) async {
+        if (!identical(queuedDevice, device)) {
+          throw const GuidedDescaleStartCancelledException();
+        }
+        await capability.dispatchGuidedDescaleStart(ticket);
+      }, replayPolicy: De1ReplayPolicy.never);
+    } finally {
+      ticket.cancel();
+    }
+  }
+
+  Future<void> sendGuidedDescaleCommand({
+    required int action,
+    required int promptNumber,
+  }) {
+    final device = connectedDe1();
+    return _enqueueDeviceWrite((queuedDevice) async {
+      if (!identical(queuedDevice, device)) {
+        throw const GuidedDescaleSessionChangedException();
+      }
+      if (queuedDevice is! GuidedDescaleCapability) {
+        throw const GuidedDescaleUnsupportedException();
+      }
+      await (queuedDevice as GuidedDescaleCapability).sendGuidedDescaleCommand(
+        action: action,
+        promptNumber: promptNumber,
+      );
+    }, replayPolicy: De1ReplayPolicy.never);
+  }
+
+  Future<bool> _guidedDescalePermitsAutomaticRequest(
+    De1Interface device,
+  ) async {
+    if (device is! GuidedDescaleCapability) return true;
+    final capability = device as GuidedDescaleCapability;
+    if (!capability.guidedDescaleReported) return true;
+    try {
+      final status = await capability.readGuidedDescaleStatus();
+      return status.permitsAutomaticStateRequest;
+    } catch (error) {
+      throw GuidedDescaleStatusUnavailableException(error);
+    }
+  }
+
   void _releasePendingPistonPurgeStart(_PendingPistonPurgeStart binding) {
     if (identical(_pendingPistonPurgeStart, binding)) {
       _pendingPistonPurgeStart = null;
@@ -1014,6 +1067,8 @@ class De1Controller {
     return _enqueueDeviceWrite(
       (device) async {
         if (!stillApplicable()) return false;
+        if (!await _guidedDescalePermitsAutomaticRequest(device)) return false;
+        if (!stillApplicable()) return false;
         await device.requestState(state);
         return true;
       },
@@ -1051,7 +1106,15 @@ class De1Controller {
   }
 
   Future<bool> requestShotStepSkip(bool Function() stillApplicable) {
-    return requestMachineStateIf(MachineState.skipStep, stillApplicable);
+    return _enqueueDeviceWrite(
+      (device) async {
+        if (!stillApplicable()) return false;
+        await device.requestState(MachineState.skipStep);
+        return true;
+      },
+      replayPolicy: De1ReplayPolicy.never,
+      stateRequest: MachineState.skipStep,
+    );
   }
 
   Future<void> updateFirmware(
