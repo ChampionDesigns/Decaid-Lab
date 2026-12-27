@@ -164,6 +164,7 @@ class De1Controller {
   int _stateRequestEpoch = 0;
   _ManagedFirmwareBinding? _activeManagedUpload;
   _PendingPistonPurgeStart? _pendingPistonPurgeStart;
+  GuidedDescaleStartTicket? _pendingGuidedDescaleStart;
 
   int _connectionGeneration = 0;
   String _connectionMachineIdentity = '';
@@ -882,7 +883,7 @@ class De1Controller {
       final device = connectedDe1();
       final admission = _admission;
       if (admission == null) {
-        _cancelPendingPistonPurgeStart();
+        _cancelPendingStarts();
         return device.requestState(state);
       }
       final result = admission.tryAcquireCleanupOperation(
@@ -890,7 +891,7 @@ class De1Controller {
       );
       final lease = result.value;
       if (lease == null) throw DeviceOperationAdmissionException(result.code!);
-      _cancelPendingPistonPurgeStart();
+      _cancelPendingStarts();
       return admission.trackBackend(
         lease,
         Future.sync(() => device.requestState(state)),
@@ -941,7 +942,7 @@ class De1Controller {
           );
         },
         replayPolicy: De1ReplayPolicy.never,
-        pistonPurgeStart: ticket,
+        startTicket: ticket,
       );
     } catch (_) {
       _releasePendingPistonPurgeStart(binding);
@@ -973,14 +974,22 @@ class De1Controller {
     }
     final capability = device as GuidedDescaleCapability;
     final ticket = capability.beginGuidedDescaleStart(phase);
+    _pendingGuidedDescaleStart = ticket;
     try {
-      await _enqueueDeviceWrite((queuedDevice) async {
-        if (!identical(queuedDevice, device)) {
-          throw const GuidedDescaleStartCancelledException();
-        }
-        await capability.dispatchGuidedDescaleStart(ticket);
-      }, replayPolicy: De1ReplayPolicy.never);
+      await _enqueueDeviceWrite(
+        (queuedDevice) async {
+          if (!identical(queuedDevice, device)) {
+            throw const GuidedDescaleStartCancelledException();
+          }
+          await capability.dispatchGuidedDescaleStart(ticket);
+        },
+        replayPolicy: De1ReplayPolicy.never,
+        startTicket: ticket,
+      );
     } finally {
+      if (identical(_pendingGuidedDescaleStart, ticket)) {
+        _pendingGuidedDescaleStart = null;
+      }
       ticket.cancel();
     }
   }
@@ -1024,22 +1033,38 @@ class De1Controller {
     }
   }
 
+  void _cancelPendingStarts() {
+    _cancelPendingPistonPurgeStart();
+    _cancelPendingGuidedDescaleStart();
+  }
+
+  void _cancelPendingGuidedDescaleStart() {
+    final ticket = _pendingGuidedDescaleStart;
+    if (ticket == null || ticket.dispatched) return;
+    _pendingGuidedDescaleStart = null;
+    ticket.cancel();
+    _dropQueuedStart(ticket, const GuidedDescaleStartCancelledException());
+  }
+
   void _cancelPendingPistonPurgeStart() {
     final binding = _pendingPistonPurgeStart;
     if (binding == null || binding.ticket.dispatched) return;
     _pendingPistonPurgeStart = null;
     binding.ticket.cancel();
+    _dropQueuedStart(
+      binding.ticket,
+      const PistonPurgeStartCancelledException(),
+    );
+  }
+
+  void _dropQueuedStart(Object ticket, Exception cancelled) {
     final queued = _pendingDeviceWrites
-        .where(
-          (operation) => identical(operation.pistonPurgeStart, binding.ticket),
-        )
+        .where((operation) => identical(operation.startTicket, ticket))
         .toList(growable: false);
     for (final operation in queued) {
       if (!_pendingDeviceWrites.remove(operation)) continue;
       if (!operation.completer.isCompleted) {
-        operation.completer.completeError(
-          const PistonPurgeStartCancelledException(),
-        );
+        operation.completer.completeError(cancelled);
       }
       final lease = operation.admissionLease;
       if (lease != null) _admission?.release(lease);
@@ -1089,7 +1114,7 @@ class De1Controller {
     if (message.requestsStop) _supersedeQueuedStateRequests();
     final admission = _admission;
     if (admission == null) {
-      if (message.requestsStop) _cancelPendingPistonPurgeStart();
+      if (message.requestsStop) _cancelPendingStarts();
       await device.sendRawMessage(message);
       return;
     }
@@ -1098,7 +1123,7 @@ class De1Controller {
     );
     final lease = result.value;
     if (lease == null) throw DeviceOperationAdmissionException(result.code!);
-    if (message.requestsStop) _cancelPendingPistonPurgeStart();
+    if (message.requestsStop) _cancelPendingStarts();
     await admission.trackBackend(
       lease,
       Future.sync(() => device.sendRawMessage(message)),
@@ -1357,7 +1382,7 @@ class De1Controller {
         }
         return upload.whenComplete(() {
           _supersedeQueuedStateRequests();
-          _cancelPendingPistonPurgeStart();
+          _cancelPendingStarts();
         });
       }, firmwareDiagnostic: true);
       if (queued) _pendingFirmwareWrite = _pendingDeviceWrites.last;
