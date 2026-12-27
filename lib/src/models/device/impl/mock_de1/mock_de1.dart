@@ -12,6 +12,7 @@ import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/device/simulated_device.dart';
@@ -132,6 +133,9 @@ class MockDe1 implements De1Interface, SimulatedDevice {
       throw const PistonPurgeUnsupportedException(
         'pistonPurge is not supported by the simulator',
       );
+    }
+    if (guidedDescaleOnlyStates.contains(newState)) {
+      throw const GuidedDescaleUnsupportedException();
     }
     _currentState = newState;
     if (_currentState == MachineState.espresso) {

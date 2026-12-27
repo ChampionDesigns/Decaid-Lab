@@ -23,9 +23,13 @@ final class _PumpPurgeStatusAttempt {
 }
 
 extension UnifiedDe1PistonPurge on UnifiedDe1 {
-  int _appFeatureFlagsWord({required bool includePistonPurge}) =>
+  int _appFeatureFlagsWord({
+    required bool includePistonPurge,
+    required bool includeGuidedDescale,
+  }) =>
       kAppPresenceFeatureBit |
-      (includePistonPurge ? kAppPistonPurgeFeatureBit : 0);
+      (includePistonPurge ? kAppPistonPurgeFeatureBit : 0) |
+      (includeGuidedDescale ? kAppGuidedDescaleFeatureBit : 0);
 
   bool _shouldNegotiatePistonPurge() =>
       implementation == DeviceImplementation.bengle &&
@@ -50,6 +54,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     _pistonPurgeGeneration = -1;
     _pistonPurgeSupportedEpoch = -1;
     _finishPistonPurgeOptIn();
+    _clearGuidedDescale();
     _transport.clearRawStateInfoEvidence();
   }
 
@@ -176,6 +181,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     if (frame.lengthInBytes < 2) return;
     final stateByte = frame.getUint8(0);
     final substateByte = frame.getUint8(1);
+    _restoreLostGuidedDescaleFlag(stateByte, substateByte);
     final previousIngress = _pumpPurgeLatestIngressState;
     _pumpPurgeLatestIngressState = mapDe1StateInfoToMachineStateSnapshot(
       stateByte: stateByte,
@@ -319,12 +325,12 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     return frame[4] | (frame[5] << 8) | (frame[6] << 16) | (frame[7] << 24);
   }
 
-  Future<bool> _probePistonPurgeFeatureCaps(
+  Future<int?> _probeFeatureCaps(
     Object owner,
     int generation,
     int epoch,
   ) async {
-    if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return false;
+    if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return null;
     try {
       final frame = await _mmrReadRaw(
         BengleMmr.featureCaps.address,
@@ -342,14 +348,13 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
             _pistonPurgeBaseSessionCurrent(owner, generation, epoch),
       );
       if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) {
-        return false;
+        return null;
       }
-      final mask = _decodePistonPurgeWordFrame(
+      return _decodePistonPurgeWordFrame(
         frame,
         expectedAddress: BengleMmr.featureCaps.address,
         label: BengleMmr.featureCaps.name,
       );
-      return (mask & kPistonPurgeFeatureCapsBit) != 0;
     } catch (error, stackTrace) {
       if (error is DeviceNotConnectedException &&
           error is! GattAttributeUnavailableException) {
@@ -360,7 +365,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
         error,
         stackTrace,
       );
-      return false;
+      return null;
     }
   }
 
@@ -374,7 +379,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     bool isCurrent() =>
         _pistonPurgeBaseSessionCurrent(owner, generation, epoch);
     if (!isCurrent()) throw const PistonPurgeSessionChangedException();
-    final retryOnTimeout = (flags & kAppPistonPurgeFeatureBit) == 0;
+    final retryOnTimeout = flags == kAppPresenceFeatureBit;
     if (!_transport.supportsGuardedDispatch) {
       if (!allowUnguardedDispatch) {
         throw UnsupportedError(
@@ -417,19 +422,22 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     required int epoch,
     required bool alwaysWritePresence,
   }) async {
-    final candidateSupported = await _probePistonPurgeFeatureCaps(
-      owner,
-      generation,
-      epoch,
-    );
+    final featureCaps = await _probeFeatureCaps(owner, generation, epoch);
     if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return;
-    if (!candidateSupported) {
+    final appFlags = _applyFeatureCaps(
+      featureCaps ?? 0,
+      owner: owner,
+      generation: generation,
+      epoch: epoch,
+    );
+    final purgeSupported = (appFlags & kAppPistonPurgeFeatureBit) != 0;
+    if (appFlags == kAppPresenceFeatureBit) {
       if (alwaysWritePresence) {
         await _writeAppFeatureFlagsBound(
           owner,
           generation,
           epoch,
-          _appFeatureFlagsWord(includePistonPurge: false),
+          appFlags,
           allowUnguardedDispatch: true,
         );
       }
@@ -437,13 +445,9 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     }
     _beginPistonPurgeOptIn(owner, generation);
     try {
-      await _writeAppFeatureFlagsBound(
-        owner,
-        generation,
-        epoch,
-        _appFeatureFlagsWord(includePistonPurge: true),
-      );
+      await _writeAppFeatureFlagsBound(owner, generation, epoch, appFlags);
       if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return;
+      if (!purgeSupported) return;
       _pistonPurgeNegotiated = true;
       _pistonPurgeReady = false;
       _pistonPurgeOwner = owner;
@@ -463,22 +467,25 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     if (!_shouldNegotiatePistonPurge()) return;
     if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return;
     try {
-      final supported = await _probePistonPurgeFeatureCaps(
-        owner,
-        generation,
-        epoch,
-      );
-      if (!supported) return;
+      var featureCaps = await _probeFeatureCaps(owner, generation, epoch);
+      if (featureCaps == null && _guidedDescaleReported) {
+        featureCaps = await _probeFeatureCaps(owner, generation, epoch);
+      }
+      if (featureCaps == null) return;
       if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return;
+      final appFlags = _applyFeatureCaps(
+        featureCaps,
+        owner: owner,
+        generation: generation,
+        epoch: epoch,
+      );
+      final purgeSupported = (appFlags & kAppPistonPurgeFeatureBit) != 0;
+      if (appFlags == kAppPresenceFeatureBit) return;
       _beginPistonPurgeOptIn(owner, generation);
       try {
-        await _writeAppFeatureFlagsBound(
-          owner,
-          generation,
-          epoch,
-          _appFeatureFlagsWord(includePistonPurge: true),
-        );
+        await _writeAppFeatureFlagsBound(owner, generation, epoch, appFlags);
         if (!_pistonPurgeBaseSessionCurrent(owner, generation, epoch)) return;
+        if (!purgeSupported) return;
         _pistonPurgeNegotiated = true;
         _pistonPurgeOwner = owner;
         _pistonPurgeGeneration = generation;
@@ -495,7 +502,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
       }
     } catch (error, stackTrace) {
       _log.warning(
-        'Bengle piston purge renegotiation after recovery failed: $error',
+        'Bengle feature renegotiation after recovery failed: $error',
         error,
         stackTrace,
       );
