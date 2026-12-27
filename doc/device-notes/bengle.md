@@ -306,6 +306,63 @@ requirement unchanged; reconnecting does not restart the run. Without the
 second flag the simulator does not advertise this capability. Simulation
 checks the client workflow, not physical motion or parking.
 
+## Guided descale
+
+A Bengle that knows the guided descale runs the whole job itself: cooldown,
+acid passes, rinse and the final check. A client shows the open prompt and
+sends the answer of the user. The machine owns every limit, lock and time. A
+client never decides that the machine can heat.
+
+Decaid reads bit 0x4 of `FeatureCaps` at each connection. A failed read
+counts as no support. With support it writes bit 0x8 with the other app flags,
+and `GET /api/v1/machine/capabilities` lists `guidedDescale`. Without support
+the routes return 404 and `descaling` works as on a DE1.
+
+### What a client should do
+
+1. **Check support on each connection.** Look for `guidedDescale` in the
+   capabilities. If absent, do not show the guided descale.
+2. **Start only on explicit user action.** Send
+   `POST /api/v1/machine/descale/start` with `{"phase":"cooldown"}`. A 202 means
+   that the request was sent. A refusal shows as `errorTooHotForDescale` in
+   `idle`, and `cause` in the status gives the reason.
+3. **Follow the status.** Read `GET /api/v1/machine/descale` about once a
+   second. Show the text for `prompt` and answer with
+   `POST /api/v1/machine/descale/command` and the current `promptNumber`. Read
+   the status again: a changed prompt, step or cause is the only confirmation.
+   Do not lock the answer because of the tank or the water level. The machine
+   counts a refused answer and needs it to leave the prompt.
+4. **Start the acid phase.** When the cooldown ends, the state is `idle` with
+   `descalePending`. Send phase `acid`. The machine changes to
+   `waterPathRinse` by itself. Phase `rinse` is only for a machine with
+   `acidFlag` true that waits in `idle`, `needsWater` or `busy`.
+5. **Stop with `PUT /api/v1/machine/state/idle`.** After the acid prompt a stop
+   goes to the rinse, not to normal use.
+6. **Read the record** when `step` is 0 and `acidFlag` is false. The machine
+   can still replace the record before that.
+7. **After a lost connection**, read the status, send action 8 and continue at
+   the open prompt with its new number.
+
+### What Decaid does
+
+- `PUT /api/v1/machine/state/` with `descaling`, `cooldown` or
+  `waterPathRinse` returns 409 on a machine with support. The old request
+  starts no guided session.
+- The machine clears bit 0x8 when the owner of the connection changes. Decaid
+  writes the flags again before each start, and sends no start when that write
+  fails. A descale state with substate 0 shows that the bit is lost, so Decaid
+  writes the flags one time for each such change.
+- A state request in a session is a stop. Before the sleep timeout or the wake
+  schedule requests a state, Decaid reads the status. It sends the request
+  only when `step` is 0 and `acidFlag` is false. A failed read sends nothing
+  and Decaid tries again later.
+
+### Simulate a guided descale
+
+Use `--dart-define=simulate=bengle`. The simulated Bengle always advertises
+`guidedDescale`. It runs one routine pass with prompts 1, 2, 4 and 5, and
+stores a record. It checks the client workflow, not flow, heat or water.
+
 ## EBus tap
 
 Bengle composite devices with VID `0x2e8a`, PID `0x000a`, product name

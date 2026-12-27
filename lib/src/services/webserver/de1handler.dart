@@ -63,12 +63,27 @@ class De1Handler {
           if (purge != null && purge.pistonPurgeSupported) {
             caps.add('pistonPurge');
           }
+          if (_guidedDescaleOf(de1) != null) caps.add('guidedDescale');
         }
         return jsonOk({'capabilities': caps});
       });
     });
 
     app.get('/api/v1/machine/pistonPurge', _pistonPurgeStatusHandler);
+    app.get(
+      '/api/v1/machine/descale',
+      (Request _) => _guidedDescaleReadHandler(
+        (descale) async => (await descale.readGuidedDescaleStatus()).toJson(),
+      ),
+    );
+    app.get(
+      '/api/v1/machine/descale/record',
+      (Request _) => _guidedDescaleReadHandler(
+        (descale) async => (await descale.readGuidedDescaleRecord()).toJson(),
+      ),
+    );
+    app.post('/api/v1/machine/descale/start', _guidedDescaleStartHandler);
+    app.post('/api/v1/machine/descale/command', _guidedDescaleCommandHandler);
 
     app.get('/api/v1/machine/stepShaperDefaults', _stepShaperDefaultsHandler);
 
@@ -808,6 +823,112 @@ class De1Handler {
   Response _stepShaperDefaultsNotSupported() =>
       jsonNotFound({'error': 'stepShaperDefaults not supported'});
 
+  GuidedDescaleCapability? _guidedDescaleOf(De1Interface de1) {
+    if (de1 is! GuidedDescaleCapability) return null;
+    final capability = de1 as GuidedDescaleCapability;
+    return capability.guidedDescaleSupported ? capability : null;
+  }
+
+  Future<Response> _withGuidedDescale(
+    Future<Response> Function(De1Interface de1, GuidedDescaleCapability descale)
+    call,
+  ) => _withPistonPurgeErrors(() async {
+    final de1 = _controller.connectedDe1();
+    final capability = _guidedDescaleOf(de1);
+    try {
+      if (capability == null) throw const GuidedDescaleUnsupportedException();
+      return await call(de1, capability);
+    } on GuidedDescaleUnsupportedException {
+      return jsonNotFound({'error': 'guidedDescale not supported'});
+    } on GuidedDescaleStateConflictException catch (e) {
+      return jsonConflict({'error': e.toString()});
+    } on GuidedDescaleStartPendingException catch (e) {
+      return jsonConflict({'error': e.toString()});
+    } on GuidedDescaleStartCancelledException catch (e) {
+      return jsonConflict({'error': e.toString()});
+    }
+  });
+
+  Future<Response> _guidedDescaleReadHandler(
+    Future<Map<String, dynamic>> Function(GuidedDescaleCapability descale) read,
+  ) => _withGuidedDescale((de1, descale) async {
+    final body = await read(descale);
+    if (!identical(_controller.connectedDe1OrNull, de1)) {
+      return jsonError({'error': 'machine changed during descale read'});
+    }
+    return jsonOk(body);
+  });
+
+  Future<Response> _guidedDescaleStartHandler(Request request) =>
+      _withGuidedDescale((_, _) async {
+        final body = await _readSmallJsonObject(request);
+        final phase = GuidedDescalePhase.values
+            .where((phase) => phase.name == body?['phase'])
+            .firstOrNull;
+        if (phase == null) {
+          return jsonBadRequest({
+            'error': 'phase must be cooldown, acid or rinse',
+          });
+        }
+        await _controller.requestGuidedDescaleStart(phase);
+        return jsonAccepted({'requestSent': true});
+      });
+
+  Future<Response> _guidedDescaleCommandHandler(Request request) =>
+      _withGuidedDescale((_, _) async {
+        final body = await _readSmallJsonObject(request);
+        final action = body?['action'];
+        final promptNumber = body?['promptNumber'];
+        if (action is! int ||
+            action < kGuidedDescaleMinAction ||
+            action > kGuidedDescaleMaxAction) {
+          return jsonBadRequest({
+            'error':
+                'action must be an integer from $kGuidedDescaleMinAction to '
+                '$kGuidedDescaleMaxAction',
+          });
+        }
+        if (promptNumber is! int || promptNumber < 0 || promptNumber > 255) {
+          return jsonBadRequest({
+            'error': 'promptNumber must be an integer from 0 to 255',
+          });
+        }
+        await _controller.sendGuidedDescaleCommand(
+          action: action,
+          promptNumber: promptNumber,
+        );
+        return jsonAccepted({'commandSent': true});
+      });
+
+  Future<Map<String, dynamic>?> _readSmallJsonObject(Request request) async {
+    final payload = await readBoundedRequestBodyString(
+      request,
+      maxBytes: smallRequestBodyBytes,
+      timeout: smallRequestBodyTimeout,
+    );
+    try {
+      final body = jsonDecode(payload);
+      return body is Map<String, dynamic> ? body : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Response? _refuseGuidedDescaleState(De1Interface de1, MachineState state) {
+    final onlyGuided = guidedDescaleOnlyStates.contains(state);
+    if (!onlyGuided && state != MachineState.descaling) return null;
+    if (de1 is GuidedDescaleCapability &&
+        (de1 as GuidedDescaleCapability).guidedDescaleReported) {
+      return jsonConflict({
+        'error': GuidedDescaleRequiredException(state).message,
+        'type': 'guided_descale_required',
+      });
+    }
+    return onlyGuided
+        ? jsonBadRequest({'error': '${state.name} is not supported'})
+        : null;
+  }
+
   Future<Response> _requestPistonPurgeStartHandler() {
     return _withPistonPurgeErrors(() async {
       final de1 = _controller.connectedDe1();
@@ -1106,6 +1227,8 @@ class De1Handler {
       return jsonBadRequest({'details': 'Unknown machine state: $newState'});
     }
     return withDe1((de1) async {
+      final refusal = _refuseGuidedDescaleState(de1, requestState);
+      if (refusal != null) return refusal;
       final blockOnNoScale = _settingsController.blockOnNoScale;
       final scaleConnected =
           _scaleController.currentConnectionState ==

@@ -103,6 +103,7 @@ void main() {
           'scaleCalibration',
           'preheat',
           'wakeSchedule',
+          'guidedDescale',
         ]);
       },
     );
