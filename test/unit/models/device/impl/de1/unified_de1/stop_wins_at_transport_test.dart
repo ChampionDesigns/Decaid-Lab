@@ -72,6 +72,17 @@ De1RawMessage _rawWrite(Endpoint endpoint, String payload) => De1RawMessage(
 );
 
 void main() {
+  test('each guided descale phase is a pump start', () {
+    expect(
+      pumpStartStateBytes,
+      containsAll([
+        De1StateEnum.cooldown.hexValue,
+        De1StateEnum.descale.hexValue,
+        De1StateEnum.waterPathRinse.hexValue,
+      ]),
+    );
+  });
+
   group('BLE', () {
     late _TimeoutOnceTransport transport;
     late UnifiedDe1 de1;

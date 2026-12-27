@@ -75,6 +75,8 @@ enum De1StateEnum {
   schedIdle(0x15),
   fwUpgrade(0x16),
   pistonPurge(0x17),
+  cooldown(0x18),
+  waterPathRinse(0x19),
   unknown(-1);
 
   final int hexValue;
@@ -126,6 +128,9 @@ enum De1StateEnum {
         throw UnsupportedError(
           'pistonPurge requires a negotiated Bengle session',
         );
+      case MachineState.cooldown:
+      case MachineState.waterPathRinse:
+        throw UnsupportedError('${state.name} requires a guided descale start');
       case MachineState.busy:
         return De1StateEnum.busy;
       case MachineState.schedIdle:
@@ -237,6 +242,30 @@ enum De1PistonPurgeStage {
   static De1PistonPurgeStage? fromHexValue(int hex) {
     for (final stage in values) {
       if (stage.hexValue == hex) return stage;
+    }
+    return null;
+  }
+}
+
+enum De1GuidedDescaleStep {
+  precheck(1),
+  cool(2),
+  acidIn(3),
+  acidCharge(4),
+  acidPass(5),
+  waterIn(6),
+  rinse(7),
+  finalWater(8),
+  done(9),
+  serviceHold(10);
+
+  final int hexValue;
+
+  const De1GuidedDescaleStep(this.hexValue);
+
+  static De1GuidedDescaleStep? fromHexValue(int hex) {
+    for (final step in values) {
+      if (step.hexValue == hex) return step;
     }
     return null;
   }

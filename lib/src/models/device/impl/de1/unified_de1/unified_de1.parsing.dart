@@ -9,6 +9,7 @@ extension MessageParsing on UnifiedDe1 {
       stateByte: stateSample.getUint8(0),
       substateByte: stateSample.getUint8(1),
       bengle: bengle,
+      guidedDescale: _guidedDescaleReported,
     );
   }
 

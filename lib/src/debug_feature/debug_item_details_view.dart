@@ -9,6 +9,7 @@ import 'package:reaprime/src/debug_feature/firmware_upload_progress.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -102,7 +103,12 @@ class _De1DebugViewState extends State<De1DebugView> {
         }
       },
       options: MachineState.values
-          .where((s) => s != MachineState.pistonPurge)
+          .where(
+            (s) => !const {
+              MachineState.pistonPurge,
+              ...guidedDescaleOnlyStates,
+            }.contains(s),
+          )
           .map((s) => ShadOption<MachineState>(value: s, child: Text(s.name)))
           .toList(),
     );

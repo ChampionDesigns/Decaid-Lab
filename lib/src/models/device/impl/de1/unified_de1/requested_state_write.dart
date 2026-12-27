@@ -19,6 +19,8 @@ final Set<int> pumpStartStateBytes = {
     De1StateEnum.pistonPurge,
     De1StateEnum.clean,
     De1StateEnum.descale,
+    De1StateEnum.cooldown,
+    De1StateEnum.waterPathRinse,
     De1StateEnum.airPurge,
     De1StateEnum.skipToNext,
     De1StateEnum.shortCal,

@@ -772,6 +772,7 @@ void main() {
         expect(capabilities.map['capabilities'], [
           ..._sevenBengleCapabilities,
           'pistonPurge',
+          'guidedDescale',
         ], reason: 'PISTON_PURGE_CAPABILITY_APPENDED_EIGHTH');
         final state = await api.request('GET', 'state');
         expect(state.status, 200);
