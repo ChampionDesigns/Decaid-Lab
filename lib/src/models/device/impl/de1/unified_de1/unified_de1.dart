@@ -22,6 +22,7 @@ import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/device_identity.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.utils.dart';
 import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
@@ -60,6 +61,7 @@ part 'unified_de1.firmware.dart';
 part 'unified_de1.raw.dart';
 part 'unified_de1.step_shaper.dart';
 part 'unified_de1.piston_purge.dart';
+part 'unified_de1.guided_descale.dart';
 part 'integrated_scale_capability.dart';
 part 'led_strip_capability.dart';
 part 'scale_calibration_capability.dart';
@@ -215,6 +217,7 @@ class UnifiedDe1
       stateByte: stateInfo.getUint8(0),
       substateByte: stateInfo.lengthInBytes > 1 ? stateInfo.getUint8(1) : 0,
       bengle: implementation == .bengle,
+      guidedDescale: _guidedDescaleReported,
     ).state;
   }
 
@@ -683,6 +686,11 @@ class UnifiedDe1
   Object? _pistonPurgeOptInOwner;
   int _pistonPurgeOptInGeneration = -1;
 
+  _GuidedDescaleSession? _guidedDescaleSession;
+  bool _guidedDescaleReported = false;
+  bool _guidedDescaleAppFlagLost = false;
+  GuidedDescaleStartTicket? _guidedDescaleStart;
+
   bool? _pumpPurgeRequired;
   int _pumpPurgeRequirementSeq = 0;
   int _pumpPurgeHintSeq = 0;
@@ -966,8 +974,10 @@ class UnifiedDe1
     if (newState == MachineState.pistonPurge) {
       throw const PistonPurgeUnsupportedException();
     }
+    _refuseGuidedDescaleStateRequest(newState);
     if (newState == MachineState.idle) {
       _cancelOwnedPistonPurgeStart();
+      _cancelOwnedGuidedDescaleStart();
     }
     final data = Uint8List.fromList([
       De1StateEnum.fromMachineState(newState).hexValue,
@@ -1316,7 +1326,10 @@ class UnifiedDe1
     if (implementation != DeviceImplementation.bengle) {
       await _writeMMRInt(
         MMRItem.appFeatureFlags,
-        _appFeatureFlagsWord(includePistonPurge: false),
+        _appFeatureFlagsWord(
+          includePistonPurge: false,
+          includeGuidedDescale: false,
+        ),
       );
       return;
     }
@@ -1341,12 +1354,16 @@ class UnifiedDe1
         identical(_pistonPurgeOwner, owner) &&
         _pistonPurgeGeneration == generation &&
         _pistonPurgeSupportedEpoch == epoch;
+    final includeGuidedDescale = _guidedDescaleSupportedNow;
     await _writeAppFeatureFlagsBound(
       owner,
       generation,
       epoch,
-      _appFeatureFlagsWord(includePistonPurge: includePistonPurge),
-      allowUnguardedDispatch: !includePistonPurge,
+      _appFeatureFlagsWord(
+        includePistonPurge: includePistonPurge,
+        includeGuidedDescale: includeGuidedDescale,
+      ),
+      allowUnguardedDispatch: !includePistonPurge && !includeGuidedDescale,
     );
   }
 

@@ -897,6 +897,7 @@ Returns current machine state snapshot.
 - `steamRinse` - Cleaning steam wand
 - `cleaning` - Cleaning cycle
 - `descaling` - Descaling cycle
+- `cooldown`, `waterPathRinse` - Phases of the [guided descale](device-notes/bengle.md#guided-descale) on a Bengle that supports it
 - `needsWater` - Water tank empty
 - `error` - Error state
 
@@ -937,6 +938,7 @@ Returns current machine state snapshot.
 - `errorFrontSwitchOff` - Front switch off
 - `errorPumpFault` - Pump reported a fault
 - `errorPumpSilent` - Pump board does not respond
+- `descale*`, `errorTooHotForDescale` - Steps and refusal of the guided descale
 
 #### Request State Change
 ```http

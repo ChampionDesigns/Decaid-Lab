@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
@@ -9,6 +10,7 @@ import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
@@ -26,6 +28,29 @@ import '../../helpers/test_scale_controller.dart';
 const _idle = 0x02;
 const _sleep = 0x00;
 const _schedIdle = 0x15;
+
+final class _HeldMmrWriteTransport extends FakeBleTransport {
+  Completer<void>? mmrWriteHold;
+
+  @override
+  Future<void> write(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    bool withResponse = true,
+    Duration? timeout,
+  }) async {
+    await super.write(
+      serviceUUID,
+      characteristicUUID,
+      data,
+      withResponse: withResponse,
+      timeout: timeout,
+    );
+    if (characteristicUUID != Endpoint.writeToMMR.uuid) return;
+    await mmrWriteHold?.future;
+  }
+}
 
 List<int> _requestedStates(FakeBleTransport t) => t.writes
     .where((w) => w.characteristicUUID == Endpoint.requestedState.uuid)
@@ -49,15 +74,19 @@ Future<void> _settle() async {
 
 void main() {
   late Handler handler;
-  late FakeBleTransport transport;
+  late _HeldMmrWriteTransport transport;
   late De1Controller controller;
   late Completer<void> slowWrite;
 
   setUp(() async {
-    transport = FakeBleTransport();
+    transport = _HeldMmrWriteTransport();
     addTearDown(transport.dispose);
     final bengle = Bengle(transport: transport);
-    transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x3);
+    transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x7);
+    transport.queueMmrResponseRaw(
+      BengleMmr.descaleStatus,
+      List.filled(kGuidedDescaleStatusLength, 0),
+    );
     transport.queuePaletteHydrationResponses();
     transport.queueMmrResponseIntSequence(BengleMmr.pumpPurgeStatus, const [
       0x101,
@@ -94,6 +123,16 @@ void main() {
 
   Future<Response> send(String method, String path) =>
       Future.sync(() => handler(Request(method, Uri.parse('http://x$path'))));
+
+  Future<Response> startDescale(GuidedDescalePhase phase) => Future.sync(
+    () => handler(
+      Request(
+        'POST',
+        Uri.parse('http://x/api/v1/machine/descale/start'),
+        body: jsonEncode({'phase': phase.name}),
+      ),
+    ),
+  );
 
   Future<Map<String, dynamic>> body(Response res) async =>
       jsonDecode(await res.readAsString()) as Map<String, dynamic>;
@@ -183,6 +222,20 @@ void main() {
 
       expect(await outcome, isA<De1WriteSupersededException>());
       expect(checked, isFalse);
+      await _settle();
+      expect(_requestedStates(transport), [_idle]);
+    });
+
+    test('a shot step skip queued before idle is dropped', () async {
+      final outcome = controller
+          .requestShotStepSkip(() => true)
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      await _settle();
+
+      await controller.requestMachineState(MachineState.idle);
+      slowWrite.complete();
+
+      expect(await outcome, isA<De1WriteSupersededException>());
       await _settle();
       expect(_requestedStates(transport), [_idle]);
     });
@@ -334,6 +387,90 @@ void main() {
       expect(await wake, isTrue);
       await _settle();
       expect(_requestedStates(transport), [_sleep, _schedIdle]);
+    });
+  });
+
+  group('a stop wins over a guided descale start that waits', () {
+    Future<void> put(String state) async {
+      final res = await send('PUT', '/api/v1/machine/state/$state');
+      expect(res.statusCode, 200);
+    }
+
+    final stops = <String, (int, Future<void> Function())>{
+      'PUT state/idle': (_idle, () => put('idle')),
+      'PUT state/sleeping': (_sleep, () => put('sleeping')),
+      'a raw idle': (_idle, () => controller.sendRawMessage(_rawIdle())),
+      'a raw sleep': (
+        _sleep,
+        () => controller.sendRawMessage(_rawStateWrite('00')),
+      ),
+    };
+
+    Future<void> expectCancelled(Response res) async {
+      expect(res.statusCode, 409);
+      expect(
+        (await body(res))['error'],
+        contains('GuidedDescaleStartCancelledException'),
+      );
+    }
+
+    for (final phase in GuidedDescalePhase.values) {
+      for (final MapEntry(key: name, value: (stopByte, stop))
+          in stops.entries) {
+        test('${phase.name} queued behind a slow write is dropped by '
+            '$name', () async {
+          final start = startDescale(phase);
+          await _settle();
+
+          await stop();
+          await expectCancelled(await start);
+          expect(_requestedStates(transport), [stopByte]);
+
+          slowWrite.complete();
+          await _settle();
+          expect(_requestedStates(transport), [stopByte]);
+        });
+
+        test('${phase.name} is not sent when $name comes during its app flag '
+            'write', () async {
+          final flagWrite = transport.mmrWriteHold = Completer<void>();
+          addTearDown(() {
+            if (!flagWrite.isCompleted) flagWrite.complete();
+          });
+          final start = startDescale(phase);
+          slowWrite.complete();
+          await _settle();
+          expect(
+            transport.writes.map((w) => w.characteristicUUID),
+            contains(Endpoint.writeToMMR.uuid),
+          );
+
+          final stopped = stop();
+          await _settle();
+          flagWrite.complete();
+          await stopped;
+
+          await expectCancelled(await start);
+          await _settle();
+          expect(_requestedStates(transport), [stopByte]);
+        });
+      }
+    }
+
+    test('a start made after a stop still goes out', () async {
+      final dropped = startDescale(GuidedDescalePhase.cooldown);
+      await _settle();
+      await put('idle');
+      await expectCancelled(await dropped);
+
+      final start = startDescale(GuidedDescalePhase.cooldown);
+      slowWrite.complete();
+
+      expect((await start).statusCode, 202);
+      expect(_requestedStates(transport), [
+        _idle,
+        De1StateEnum.cooldown.hexValue,
+      ]);
     });
   });
 

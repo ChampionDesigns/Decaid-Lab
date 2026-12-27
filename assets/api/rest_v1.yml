@@ -603,7 +603,11 @@ paths:
       summary: Request Machine State Change
       description: >-
         Request a state change. For `pistonPurge`, check the current machine's
-        capabilities first. Request `idle` to stop.
+        capabilities first. Request `idle` to stop. When the machine advertises
+        `guidedDescale`, start a descale with
+        `POST /api/v1/machine/descale/start`; this route then refuses
+        `descaling`, `cooldown` and `waterPathRinse` with 409. Without that
+        capability, `cooldown` and `waterPathRinse` return 400.
       tags: [Machine]
       parameters:
         - name: newState
@@ -643,13 +647,16 @@ paths:
             sent again after the recovery. It returns 409 instead when a
             newer state request reached the machine, or may have, before the
             resend: the newer request stands. A newer request that fails
-            before it is sent does not stop the resend.
+            before it is sent does not stop the resend. For `descaling`,
+            `cooldown` and `waterPathRinse`: the machine needs the guided
+            descale; the body has `type` `guided_descale_required`.
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: "#/components/schemas/PistonPurgeStartError"
                   - $ref: "#/components/schemas/MachineStateRequestSupersededError"
+                  - $ref: "#/components/schemas/MachineStateConflict"
         "500":
           description: >-
             The write failed; `error` holds the failure text. An `idle` or
@@ -865,6 +872,166 @@ paths:
           description: Machine write queue is full. Try the read later.
         "504":
           description: The read timed out. Try again.
+  /api/v1/machine/descale:
+    get:
+      summary: Read the guided descale status
+      description: >-
+        Read the current descale session from the machine. Every call is a new
+        read; poll at most once a second during a session. Available only when
+        the machine advertises `guidedDescale`. The machine owns every limit,
+        lock and time. After a lost connection, read this status, send command
+        action 8 and continue at the open prompt.
+      tags: [Machine]
+      responses:
+        "200":
+          description: Current guided descale status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuidedDescaleStatus"
+        "404":
+          description: guidedDescale is unsupported on the connected machine.
+        "500":
+          description: The connection changed or the status could not be read.
+        "503":
+          description: Machine write queue is full. Try reading status later.
+        "504":
+          description: Status timed out or is temporarily unavailable.
+  /api/v1/machine/descale/record:
+    get:
+      summary: Read the record of the last guided descale
+      description: >-
+        Read the stored record of the last session. The record is final only
+        when `GET /api/v1/machine/descale` reports `step` 0 and `acidFlag`
+        false; before that the machine can still replace it.
+      tags: [Machine]
+      responses:
+        "200":
+          description: >-
+            Record of the last session. Without a record, `result` is 0 and
+            every other field is null.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GuidedDescaleRecord"
+        "404":
+          description: guidedDescale is unsupported on the connected machine.
+        "500":
+          description: The connection changed or the record could not be read.
+        "503":
+          description: Machine write queue is full. Try reading the record later.
+        "504":
+          description: The read timed out or is temporarily unavailable.
+  /api/v1/machine/descale/start:
+    post:
+      summary: Start a phase of the guided descale
+      description: >-
+        Send the request for one phase, only on explicit user action.
+        `cooldown` starts a session and needs state `idle`. `acid` needs `idle`
+        or `needsWater`. `rinse` needs `idle`, `needsWater` or `busy`. A 202
+        means that the request was sent, not that the machine accepted it. The
+        machine refuses with substate `errorTooHotForDescale` and a `cause` in
+        the status. Stop with `PUT /api/v1/machine/state/idle`. The machine
+        goes from the acid to the rinse by itself.
+      tags: [Machine]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phase]
+              properties:
+                phase:
+                  type: string
+                  enum: [cooldown, acid, rinse]
+            example:
+              phase: cooldown
+      responses:
+        "202":
+          description: Request sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestSent]
+                properties:
+                  requestSent:
+                    type: boolean
+              example:
+                requestSent: true
+        "400":
+          description: The body is malformed or the phase is unknown.
+        "404":
+          description: guidedDescale is unsupported on the connected machine.
+        "409":
+          description: >-
+            The machine state does not permit this phase, a start is pending,
+            or the start was cancelled.
+        "500":
+          description: No machine is connected or the request failed.
+        "503":
+          description: Machine write queue is full or the operation was refused.
+        "504":
+          description: Request timed out. Check the status before retrying.
+  /api/v1/machine/descale/command:
+    post:
+      summary: Answer a prompt of the guided descale
+      description: >-
+        Send an action with the `promptNumber` of the status that the user
+        answered. The machine ignores an old number and an action that does
+        not belong to the open prompt. Actions 7 and 8 take `promptNumber` 0.
+        The machine sends no reply: read the status again and look for a
+        changed prompt, step or cause.
+      tags: [Machine]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, promptNumber]
+              properties:
+                action:
+                  type: integer
+                  minimum: 1
+                  maximum: 8
+                  description: >-
+                    1 water is in the tank, 2 acid is in the tank, 3 second
+                    pass, 4 finish and rinse, 5 ask to clear the acid flag,
+                    6 confirm the clear of the acid flag, 7 permit one more
+                    rinse attempt (support only), 8 this client continues the
+                    session.
+                promptNumber:
+                  type: integer
+                  minimum: 0
+                  maximum: 255
+            example:
+              action: 1
+              promptNumber: 17
+      responses:
+        "202":
+          description: Command sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [commandSent]
+                properties:
+                  commandSent:
+                    type: boolean
+              example:
+                commandSent: true
+        "400":
+          description: The body is malformed or a value is out of range.
+        "404":
+          description: guidedDescale is unsupported on the connected machine.
+        "500":
+          description: No machine is connected or the write failed.
+        "503":
+          description: Machine write queue is full or the operation was refused.
+        "504":
+          description: The write timed out. Read the status before retrying.
   /api/v1/machine/capabilities:
     get:
       summary: List machine capabilities
@@ -8928,6 +9095,7 @@ components:
               - preheat
               - wakeSchedule
               - pistonPurge
+              - guidedDescale
           example:
             - cupWarmer
             - integratedScale
@@ -9132,6 +9300,17 @@ components:
         details:
           type: string
 
+    MachineStateConflict:
+      type: object
+      required: [error, type]
+      properties:
+        error:
+          type: string
+        type:
+          type: string
+          enum: [guided_descale_required]
+          description: The machine needs the guided descale.
+
     MachineSnapshot:
       type: object
       properties:
@@ -9221,6 +9400,215 @@ components:
         lastResult:
           type: integer
           description: Last outcome code. This alone does not confirm recovery.
+    GuidedDescaleStatus:
+      type: object
+      required:
+        - step
+        - prompt
+        - promptNumber
+        - mode
+        - passes
+        - acidFlag
+        - exposure
+        - heatersLocked
+        - recommendedLevel
+        - cause
+        - minutesLeft
+        - progress
+        - flowReference
+        - flowFirst
+        - flowLast
+        - lastFlow
+      properties:
+        step:
+          type: integer
+          description: >-
+            0 no session, 1 to 9 the current step, 10 service hold.
+        prompt:
+          type: integer
+          description: >-
+            Open prompt: 0 none, 1 plain water, 2 acid in, 3 second pass offer, 4 fresh water, 5 final water, 6 rinse failed, 7 warning before the acid flag is cleared, 8 tank is out or low.
+        promptNumber:
+          type: integer
+          description: >-
+            Number of the open prompt, 1 to 255; 0 when no prompt is open.
+        mode:
+          type: integer
+          description: >-
+            0 not picked, 1 routine, 2 deep.
+        passes:
+          type: integer
+          description: >-
+            Acid passes started; 15 means 15 or more.
+        acidFlag:
+          type: boolean
+          description: >-
+            Whether acid can be in the water path. A rinse clears it.
+        exposure:
+          type: integer
+          description: >-
+            Stored acid exposure: 0 none, 1 possible, 2 unknown.
+        heatersLocked:
+          type: boolean
+          description: >-
+            Whether the machine keeps the heaters off.
+        recommendedLevel:
+          type: integer
+          description: >-
+            0 none, 1 to 3.
+        cause:
+          type: integer
+          description: >-
+            Reason of the last refusal, stop or hold; 0 none. Unknown codes are preserved.
+        minutesLeft:
+          type: integer
+          nullable: true
+          description: >-
+            Minutes left of the acid time limit; null when the time does not run.
+        progress:
+          type: integer
+          nullable: true
+          description: >-
+            Progress of the step in percent; null when the end depends on the user or on a temperature.
+        flowReference:
+          type: integer
+          nullable: true
+          description: >-
+            Flow test reference of this machine in mbar.
+        flowFirst:
+          type: integer
+          nullable: true
+          description: >-
+            First flow test reading in mbar.
+        flowLast:
+          type: integer
+          nullable: true
+          description: >-
+            Last flow test reading in mbar.
+        lastFlow:
+          type: number
+          nullable: true
+          description: >-
+            Flow of the last reading in mL/s.
+    GuidedDescaleRecord:
+      type: object
+      required:
+        - result
+        - mode
+        - passes
+        - step
+        - cause
+        - exposure
+        - acidMinutes
+        - acidVolume
+        - rinseVolume
+        - restrictionBefore
+        - restrictionAfter
+        - flowBefore
+        - flowAfter
+        - message
+        - sessionCount
+      properties:
+        result:
+          type: integer
+          description: >-
+            0 no record, 1 complete, 2 ended before any acid, 3 acid flag cleared by the owner, 4 not complete.
+        mode:
+          type: integer
+          nullable: true
+          description: >-
+            0 not picked, 1 routine, 2 deep.
+        passes:
+          type: integer
+          nullable: true
+          description: >-
+            Acid passes started; 15 means 15 or more.
+        step:
+          type: integer
+          nullable: true
+          description: >-
+            Step at the end.
+        cause:
+          type: integer
+          nullable: true
+          description: >-
+            Cause code, as in the status.
+        exposure:
+          type: integer
+          nullable: true
+          description: >-
+            Stored acid exposure at the end.
+        acidMinutes:
+          type: integer
+          nullable: true
+          description: >-
+            Acid time in minutes; null when unknown.
+        acidVolume:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GuidedDescaleVolumes"
+          description: >-
+            Acid volume for each outlet.
+        rinseVolume:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GuidedDescaleVolumes"
+          description: >-
+            Rinse volume for each outlet.
+        restrictionBefore:
+          type: integer
+          nullable: true
+          description: >-
+            Restriction check in plain water before the descale, in mbar.
+        restrictionAfter:
+          type: integer
+          nullable: true
+          description: >-
+            Restriction check in plain water after the descale, in mbar.
+        flowBefore:
+          type: number
+          nullable: true
+          description: >-
+            Flow of the first check in mL/s.
+        flowAfter:
+          type: number
+          nullable: true
+          description: >-
+            Flow of the second check in mL/s.
+        message:
+          type: integer
+          nullable: true
+          description: >-
+            0 not available, 1 flow improved, 2 no measurable change, 3 restriction persists.
+        sessionCount:
+          type: integer
+          nullable: true
+          description: >-
+            Low byte of the session count.
+    GuidedDescaleVolumes:
+      type: object
+      required:
+        - steam
+        - group
+        - spigot
+        - return
+      properties:
+        steam:
+          type: integer
+          description: >-
+            Steam heater, in mL.
+        group:
+          type: integer
+          description: >-
+            Group, in mL.
+        spigot:
+          type: integer
+          description: >-
+            Hot water spigot, in mL.
+        return:
+          type: integer
+          description: >-
+            Return line, in mL.
     MachineState:
       type: string
       enum:
@@ -9247,6 +9635,8 @@ components:
           error,
           fwUpgrade,
           pistonPurge,
+          cooldown,
+          waterPathRinse,
         ]
       example: espresso
     MachineSubstate:
@@ -9305,6 +9695,18 @@ components:
           purgeFlush,
           purgeDone,
           purgeUnknown,
+          descalePending,
+          descalePrecheck,
+          descaleCool,
+          descaleAcidIn,
+          descaleAcidCharge,
+          descaleAcidPass,
+          descaleWaterIn,
+          descaleRinse,
+          descaleFinalWater,
+          descaleDone,
+          descaleServiceHold,
+          errorTooHotForDescale,
         ]
       example: preparingForShot
     Profile:

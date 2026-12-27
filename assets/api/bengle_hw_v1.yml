@@ -526,9 +526,9 @@ registers:
     max: 2147483647 # 0x7FFFFFFF -- top bit unavailable (parts of FW treat it as signed)
     effective_min: 0
     effective_max: 16777215
-    bound_note: "Values 0 to 16777215 (2^24 - 1) are stored exactly. Above that, the firmware rounds the value through a float, so low bits are lost; 2147483584 or more stores 0. The value is held in RAM only, not saved across a reboot. The defined flags are 0x1 (UserNotPresent) and 0x4 (PistonPurgeState, contract_version 8); 0x2 is not used by the app."
+    bound_note: "Values 0 to 16777215 (2^24 - 1) are stored exactly. Above that, the firmware rounds the value through a float, so low bits are lost; 2147483584 or more stores 0. The value is held in RAM only, not saved across a reboot. The defined flags are 0x1 (UserNotPresent), 0x4 (PistonPurgeState, contract_version 8) and 0x8 (GuidedDescale, proposal); 0x2 is not used by the app."
     unit: bitmask
-    semantics: "App-reported feature flags; bit0 = app supports the UserNotPresent substate (app writes 1 on connect); bit2 = app supports the API state PistonPurge 0x17 and its substates (the app writes 0x5 on connect only when FeatureCaps bit 1 is set; else 0x1). Without bit2 the firmware reports a purge as AirPurge 0x14 + NoState."
+    semantics: "App-reported feature flags; bit0 = app supports the UserNotPresent substate (app writes 1 on connect); bit2 = app supports the API state PistonPurge 0x17 and its substates (the app writes 0x5 on connect only when FeatureCaps bit 1 is set; else 0x1). Without bit2 the firmware reports a purge as AirPurge 0x14 + NoState. bit3 = app supports the guided descale (proposal, unreleased); the app writes it only when FeatureCaps bit 2 is set. The firmware clears bit3 when the owner of the connection changes, and when the tablet that owns the conversation disconnects over BLE, so the app writes the whole word again before each descale start."
 
   - name: RefillKitPresent
     fw_row: 30
@@ -1028,11 +1028,11 @@ registers:
     mult: 1
     value_kind: int32
     min: 0
-    max: 3
+    max: 7
     unit: bitmask
     since: unreleased
     requires_firmware: "a firmware lane image only, not on the firmware master branch; on firmware without it, the read fails and the app counts every bit as 0"
-    semantics: "Firmware feature capabilities. Bit 0 = the shot tail byte 2 is the DE1 emulation switch. Bit 1 = the firmware knows the API state PistonPurge (0x17); an app sends request 0x17 only when bit 1 is 1, and a failed read counts as bit 1 = 0. 0x3 on the lane image. The app reads it once at each Bengle connect (one attempt, 4 s) and never on a DE1."
+    semantics: "Firmware feature capabilities. Bit 0 = the shot tail byte 2 is the DE1 emulation switch. Bit 1 = the firmware knows the API state PistonPurge (0x17); an app sends request 0x17 only when bit 1 is 1, and a failed read counts as bit 1 = 0. 0x3 on the lane image. The app reads it once at each Bengle connect (one attempt, 4 s) and never on a DE1. Bit 2 (0x4) = the firmware knows the guided descale (rows 72 to 74, the API states 0x18 and 0x19); proposal, unreleased. An app sends 0x18, 0x19 or a DescaleCommand only when bit 2 is 1, and a failed read counts as bit 2 = 0."
 
   # --- Native shaping report (contract_version 5) -----------------------------
   - name: NativeShapeLatched
@@ -1078,6 +1078,52 @@ registers:
     since: unreleased
     requires_firmware: "a firmware lane image only, not on the firmware master branch; firmware without it answers one 'E' frame (Len 4, 16 zero bytes), so data byte 0 is 0 and the app reports the row as unsupported"
     semantics: "The firmware default shaping settings: the settings that a profile with no block runs. Only a firmware update changes them. Bytes 0-27 are a version 2 profile block (row 66 bytes 4-31 hold the same bytes after a latch of the defaults): byte 0 version 2, byte 1 modes and point count, byte 2 flow tau, byte 3 pressure tau, byte 4 pressure ramp tau, bytes 5-20 the points, byte 21 the pressure goal filter tau, byte 22 flow ramp tau (each tau U8, 0.02 s), bytes 23-27 zero. Read rule: read bytes 0-15 (Len 3 at 0x00803AD0); data byte 0 == 2 means the row exists, any other value means no row (unsupported, not zeros); then read bytes 16-27 (Len 3 at 0x00803AE0, the first 12 data bytes). The app decodes the block with the row 66 decoder. The app reads it on request (GET /api/v1/machine/stepShaperDefaults), queued behind any profile upload, caches it for the connection and clears it on disconnect; a failed read is not cached. The app never writes it."
+
+  # --- Guided descale (proposal, unreleased) ----------------------------------
+  - name: DescaleStatus
+    fw_row: 72
+    address: "0x00803AF0"
+    length: 16 # 0x10
+    perms: R # read-only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "a firmware lane image only; the app reads it only when FeatureCaps bit 2 is set"
+    semantics: "Proposal. Read the 16 bytes in one read of four words (Len 3); one reply, so the bytes always agree. Little-endian. Byte 0 step: 0 no session, 1 to 9, 10 service hold. Byte 1 open prompt, 0 none, 1 to 8. Byte 2 prompt number, 0 when no prompt is open. Byte 3 bits 0-1 mode (0 not picked, 1 routine, 2 deep), bits 4-7 passes started (15 = 15 or more). Byte 4 bit 0 acid flag, bits 1-2 stored exposure, bit 3 heaters locked, bits 4-5 recommended level. Byte 5 cause of the last refusal, stop or hold. Byte 6 minutes left of the 3 h, 255 when the time does not run. Byte 7 progress in %, 255 when it is not known. Bytes 8-9 flow test reference, 10-11 first reading, 12-13 last reading, mbar, 0xFFFF none. Byte 14 flow of the last reading, 0.05 mL/s for each count, 255 none. Byte 15 zero."
+
+  - name: DescaleCommand
+    fw_row: 73
+    address: "0x00803B00"
+    length: 4
+    perms: W # write-only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    effective_min: null
+    effective_max: null
+    bound_note: "Four bytes with separate meanings, so no scalar bound applies; the machine ignores an action or a prompt number that it does not expect."
+    unit: null
+    since: unreleased
+    requires_firmware: "a firmware lane image only; the app writes it only when FeatureCaps bit 2 is set"
+    semantics: "Proposal. Byte 0 action, 1 to 8. Byte 1 prompt number from DescaleStatus byte 2, 0 for actions 7 and 8. Bytes 2-3 zero. The machine ignores a number that is not the number of the open prompt and an action that is not in the row of that prompt. No write reply: the app reads DescaleStatus again."
+
+  - name: DescaleRecord
+    fw_row: 74
+    address: "0x00803B10"
+    length: 32 # 0x20
+    perms: R # read-only; from flash
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "a firmware lane image only; the app reads it only when FeatureCaps bit 2 is set"
+    semantics: "Proposal. The last session. One Len 7 request gives two reply frames (0x00803B10, 0x00803B20). Final only when DescaleStatus byte 0 is 0 and the acid flag is 0. Byte 0 format, 1; 0 = no record. Byte 1 result: 1 complete, 2 ended before any acid stroke, 3 owner clear, 4 not complete. Byte 2 mode and passes, as DescaleStatus byte 3. Byte 3 step at the end. Byte 4 cause. Byte 5 stored exposure. Bytes 6-7 acid minutes, 0xFFFF unknown. Bytes 8-15 acid volume and 16-23 rinse volume, mL, 4 x U16: steam heater, group, spigot, return. Bytes 24-25 and 26-27 restriction check before and after, mbar, 0xFFFF none. Bytes 28 and 29 the flow of these checks, 0.05 mL/s for each count, 255 none. Byte 30 result message, 0 to 3. Byte 31 session count, low byte."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle

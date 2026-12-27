@@ -16,6 +16,7 @@ import 'package:reaprime/src/models/device/impl/replay/shot_replayer.dart';
 import 'package:clock/clock.dart';
 import 'package:reaprime/src/models/device/impl/simulated_shot_weight_model.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/device/scale.dart';
@@ -127,6 +128,9 @@ class MockReplayDe1 implements BengleInterface, SimulatedDevice {
       throw const PistonPurgeUnsupportedException(
         'pistonPurge is not supported by the replay simulator',
       );
+    }
+    if (guidedDescaleOnlyStates.contains(newState)) {
+      throw const GuidedDescaleUnsupportedException();
     }
     if (newState == MachineState.skipStep && _replayer != null) {
       _seekToNextFrame();

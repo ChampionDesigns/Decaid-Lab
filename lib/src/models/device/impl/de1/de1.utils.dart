@@ -62,19 +62,41 @@ MachineState mapDe1ToMachineState(De1StateEnum de1State) {
       return MachineState.fwUpgrade;
     case De1StateEnum.pistonPurge:
       return MachineState.pistonPurge;
+    case De1StateEnum.cooldown:
+      return MachineState.cooldown;
+    case De1StateEnum.waterPathRinse:
+      return MachineState.waterPathRinse;
     case De1StateEnum.unknown:
       return MachineState.error;
   }
 }
 
 const int _pumpPurgeNeededSubstateByte = 26;
+const int _descalePendingSubstateByte = 27;
+const int _errorTooHotForDescaleSubstateByte = 223;
+const int _firstErrorSubstateByte = 200;
+
+bool isGuidedDescaleState(De1StateEnum state) =>
+    state == De1StateEnum.descale ||
+    state == De1StateEnum.cooldown ||
+    state == De1StateEnum.waterPathRinse;
 
 MachineStateSnapshot mapDe1StateInfoToMachineStateSnapshot({
   required int stateByte,
   required int substateByte,
   required bool bengle,
+  bool guidedDescale = false,
 }) {
   final rawState = De1StateEnum.fromHexValue(stateByte);
+  if (guidedDescale) {
+    final substate = _mapGuidedDescaleSubstate(rawState, substateByte);
+    if (substate != null) {
+      return MachineStateSnapshot(
+        state: mapDe1ToMachineState(rawState),
+        substate: substate,
+      );
+    }
+  }
   if (bengle && rawState == De1StateEnum.pistonPurge) {
     return MachineStateSnapshot(
       state: MachineState.pistonPurge,
@@ -89,9 +111,12 @@ MachineStateSnapshot mapDe1StateInfoToMachineStateSnapshot({
       substate: MachineSubstate.pumpPurgeNeeded,
     );
   }
-  final state = !bengle && rawState == De1StateEnum.pistonPurge
-      ? De1StateEnum.unknown
-      : rawState;
+  final unsupported =
+      (!bengle && rawState == De1StateEnum.pistonPurge) ||
+      (!guidedDescale &&
+          (rawState == De1StateEnum.cooldown ||
+              rawState == De1StateEnum.waterPathRinse));
+  final state = unsupported ? De1StateEnum.unknown : rawState;
   final subState =
       De1SubState.fromHexValue(substateByte) ?? De1SubState.noState;
   return MachineStateSnapshot(
@@ -99,6 +124,40 @@ MachineStateSnapshot mapDe1StateInfoToMachineStateSnapshot({
     substate: mapDe1SubToMachineSubstate(subState),
   );
 }
+
+MachineSubstate? _mapGuidedDescaleSubstate(
+  De1StateEnum rawState,
+  int substateByte,
+) {
+  if (rawState == De1StateEnum.idle) {
+    return switch (substateByte) {
+      _descalePendingSubstateByte => MachineSubstate.descalePending,
+      _errorTooHotForDescaleSubstateByte =>
+        MachineSubstate.errorTooHotForDescale,
+      _ => null,
+    };
+  }
+  if (!isGuidedDescaleState(rawState) ||
+      substateByte >= _firstErrorSubstateByte) {
+    return null;
+  }
+  return mapDe1GuidedDescaleStep(substateByte);
+}
+
+MachineSubstate mapDe1GuidedDescaleStep(int rawStep) =>
+    switch (De1GuidedDescaleStep.fromHexValue(rawStep)) {
+      De1GuidedDescaleStep.precheck => MachineSubstate.descalePrecheck,
+      De1GuidedDescaleStep.cool => MachineSubstate.descaleCool,
+      De1GuidedDescaleStep.acidIn => MachineSubstate.descaleAcidIn,
+      De1GuidedDescaleStep.acidCharge => MachineSubstate.descaleAcidCharge,
+      De1GuidedDescaleStep.acidPass => MachineSubstate.descaleAcidPass,
+      De1GuidedDescaleStep.waterIn => MachineSubstate.descaleWaterIn,
+      De1GuidedDescaleStep.rinse => MachineSubstate.descaleRinse,
+      De1GuidedDescaleStep.finalWater => MachineSubstate.descaleFinalWater,
+      De1GuidedDescaleStep.done => MachineSubstate.descaleDone,
+      De1GuidedDescaleStep.serviceHold => MachineSubstate.descaleServiceHold,
+      null => MachineSubstate.idle,
+    };
 
 MachineSubstate mapDe1PistonPurgeStage(int rawStage) {
   switch (De1PistonPurgeStage.fromHexValue(rawStage)) {

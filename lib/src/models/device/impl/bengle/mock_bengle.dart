@@ -4,6 +4,8 @@ import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/cup_warmer.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/firmware_wake_window.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
+import 'package:reaprime/src/models/device/impl/bengle/mock_guided_descale.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
 import 'package:reaprime/src/models/device/impl/simulated_shot_weight_model.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
@@ -22,7 +24,8 @@ class MockBengle extends MockDe1
         BengleInterface,
         SimulatedDevice,
         PistonPurgeCapability,
-        StepShaperDefaultsReader {
+        StepShaperDefaultsReader,
+        GuidedDescaleCapability {
   MockBengle({
     super.deviceId = 'MockBengle',
     super.simulationTickInterval,
@@ -47,6 +50,67 @@ class MockBengle extends MockDe1
   int _pistonPurgeStage = 0;
   int _pistonPurgeLastResult = 0;
   _MockPistonPurgeStartTicket? _pendingPistonPurgeStart;
+  final MockGuidedDescale _guidedDescale = MockGuidedDescale();
+  GuidedDescaleStartTicket? _guidedDescaleStart;
+  MachineState? _lastMachineState;
+
+  @override
+  bool get guidedDescaleSupported => _pistonPurgeConnected;
+
+  @override
+  bool get guidedDescaleReported => guidedDescaleSupported;
+
+  void _requireGuidedDescale() {
+    if (!guidedDescaleSupported) {
+      throw const GuidedDescaleUnsupportedException();
+    }
+  }
+
+  @override
+  Future<GuidedDescaleStatus> readGuidedDescaleStatus() async {
+    _requireGuidedDescale();
+    return _guidedDescale.status;
+  }
+
+  @override
+  Future<GuidedDescaleRecord> readGuidedDescaleRecord() async {
+    _requireGuidedDescale();
+    return _guidedDescale.record;
+  }
+
+  @override
+  Future<void> sendGuidedDescaleCommand({
+    required int action,
+    required int promptNumber,
+  }) async {
+    _requireGuidedDescale();
+    _guidedDescale.command(action: action, promptNumber: promptNumber);
+  }
+
+  @override
+  GuidedDescaleStartTicket beginGuidedDescaleStart(GuidedDescalePhase phase) {
+    _requireGuidedDescale();
+    if (_guidedDescaleStart?.isCancelled == false) {
+      throw const GuidedDescaleStartPendingException();
+    }
+    if (!phase.permittedStates.contains(_lastMachineState)) {
+      throw GuidedDescaleStateConflictException(phase, _lastMachineState);
+    }
+    return _guidedDescaleStart = GuidedDescaleStartTicket(phase);
+  }
+
+  @override
+  Future<void> dispatchGuidedDescaleStart(
+    GuidedDescaleStartTicket ticket,
+  ) async {
+    try {
+      _requireGuidedDescale();
+      ticket.markDispatched();
+      _guidedDescale.start(ticket.phase);
+    } finally {
+      if (identical(_guidedDescaleStart, ticket)) _guidedDescaleStart = null;
+    }
+  }
 
   @override
   String get name => 'MockBengle';
@@ -135,6 +199,17 @@ class MockBengle extends MockDe1
 
   @override
   Future<void> requestState(MachineState newState) async {
+    if (guidedDescaleSupported) {
+      if (guidedDescaleOnlyStates.contains(newState) ||
+          newState == MachineState.descaling) {
+        throw GuidedDescaleRequiredException(newState);
+      }
+      if (newState == MachineState.idle) _guidedDescaleStart?.cancel();
+      if (_guidedDescale.active) {
+        if (newState == MachineState.idle) _guidedDescale.requestIdle();
+        return;
+      }
+    }
     if (!_simulatePistonPurge) {
       await super.requestState(newState);
       return;
@@ -206,7 +281,7 @@ class MockBengle extends MockDe1
   MachineSnapshot _fixtureSnapshot({
     required MachineState state,
     required MachineSubstate substate,
-    required bool requiredFlag,
+    required bool? requiredFlag,
   }) => MachineSnapshot(
     timestamp: DateTime.now(),
     state: MachineStateSnapshot(state: state, substate: substate),
@@ -225,6 +300,20 @@ class MockBengle extends MockDe1
 
   @override
   MachineSnapshot? simulateCustomSnapshot() {
+    if (guidedDescaleSupported && _guidedDescale.active) {
+      _guidedDescale.tick();
+      final state = _guidedDescale.active
+          ? _guidedDescale.snapshot
+          : const MachineStateSnapshot(
+              state: MachineState.idle,
+              substate: MachineSubstate.idle,
+            );
+      return _fixtureSnapshot(
+        state: state.state,
+        substate: state.substate,
+        requiredFlag: _simulatePistonPurge ? _pistonPurgeRequired : null,
+      );
+    }
     if (!_simulatePistonPurge ||
         !_pistonPurgeConnected ||
         _fixtureDelegatesToBase) {
@@ -534,6 +623,7 @@ class MockBengle extends MockDe1
   }
 
   void _integrateFlow(MachineSnapshot s) {
+    _lastMachineState = s.state.state;
     _weightModel
       ..targetVolumeCountStart = targetVolumeCountStart
       ..ingest(s);
@@ -584,6 +674,7 @@ class MockBengle extends MockDe1
   @override
   void simulateDisconnect() {
     _pistonPurgeConnected = false;
+    _guidedDescaleStart?.cancel();
     _handlePistonPurgeDisconnect();
     final flowSub = _flowSub;
     _flowSub = null;
@@ -594,6 +685,7 @@ class MockBengle extends MockDe1
   @override
   Future<void> dispose() async {
     _pistonPurgeConnected = false;
+    _guidedDescaleStart?.cancel();
     _cancelPendingPistonPurgeStartForDisconnect();
     final flowSub = _flowSub;
     _flowSub = null;
@@ -605,6 +697,7 @@ class MockBengle extends MockDe1
   @override
   Future<void> onDisconnect() async {
     _pistonPurgeConnected = false;
+    _guidedDescaleStart?.cancel();
     _fixtureDelegatesToBase = false;
     _handlePistonPurgeDisconnect();
     await _flowSub?.cancel();

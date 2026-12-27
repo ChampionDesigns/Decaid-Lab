@@ -1133,6 +1133,8 @@ components:
         - error
         - fwUpgrade
         - pistonPurge
+        - cooldown
+        - waterPathRinse
       example: espresso
     MachineSubstate:
       type: string
@@ -1189,6 +1191,18 @@ components:
         - purgeFlush
         - purgeDone
         - purgeUnknown
+        - descalePending
+        - descalePrecheck
+        - descaleCool
+        - descaleAcidIn
+        - descaleAcidCharge
+        - descaleAcidPass
+        - descaleWaterIn
+        - descaleRinse
+        - descaleFinalWater
+        - descaleDone
+        - descaleServiceHold
+        - errorTooHotForDescale
       example: preparingForShot
     ShotSettings:
       type: object

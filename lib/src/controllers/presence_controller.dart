@@ -5,6 +5,7 @@ import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
+import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/models/firmware_wake_window.dart';
@@ -434,6 +435,8 @@ class PresenceController {
       case MachineState.flush:
       case MachineState.cleaning:
       case MachineState.descaling:
+      case MachineState.cooldown:
+      case MachineState.waterPathRinse:
       case MachineState.fwUpgrade:
         return true;
       default:
@@ -521,14 +524,20 @@ class PresenceController {
             );
       });
     } on De1WriteQueueFullException catch (e, st) {
-      _log.warning('Failed to request schedIdle', e, st);
-      _firedScheduleIds.remove(scheduleId);
-      _scheduleRetryTimer ??= Timer(_firmwareSyncRetryDelay, () {
-        _scheduleRetryTimer = null;
-        _checkSchedules();
-      });
+      _retryScheduledWake(scheduleId, e, st);
+    } on GuidedDescaleStatusUnavailableException catch (e, st) {
+      _retryScheduledWake(scheduleId, e, st);
     } catch (e, st) {
       _log.warning('Failed to request schedIdle', e, st);
     }
+  }
+
+  void _retryScheduledWake(String scheduleId, Object error, StackTrace stack) {
+    _log.warning('Failed to request schedIdle', error, stack);
+    _firedScheduleIds.remove(scheduleId);
+    _scheduleRetryTimer ??= Timer(_firmwareSyncRetryDelay, () {
+      _scheduleRetryTimer = null;
+      _checkSchedules();
+    });
   }
 }

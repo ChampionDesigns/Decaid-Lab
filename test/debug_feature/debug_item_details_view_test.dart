@@ -8,6 +8,7 @@ import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/impl/mock_de1/mock_de1.dart';
+import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/debug_feature/debug_item_details_view.dart';
 import 'package:rxdart/subjects.dart';
 import 'package:shadcn_ui/shadcn_ui.dart';
@@ -148,6 +149,32 @@ void main() {
 
     test('returns Bengle label for a BengleInterface', () {
       expect(debugViewTitle(MockBengle()), equals('Bengle Details'));
+    });
+  });
+
+  testWidgets('the state list hides the states that need a start', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ScaffoldMessenger(
+        child: ShadApp(
+          home: De1DebugView(machine: _CalibrationDe1(), de1Controller: null),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final select = tester.widget<ShadSelect<MachineState>>(
+      find.byType(ShadSelect<MachineState>),
+    );
+    final states = select.options!
+        .whereType<ShadOption<MachineState>>()
+        .map((option) => option.value)
+        .toSet();
+
+    expect(MachineState.values.toSet().difference(states), {
+      MachineState.pistonPurge,
+      MachineState.cooldown,
+      MachineState.waterPathRinse,
     });
   });
 

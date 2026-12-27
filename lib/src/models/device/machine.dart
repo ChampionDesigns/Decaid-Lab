@@ -219,6 +219,8 @@ enum MachineState {
   error,
   fwUpgrade,
   pistonPurge,
+  cooldown,
+  waterPathRinse,
 }
 
 enum MachineSubstate {
@@ -280,6 +282,18 @@ enum MachineSubstate {
   purgeFlush,
   purgeDone,
   purgeUnknown,
+  descalePending,
+  descalePrecheck,
+  descaleCool,
+  descaleAcidIn,
+  descaleAcidCharge,
+  descaleAcidPass,
+  descaleWaterIn,
+  descaleRinse,
+  descaleFinalWater,
+  descaleDone,
+  descaleServiceHold,
+  errorTooHotForDescale,
 }
 
 class MachineStateSnapshot {
