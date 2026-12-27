@@ -19,7 +19,7 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 /// Bump deliberately, together with the enum updates the new contract needs.
 const int _expectedContractVersion = 9;
 
-const int _expectedRegisterCount = 66;
+const int _expectedRegisterCount = 69;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -71,6 +71,9 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(MMRItem.nativeShapeLatched, 'NativeShapeLatched'),
   ContractEntry(BengleMmr.pumpPurgeStatus, 'PumpPurgeStatus'),
   ContractEntry(MMRItem.curveShaperDefaults, 'CurveShaperDefaults'),
+  ContractEntry(BengleMmr.descaleStatus, 'DescaleStatus'),
+  ContractEntry(BengleMmr.descaleCommand, 'DescaleCommand'),
+  ContractEntry(BengleMmr.descaleRecord, 'DescaleRecord'),
   ContractEntry(BengleScaleMmr.endOfShotWeight, 'EndOfShotWeight'),
   ContractEntry(BengleScaleMmr.scaleTare, 'ScaleTare'),
   ContractEntry(BengleMmr.matSetPoint, 'MatSetPoint'),
@@ -203,6 +206,7 @@ const Map<String, String> boundExceptions = <String, String>{
   'SetLCCalPoint1': 'retired trigger, the written value is ignored',
   'SetLCCalPoint2': 'retired trigger, the written value is ignored',
   'ScaleTare': 'trigger, the written value is ignored',
+  'DescaleCommand': 'four bytes with separate meanings, not a scalar',
 };
 
 const Map<String, String> writableRowsWithoutAppEntry = <String, String>{
@@ -503,6 +507,9 @@ registers:
         'NativeShapeLatched',
         'PumpPurgeStatus',
         'CurveShaperDefaults',
+        'DescaleStatus',
+        'DescaleCommand',
+        'DescaleRecord',
       ]);
       for (final row in unreleased) {
         expect(fixtureNames, isNot(contains(row.name)));
