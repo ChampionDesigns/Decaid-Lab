@@ -1092,7 +1092,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "a firmware lane image only; the app reads it only when FeatureCaps bit 2 is set"
-    semantics: "Proposal. Read the 16 bytes in one read of four words (Len 3); one reply, so the bytes always agree. Little-endian. Byte 0 step: 0 no session, 1 to 9, 10 service hold. Byte 1 open prompt, 0 none, 1 to 8. Byte 2 prompt number, 0 when no prompt is open. Byte 3 bits 0-1 mode (0 not picked, 1 routine, 2 deep), bits 4-7 passes started (15 = 15 or more). Byte 4 bit 0 acid flag, bits 1-2 stored exposure, bit 3 heaters locked, bits 4-5 recommended level. Byte 5 cause of the last refusal, stop or hold. Byte 6 minutes left of the 3 h, 255 when the time does not run. Byte 7 progress in %, 255 when it is not known. Bytes 8-9 flow test reference, 10-11 first reading, 12-13 last reading, mbar, 0xFFFF none. Byte 14 flow of the last reading, 0.05 mL/s for each count, 255 none. Byte 15 zero."
+    semantics: "Proposal. Read the 16 bytes in one read of four words (Len 3); one reply, so the bytes always agree. Little-endian. Byte 0 step: 0 no session, 1 to 9, 10 service hold. Byte 1 open prompt, 0 none, 1 to 8. Byte 2 prompt number, 0 when no prompt is open. Byte 3 bits 0-1 have no meaning and the app ignores them (the machine has one program: an acid pass of 20 min that can repeat), bits 4-7 passes started (15 = 15 or more). Byte 4 bit 0 acid flag, bits 1-2 stored exposure, bit 3 heaters locked, bits 4-5 recommended level. Byte 5 cause of the last refusal, stop or hold. Byte 6 minutes left of the 3 h, 255 when the time does not run. Byte 7 progress in %, 255 when it is not known. Bytes 8-9 flow test reference, 10-11 first reading (after the first pass, in the acid), 12-13 last reading, mbar, 0xFFFF none. Byte 14 flow of the last reading, 0.05 mL/s for each count, 255 none. Byte 15 planned pause: 0 none; 1 to 254 the machine waits with the pump off, and this is the time left in units of 5 s, rounded up; 255 it waits with the pump off and the end is not known. Byte 15 is 0 while a prompt is open. Firmware without the planned pause sends 0."
 
   - name: DescaleCommand
     fw_row: 73
@@ -1109,7 +1109,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "a firmware lane image only; the app writes it only when FeatureCaps bit 2 is set"
-    semantics: "Proposal. Byte 0 action, 1 to 8. Byte 1 prompt number from DescaleStatus byte 2, 0 for actions 7 and 8. Bytes 2-3 zero. The machine ignores a number that is not the number of the open prompt and an action that is not in the row of that prompt. No write reply: the app reads DescaleStatus again."
+    semantics: "Proposal. Byte 0 action, 1 to 8. Byte 1 prompt number from DescaleStatus byte 2, 0 for actions 7 and 8. Bytes 2-3 zero. The machine ignores a number that is not the number of the open prompt and an action that is not in the row of that prompt. Prompt 8 (tank out or low) takes action 1; the machine refuses it with cause 4 or 5 in DescaleStatus byte 5 while the tank is out or low, and the prompt and its number stay. No write reply: the app reads DescaleStatus again."
 
   - name: DescaleRecord
     fw_row: 74
@@ -1123,7 +1123,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "a firmware lane image only; the app reads it only when FeatureCaps bit 2 is set"
-    semantics: "Proposal. The last session. One Len 7 request gives two reply frames (0x00803B10, 0x00803B20). Final only when DescaleStatus byte 0 is 0 and the acid flag is 0. Byte 0 format, 1; 0 = no record. Byte 1 result: 1 complete, 2 ended before any acid stroke, 3 owner clear, 4 not complete. Byte 2 mode and passes, as DescaleStatus byte 3. Byte 3 step at the end. Byte 4 cause. Byte 5 stored exposure. Bytes 6-7 acid minutes, 0xFFFF unknown. Bytes 8-15 acid volume and 16-23 rinse volume, mL, 4 x U16: steam heater, group, spigot, return. Bytes 24-25 and 26-27 restriction check before and after, mbar, 0xFFFF none. Bytes 28 and 29 the flow of these checks, 0.05 mL/s for each count, 255 none. Byte 30 result message, 0 to 3. Byte 31 session count, low byte."
+    semantics: "Proposal. The last session. One Len 7 request gives two reply frames (0x00803B10, 0x00803B20). Final only when DescaleStatus byte 0 is 0 and the acid flag is 0. Byte 0 format, 1; 0 = no record. Byte 1 result: 1 complete, 2 ended before any acid stroke, 3 owner clear, 4 not complete. Byte 2 passes, as DescaleStatus byte 3. Byte 3 step at the end. Byte 4 cause. Byte 5 stored exposure. Bytes 6-7 acid minutes, 0xFFFF unknown. Bytes 8-15 acid volume and 16-23 rinse volume, mL, 4 x U16: steam heater, group, spigot, return. Bytes 24-25 and 26-27 restriction checks, mbar, 0xFFFF none: the first after the first pass, in the acid; the last in plain water, after the rinse. Bytes 28 and 29 the flow of these checks, 0.05 mL/s for each count, 255 none. Byte 30 result message: 0 not available, 1 flow improved, 2 the flow is normal, 3 restriction persists. Byte 31 session count, low byte."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle

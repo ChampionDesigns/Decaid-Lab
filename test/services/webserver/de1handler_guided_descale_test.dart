@@ -193,7 +193,7 @@ void main() {
       final (api, transport) = await _bengleApi();
       const bytes = [
         3, 2, 17, 0x01, 0x09, 0, 178, 255, //
-        0xFF, 0xFF, 0x38, 0x04, 0x38, 0x04, 160, 0,
+        0xFF, 0xFF, 0x38, 0x04, 0x38, 0x04, 160, 120,
       ];
       transport.queueMmrResponseRawSequence(BengleMmr.descaleStatus, [
         bytes,
@@ -206,7 +206,6 @@ void main() {
         'step': 3,
         'prompt': 2,
         'promptNumber': 17,
-        'mode': 1,
         'passes': 0,
         'acidFlag': true,
         'exposure': 0,
@@ -219,6 +218,8 @@ void main() {
         'flowFirst': 1080,
         'flowLast': 1080,
         'lastFlow': 8.0,
+        'plannedPause': true,
+        'plannedPauseSeconds': 600,
       });
       expect((await api.get('descale')).body['step'], 4);
     });
@@ -313,6 +314,26 @@ void main() {
       }
     });
 
+    test('action 1 at the tank prompt goes to the machine', () async {
+      final (api, transport) = await _bengleApi();
+      await _emitState(transport, De1StateEnum.waterPathRinse);
+      transport.queueMmrResponseRaw(BengleMmr.descaleStatus, [
+        7, 8, 21, 0x11, 0x09, 5, 255, 255, //
+        0xFF, 0xFF, 0x38, 0x04, 0x38, 0x04, 160, 0,
+      ]);
+      final status = (await api.get('descale')).body;
+      expect(status['prompt'], 8);
+      expect(status['cause'], 5);
+      transport.writes.clear();
+
+      final result = await api.command(1, status['promptNumber']);
+
+      expect(result.status, 202);
+      expect(transport.writes.single.data.sublist(0, 8), [
+        4, 0x80, 0x3B, 0x00, 1, 21, 0, 0, //
+      ]);
+    });
+
     test('a state request outside a start gives 409', () async {
       final (api, transport) = await _bengleApi();
       for (final state in ['descaling', 'cooldown', 'waterPathRinse']) {
@@ -337,7 +358,9 @@ void main() {
     late _Api api;
 
     setUp(() async {
-      machine = MockBengle();
+      machine = MockBengle(
+        simulationTickInterval: const Duration(milliseconds: 10),
+      );
       addTearDown(machine.disconnect);
       api = await _api(machine);
       await machine.currentSnapshot
@@ -396,13 +419,13 @@ void main() {
       await untilState(MachineState.cooldown);
       expect((await api.start('acid')).status, 409);
       await answer(1, 1);
-      await untilStatus((s) => s['mode'] == 1);
       await untilState(MachineState.idle);
       expect((await api.get('descale')).body['step'], 2);
 
       expect((await api.start('acid')).status, 202);
       await answer(2, 2);
       await answer(4, 1);
+      await answer(8, 1);
       await answer(5, 1);
       final end = await untilStatus((s) => s['step'] == 0 && !s['acidFlag']);
       expect(end['promptNumber'], 0);
@@ -442,7 +465,6 @@ void main() {
       await api.start('cooldown');
       final prompt = await untilStatus((s) => s['prompt'] == 1);
       await api.command(1, prompt['promptNumber']);
-      await untilStatus((s) => s['mode'] == 1);
       await untilState(MachineState.idle);
       await api.start('acid');
       final acid = await untilStatus((s) => s['prompt'] == 2);

@@ -332,16 +332,43 @@ the routes return 404 and `descaling` works as on a DE1.
    the status again: a changed prompt, step or cause is the only confirmation.
    Do not lock the answer because of the tank or the water level. The machine
    counts a refused answer and needs it to leave the prompt.
+   Prompt 8 (the tank is out or low) waits for action 1. While the tank is
+   still out or low, the prompt and its number stay and `cause` is 4 or 5.
 4. **Start the acid phase.** When the cooldown ends, the state is `idle` with
-   `descalePending`. Send phase `acid`. The machine changes to
-   `waterPathRinse` by itself. Phase `rinse` is only for a machine with
-   `acidFlag` true that waits in `idle`, `needsWater` or `busy`.
+   `descalePending`. Send phase `acid` within 2 h, or the session ends. The
+   machine changes to `waterPathRinse` by itself. Phase `rinse` is only for a
+   machine with `acidFlag` true that waits in `idle`, `needsWater` or `busy`.
 5. **Stop with `PUT /api/v1/machine/state/idle`.** After the acid prompt a stop
    goes to the rinse, not to normal use.
 6. **Read the record** when `step` is 0 and `acidFlag` is false. The machine
    can still replace the record before that.
 7. **After a lost connection**, read the status, send action 8 and continue at
    the open prompt with its new number.
+
+### Program and flow test
+
+The machine has one program: an acid pass of 20 min that can repeat. Prompt 3
+offers one more pass and can come after each pass. `flowFirst` is a reading in
+the acid after the first pass, so it is null before that pass ends. In the
+record, `restrictionBefore` is the same reading and `restrictionAfter` is the
+check in plain water after the rinse. `message` 2 means that the flow is
+normal.
+
+### Planned pauses
+
+In some steps the machine waits with the pump off, for example to soak parts
+in the rinse. Show this, or the user thinks that the machine stopped.
+
+| `plannedPause` | `plannedPauseSeconds` | Meaning |
+| --- | --- | --- |
+| false | null | No planned pause. |
+| true | 5 to 1270 | Time left, rounded up to a multiple of 5 s. |
+| true | null | The end is not known. |
+
+Count down between two reads and correct the time at each read. Both fields
+show no pause while a prompt is open. False alone does not mean that the pump
+runs: after the cooldown the machine waits in `idle` for phase `acid`.
+Firmware before the planned pause always gives false.
 
 ### What Decaid does
 
@@ -360,8 +387,10 @@ the routes return 404 and `descaling` works as on a DE1.
 ### Simulate a guided descale
 
 Use `--dart-define=simulate=bengle`. The simulated Bengle always advertises
-`guidedDescale`. It runs one routine pass with prompts 1, 2, 4 and 5, and
-stores a record. It checks the client workflow, not flow, heat or water.
+`guidedDescale`. It runs one pass with prompts 1, 2, 4, 8 and 5, and stores a
+record. The cooldown and the rinse have a planned pause of 10 s. Prompt 8 opens
+one time in the rinse, and a short pause without a known end comes after it.
+It checks the client workflow, not flow, heat or water.
 
 ## EBus tap
 
