@@ -983,10 +983,15 @@ paths:
         answered. The machine ignores an old number and an action that does
         not belong to the open prompt. Actions 7 and 8 take `promptNumber` 0.
         The machine sends no reply: read the status again and look for a
-        changed prompt, step or cause. Prompt 8 takes action 1. After
-        a refused answer the prompt stays and `cause` is 4 (no tank) or 5
-        (low level). The rinse needs about 1.2 L, so prompt 4, and prompt 8
-        in the rinse, can refuse with cause 5 above the refill mark.
+        changed prompt, step or cause. A new prompt number alone does not
+        mean that the machine accepted the answer: read the prompt, step
+        and cause. Prompt 8 takes action 1. After a refused answer the
+        prompt stays and `cause` is 4 (no tank) or 5 (low level).
+        Exception: at prompts 4 and 5 the third counted refusal opens
+        prompt 6. Ask the user for at least 1.5 L for the rinse. With less,
+        prompt 4, and prompt 8 in the rinse, can refuse with cause 5 above
+        the refill mark. The machine does this at most two times for each
+        prompt and does not count these refusals.
       tags: [Machine]
       requestBody:
         required: true

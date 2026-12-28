@@ -358,7 +358,7 @@ normal.
 Prompt 8 (the tank is out or low) waits for action 1. After a refused answer
 the prompt and its number stay, and `cause` is 4 (no tank) or 5 (low level).
 
-The rinse needs about 1.2 L, so ask the user for at least 1.5 L. With less, the
+Ask the user for at least 1.5 L for the rinse. With less, the
 machine can refuse the answer at prompt 4, and at prompt 8 in the rinse, with
 `cause` 5, although the tank is above the refill mark. It does this at most two
 times for each prompt, and does not count these two answers.
