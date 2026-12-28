@@ -28,6 +28,9 @@ int? _byteOrNull(int value) => value == 0xFF ? null : value;
 
 int? _wordOrNull(int value) => value == 0xFFFF ? null : value;
 
+int? _pauseSecondsOrNull(int value) =>
+    value == 0 || value == 0xFF ? null : value * 5;
+
 double? _flowOrNull(int value) => value == 0xFF ? null : value / 20;
 
 ByteData _payloadView(List<int> payload, int length, String label) {
@@ -44,7 +47,6 @@ class GuidedDescaleStatus {
     required this.step,
     required this.prompt,
     required this.promptNumber,
-    required this.mode,
     required this.passes,
     required this.acidFlag,
     required this.exposure,
@@ -57,6 +59,8 @@ class GuidedDescaleStatus {
     required this.flowFirst,
     required this.flowLast,
     required this.lastFlow,
+    required this.plannedPause,
+    required this.plannedPauseSeconds,
   });
 
   factory GuidedDescaleStatus.decode(List<int> payload) {
@@ -65,14 +69,13 @@ class GuidedDescaleStatus {
       kGuidedDescaleStatusLength,
       'DescaleStatus',
     );
-    final modeAndPasses = data.getUint8(3);
     final locks = data.getUint8(4);
+    final pause = data.getUint8(15);
     return GuidedDescaleStatus(
       step: data.getUint8(0),
       prompt: data.getUint8(1),
       promptNumber: data.getUint8(2),
-      mode: modeAndPasses & 0x03,
-      passes: modeAndPasses >> 4,
+      passes: data.getUint8(3) >> 4,
       acidFlag: (locks & 0x01) != 0,
       exposure: (locks >> 1) & 0x03,
       heatersLocked: (locks & 0x08) != 0,
@@ -84,13 +87,14 @@ class GuidedDescaleStatus {
       flowFirst: _wordOrNull(data.getUint16(10, Endian.little)),
       flowLast: _wordOrNull(data.getUint16(12, Endian.little)),
       lastFlow: _flowOrNull(data.getUint8(14)),
+      plannedPause: pause != 0,
+      plannedPauseSeconds: _pauseSecondsOrNull(pause),
     );
   }
 
   final int step;
   final int prompt;
   final int promptNumber;
-  final int mode;
   final int passes;
   final bool acidFlag;
   final int exposure;
@@ -103,6 +107,8 @@ class GuidedDescaleStatus {
   final int? flowFirst;
   final int? flowLast;
   final double? lastFlow;
+  final bool plannedPause;
+  final int? plannedPauseSeconds;
 
   bool get permitsAutomaticStateRequest => step == 0 && !acidFlag;
 
@@ -110,7 +116,6 @@ class GuidedDescaleStatus {
     'step': step,
     'prompt': prompt,
     'promptNumber': promptNumber,
-    'mode': mode,
     'passes': passes,
     'acidFlag': acidFlag,
     'exposure': exposure,
@@ -123,6 +128,8 @@ class GuidedDescaleStatus {
     'flowFirst': flowFirst,
     'flowLast': flowLast,
     'lastFlow': lastFlow,
+    'plannedPause': plannedPause,
+    'plannedPauseSeconds': plannedPauseSeconds,
   };
 }
 
@@ -158,7 +165,6 @@ class GuidedDescaleVolumes {
 class GuidedDescaleRecord {
   const GuidedDescaleRecord({
     required this.result,
-    this.mode,
     this.passes,
     this.step,
     this.cause,
@@ -189,11 +195,9 @@ class GuidedDescaleRecord {
         'DescaleRecord format $format is not known',
       );
     }
-    final modeAndPasses = data.getUint8(2);
     return GuidedDescaleRecord(
       result: data.getUint8(1),
-      mode: modeAndPasses & 0x03,
-      passes: modeAndPasses >> 4,
+      passes: data.getUint8(2) >> 4,
       step: data.getUint8(3),
       cause: data.getUint8(4),
       exposure: data.getUint8(5),
@@ -210,7 +214,6 @@ class GuidedDescaleRecord {
   }
 
   final int result;
-  final int? mode;
   final int? passes;
   final int? step;
   final int? cause;
@@ -227,7 +230,6 @@ class GuidedDescaleRecord {
 
   Map<String, dynamic> toJson() => {
     'result': result,
-    'mode': mode,
     'passes': passes,
     'step': step,
     'cause': cause,

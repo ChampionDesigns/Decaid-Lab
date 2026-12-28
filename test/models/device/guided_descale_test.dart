@@ -27,7 +27,6 @@ void main() {
         'step': 3,
         'prompt': 2,
         'promptNumber': 17,
-        'mode': 1,
         'passes': 0,
         'acidFlag': true,
         'exposure': 0,
@@ -40,14 +39,32 @@ void main() {
         'flowFirst': 1080,
         'flowLast': 1080,
         'lastFlow': 8.0,
+        'plannedPause': false,
+        'plannedPauseSeconds': null,
       });
     });
+
+    for (final (byte, pause, seconds) in [
+      (0, false, null),
+      (1, true, 5),
+      (120, true, 600),
+      (254, true, 1270),
+      (255, true, null),
+    ]) {
+      test('decodes the planned pause byte $byte', () {
+        final status = GuidedDescaleStatus.decode(_with(_status, {15: byte}));
+        expect(status.plannedPause, pause);
+        expect(status.plannedPauseSeconds, seconds);
+        final json = status.toJson();
+        expect(json['plannedPause'], pause);
+        expect(json, containsPair('plannedPauseSeconds', seconds));
+      });
+    }
 
     test('decodes the packed bits of bytes 3 and 4', () {
       final status = GuidedDescaleStatus.decode(
         _with(_status, {3: 0xF2, 4: 0x34}),
       );
-      expect(status.mode, 2);
       expect(status.passes, 15);
       expect(status.acidFlag, isFalse);
       expect(status.exposure, 2);
@@ -92,7 +109,6 @@ void main() {
     test('decodes the full example', () {
       expect(GuidedDescaleRecord.decode(_record).toJson(), {
         'result': 1,
-        'mode': 1,
         'passes': 1,
         'step': 9,
         'cause': 0,
@@ -125,7 +141,7 @@ void main() {
     test('format 0 gives result 0 and null for all other values', () {
       final json = GuidedDescaleRecord.decode(_with(_record, {0: 0})).toJson();
       expect(json.remove('result'), 0);
-      expect(json, hasLength(14));
+      expect(json, hasLength(13));
       expect(json.values, everyElement(isNull));
     });
 
