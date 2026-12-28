@@ -1109,7 +1109,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "a firmware lane image only; the app writes it only when FeatureCaps bit 2 is set"
-    semantics: "Proposal. Byte 0 action, 1 to 8. Byte 1 prompt number from DescaleStatus byte 2, 0 for actions 7 and 8. Bytes 2-3 zero. The machine ignores a number that is not the number of the open prompt and an action that is not in the row of that prompt. Prompt 8 (tank out or low) takes action 1; the machine refuses it with cause 4 (no tank) or 5 (low level) in DescaleStatus byte 5, and the prompt and its number stay. Prompt 4, and prompt 8 in step 7, refuse with cause 5 below about 1.2 L, at most two times for each prompt. No write reply: the app reads DescaleStatus again."
+    semantics: "Proposal. Byte 0 action, 1 to 8. Byte 1 prompt number from DescaleStatus byte 2, 0 for actions 7 and 8. Bytes 2-3 zero. The machine ignores a number that is not the number of the open prompt and an action that is not in the row of that prompt. Prompt 8 (tank out or low) takes action 1; the machine refuses it with cause 4 (no tank) or 5 (low level) in DescaleStatus byte 5, and the prompt and its number stay. Ask the user for at least 1.5 L for the rinse: with less, prompt 4, and prompt 8 in step 7, can refuse with cause 5 above the refill mark, at most two times for each prompt. No write reply: the app reads DescaleStatus again."
 
   - name: DescaleRecord
     fw_row: 74
