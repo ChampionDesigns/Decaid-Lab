@@ -224,11 +224,11 @@ class MockGuidedDescale {
       acidMinutes: 24,
       acidVolume: volumes,
       rinseVolume: volumes,
-      restrictionBefore: _restriction,
+      restrictionBefore: _measured ? _restriction : null,
       restrictionAfter: 1050,
-      flowBefore: _flow,
+      flowBefore: _measured ? _flow : null,
       flowAfter: _flow,
-      message: 1,
+      message: _measured ? 1 : 0,
       sessionCount: _sessionCount,
     );
   }

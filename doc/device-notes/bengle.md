@@ -330,10 +330,9 @@ the routes return 404 and `descaling` works as on a DE1.
    second. Show the text for `prompt` and answer with
    `POST /api/v1/machine/descale/command` and the current `promptNumber`. Read
    the status again: a changed prompt, step or cause is the only confirmation.
-   Do not lock the answer because of the tank or the water level. The machine
-   counts a refused answer and needs it to leave the prompt.
-   Prompt 8 (the tank is out or low) waits for action 1. While the tank is
-   still out or low, the prompt and its number stay and `cause` is 4 or 5.
+   Do not lock the answer because of the tank or the water level. At prompts
+   4 and 5 the machine counts a refused answer and needs it to leave the
+   prompt. It does not count a refused answer at prompts 2 and 8.
 4. **Start the acid phase.** When the cooldown ends, the state is `idle` with
    `descalePending`. Send phase `acid` within 2 h, or the session ends. The
    machine changes to `waterPathRinse` by itself. Phase `rinse` is only for a
@@ -353,6 +352,20 @@ the acid after the first pass, so it is null before that pass ends. In the
 record, `restrictionBefore` is the same reading and `restrictionAfter` is the
 check in plain water after the rinse. `message` 2 means that the flow is
 normal.
+
+### Tank and water level
+
+Prompt 8 (the tank is out or low) waits for action 1. After a refused answer
+the prompt and its number stay, and `cause` is 4 (no tank) or 5 (low level).
+
+The rinse needs about 1.2 L, so ask the user for at least 1.5 L. With less, the
+machine can refuse the answer at prompt 4, and at prompt 8 in the rinse, with
+`cause` 5, although the tank is above the refill mark. It does this at most two
+times for each prompt, and does not count these two answers.
+
+After prompt 8 in the rinse, the rinse can start again from its beginning. Tell
+the user to empty the jug and the drip tray too. The soak can then come two
+times.
 
 ### Planned pauses
 

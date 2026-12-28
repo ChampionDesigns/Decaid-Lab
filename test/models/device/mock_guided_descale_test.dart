@@ -83,6 +83,21 @@ void main() {
     expect(machine.status.flowLast, isNotNull);
   });
 
+  test('a stop before the end of the pass leaves no first reading', () {
+    coolDown();
+    machine.start(GuidedDescalePhase.acid);
+    machine.requestIdle();
+    answer(1);
+    tickUntil((s) => s.prompt == 8);
+    answer(1);
+    tickUntil((s) => s.prompt == 5);
+    answer(1);
+    tickUntil((s) => s.step == 0 && !s.acidFlag);
+    expect(machine.record.restrictionBefore, isNull);
+    expect(machine.record.flowBefore, isNull);
+    expect(machine.record.message, 0);
+  });
+
   test('the tank prompt waits for action 1', () {
     openRinse();
     final before = tickUntil((s) => s.prompt == 8);
