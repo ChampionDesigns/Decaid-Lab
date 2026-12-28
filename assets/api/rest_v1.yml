@@ -932,7 +932,8 @@ paths:
         means that the request was sent, not that the machine accepted it. The
         machine refuses with substate `errorTooHotForDescale` and a `cause` in
         the status. Stop with `PUT /api/v1/machine/state/idle`. The machine
-        goes from the acid to the rinse by itself.
+        goes from the acid to the rinse by itself. After the cooldown the
+        machine waits up to 2 h for `acid`; then the session ends.
       tags: [Machine]
       requestBody:
         required: true
@@ -982,7 +983,10 @@ paths:
         answered. The machine ignores an old number and an action that does
         not belong to the open prompt. Actions 7 and 8 take `promptNumber` 0.
         The machine sends no reply: read the status again and look for a
-        changed prompt, step or cause.
+        changed prompt, step or cause. Prompt 8 takes action 1. After
+        a refused answer the prompt stays and `cause` is 4 (no tank) or 5
+        (low level). The rinse needs about 1.2 L, so prompt 4, and prompt 8
+        in the rinse, can refuse with cause 5 above the refill mark.
       tags: [Machine]
       requestBody:
         required: true
@@ -997,8 +1001,8 @@ paths:
                   minimum: 1
                   maximum: 8
                   description: >-
-                    1 water is in the tank, 2 acid is in the tank, 3 second
-                    pass, 4 finish and rinse, 5 ask to clear the acid flag,
+                    1 water is in the tank, 2 acid is in the tank, 3 one
+                    more pass, 4 finish and rinse, 5 ask to clear the acid flag,
                     6 confirm the clear of the acid flag, 7 permit one more
                     rinse attempt (support only), 8 this client continues the
                     session.
@@ -9406,7 +9410,6 @@ components:
         - step
         - prompt
         - promptNumber
-        - mode
         - passes
         - acidFlag
         - exposure
@@ -9419,6 +9422,8 @@ components:
         - flowFirst
         - flowLast
         - lastFlow
+        - plannedPause
+        - plannedPauseSeconds
       properties:
         step:
           type: integer
@@ -9427,19 +9432,15 @@ components:
         prompt:
           type: integer
           description: >-
-            Open prompt: 0 none, 1 plain water, 2 acid in, 3 second pass offer, 4 fresh water, 5 final water, 6 rinse failed, 7 warning before the acid flag is cleared, 8 tank is out or low.
+            Open prompt: 0 none, 1 plain water, 2 acid in, 3 offer of one more acid pass (can come after each pass), 4 fresh water, 5 final water, 6 rinse failed, 7 warning before the acid flag is cleared, 8 tank is out or low.
         promptNumber:
           type: integer
           description: >-
             Number of the open prompt, 1 to 255; 0 when no prompt is open.
-        mode:
-          type: integer
-          description: >-
-            0 not picked, 1 routine, 2 deep.
         passes:
           type: integer
           description: >-
-            Acid passes started; 15 means 15 or more.
+            Acid passes started; 15 means 15 or more. The machine has one program: an acid pass of 20 min that can repeat.
         acidFlag:
           type: boolean
           description: >-
@@ -9479,7 +9480,7 @@ components:
           type: integer
           nullable: true
           description: >-
-            First flow test reading in mbar.
+            First flow test reading in mbar, in the acid; null before the first pass ends.
         flowLast:
           type: integer
           nullable: true
@@ -9490,11 +9491,21 @@ components:
           nullable: true
           description: >-
             Flow of the last reading in mL/s.
+        plannedPause:
+          type: boolean
+          description: >-
+            Whether the machine waits with the pump off as a part of the step. False while a prompt is open. Firmware that does not report a planned pause always gives false.
+        plannedPauseSeconds:
+          type: integer
+          nullable: true
+          minimum: 5
+          maximum: 1270
+          description: >-
+            Time left of the planned pause in seconds, rounded up to a multiple of 5. Null without a planned pause, and also when `plannedPause` is true and the end is not known.
     GuidedDescaleRecord:
       type: object
       required:
         - result
-        - mode
         - passes
         - step
         - cause
@@ -9513,11 +9524,6 @@ components:
           type: integer
           description: >-
             0 no record, 1 complete, 2 ended before any acid, 3 acid flag cleared by the owner, 4 not complete.
-        mode:
-          type: integer
-          nullable: true
-          description: >-
-            0 not picked, 1 routine, 2 deep.
         passes:
           type: integer
           nullable: true
@@ -9559,12 +9565,12 @@ components:
           type: integer
           nullable: true
           description: >-
-            Restriction check in plain water before the descale, in mbar.
+            Restriction check in the acid after the first pass, in mbar.
         restrictionAfter:
           type: integer
           nullable: true
           description: >-
-            Restriction check in plain water after the descale, in mbar.
+            Restriction check in plain water after the rinse, in mbar.
         flowBefore:
           type: number
           nullable: true
@@ -9579,7 +9585,7 @@ components:
           type: integer
           nullable: true
           description: >-
-            0 not available, 1 flow improved, 2 no measurable change, 3 restriction persists.
+            0 not available, 1 flow improved, 2 the flow is normal, 3 restriction persists.
         sessionCount:
           type: integer
           nullable: true
