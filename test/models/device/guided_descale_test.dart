@@ -41,6 +41,7 @@ void main() {
         'lastFlow': 8.0,
         'plannedPause': false,
         'plannedPauseSeconds': null,
+        'tankCheck': null,
       });
     });
 
@@ -52,12 +53,34 @@ void main() {
       (255, true, null),
     ]) {
       test('decodes the planned pause byte $byte', () {
-        final status = GuidedDescaleStatus.decode(_with(_status, {15: byte}));
+        final status = GuidedDescaleStatus.decode(
+          _with(_status, {1: 0, 2: 0, 15: byte}),
+        );
         expect(status.plannedPause, pause);
         expect(status.plannedPauseSeconds, seconds);
         final json = status.toJson();
         expect(json['plannedPause'], pause);
         expect(json, containsPair('plannedPauseSeconds', seconds));
+        expect(json, containsPair('tankCheck', null));
+      });
+    }
+
+    for (final (prompt, byte, tankCheck) in [
+      (4, 0, null),
+      (4, 1, 1),
+      (4, 6, 6),
+      (2, 2, 2),
+      (5, 5, 5),
+      (8, 3, 3),
+      (1, 3, null),
+    ]) {
+      test('decodes byte 15 = $byte at prompt $prompt without a pause', () {
+        final json = GuidedDescaleStatus.decode(
+          _with(_status, {1: prompt, 15: byte}),
+        ).toJson();
+        expect(json, containsPair('tankCheck', tankCheck));
+        expect(json['plannedPause'], isFalse);
+        expect(json, containsPair('plannedPauseSeconds', null));
       });
     }
 

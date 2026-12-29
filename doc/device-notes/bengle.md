@@ -330,9 +330,8 @@ the routes return 404 and `descaling` works as on a DE1.
    second. Show the text for `prompt` and answer with
    `POST /api/v1/machine/descale/command` and the current `promptNumber`. Read
    the status again: a changed prompt, step or cause is the only confirmation.
-   Do not lock the answer because of the tank or the water level. At prompts
-   4 and 5 the machine counts a refused answer and needs it to leave the
-   prompt. It does not count a refused answer at prompts 2 and 8.
+   Permit the answer to a tank prompt as `tankCheck` says (see
+   [Tank and water level](#tank-and-water-level)).
 4. **Start the acid phase.** When the cooldown ends, the state is `idle` with
    `descalePending`. Send phase `acid` within 2 h, or the session ends. The
    machine changes to `waterPathRinse` by itself. Phase `rinse` is only for a
@@ -355,17 +354,50 @@ normal.
 
 ### Tank and water level
 
-Prompt 8 (the tank is out or low) waits for action 1. After a refused answer
-the prompt and its number stay, and `cause` is 4 (no tank) or 5 (low level).
+While prompt 2, 4, 5 or 8 is open, `tankCheck` shows what the tank needs.
+Prompt 8 (the tank is out or low) waits for action 1.
 
-Ask the user for at least 1.5 L for the rinse. With less, the
-machine can refuse the answer at prompt 4, and at prompt 8 in the rinse, with
-`cause` 5, although the tank is above the refill mark. It does this at most two
-times for each prompt, and does not count these two answers.
+| `tankCheck` | The machine | Answer |
+| --- | --- | --- |
+| null | The firmware does not report it. | On |
+| 1 | The tank is ready. | On |
+| 2 | Waits for the tank to go out. Never at prompt 8. | Off |
+| 3 | The tank is out. | Off |
+| 4 | The tank is in, with no good level yet. This can take 15 s. | Off |
+| 5 | The level is below the refill mark. | Off |
+| 6 | Ready, but with less water than one rinse needs. Only at prompt 4. | On; ask the user to fill the tank. |
 
-After prompt 8 in the rinse, the rinse can start again from its beginning. Tell
-the user to empty the jug and the drip tray too. The soak can then come two
-times.
+- **A refused answer counts nothing.** The prompt and its number stay, and
+  `cause` is 4 (no tank) or 5 (low level).
+- **One tank change is enough** for each prompt.
+- **Give a way out for a broken tank sensor.** At prompts 4 and 5 with
+  `tankCheck` 2 to 5, ask the user if the tank is in, then send action 9. It
+  opens prompt 6 and counts no failed rinse. At prompts 2 and 8 the user can
+  stop.
+- **Prompt 6 can also open after an answer** at prompt 4 or 5, when the tank is
+  ready but the machine cannot go on. `cause` gives the reason, and no failed
+  rinse is counted.
+- **Action 1 at prompt 6** opens prompt 5 if prompt 6 came from prompt 5, else
+  prompt 4. It does not ask for a tank change again.
+- **Two failed rinses block action 1 at prompt 6.** Only a rinse that started
+  and stopped is a failed rinse. After two, the machine ignores action 1: the
+  prompt and its number stay, until action 7 permits one more rinse or the
+  machine restarts.
+- **After prompt 8 the rinse goes on at the same point.** At prompt 4 ask the
+  user for at least 1.5 L.
+
+Firmware that gives null at these prompts works differently:
+
+- It does not know action 9. Do not turn the answer off: it counts a refused
+  answer at prompts 4 and 5, and the third one opens prompt 6 and
+  is a failed rinse too.
+- Action 1 at prompt 6 opens prompt 4 and needs a new tank change. The limit of
+  two failed rinses is the same.
+- With less than 1.5 L it can refuse the answer at prompt 4, and at prompt 8 in
+  the rinse, with `cause` 5 above the refill mark. It does this at most two
+  times for each prompt and does not count these two answers.
+- After prompt 8 the rinse can start again from its beginning. Tell the user to
+  empty the jug and the drip tray too.
 
 ### Planned pauses
 
@@ -403,6 +435,9 @@ Use `--dart-define=simulate=bengle`. The simulated Bengle always advertises
 `guidedDescale`. It runs one pass with prompts 1, 2, 4, 8 and 5, and stores a
 record. The cooldown and the rinse have a planned pause of 10 s. Prompt 8 opens
 one time in the rinse, and a short pause without a known end comes after it.
+At prompts 2, 4 and 5 `tankCheck` goes 2, 3, 4 and then 1, and at prompt 8 it
+goes 3, 4, 1; each value stays 2 s. Prompt 4 ends with 6 in place of 1. Action 9
+opens prompt 6 at prompts 4 and 5, and action 1 goes back.
 It checks the client workflow, not flow, heat or water.
 
 ## EBus tap

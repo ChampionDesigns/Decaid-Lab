@@ -22,10 +22,15 @@ void main() {
     return seen;
   }
 
-  void answer(int action) => machine.command(
+  void press(int action) => machine.command(
     action: action,
     promptNumber: machine.status.promptNumber,
   );
+
+  void answer(int action) {
+    tickUntil((s) => [null, 1, 6].contains(s.tankCheck));
+    press(action);
+  }
 
   List<int?> pauses(List<GuidedDescaleStatus> statuses) {
     final result = <int?>[];
@@ -147,4 +152,77 @@ void main() {
     }
     expect(machine.record.sessionCount, 2);
   });
+
+  void openPrompt(int prompt) {
+    coolDown();
+    machine.start(GuidedDescalePhase.acid);
+    for (final (open, action) in [(2, 2), (4, 1), (8, 1), (5, 1)]) {
+      tickUntil((s) => s.prompt == open);
+      if (open == prompt) return;
+      answer(action);
+    }
+  }
+
+  for (final (prompt, action, checks) in [
+    (2, 2, [2, 3, 4, 1]),
+    (4, 1, [2, 3, 4, 6]),
+    (5, 1, [2, 3, 4, 1]),
+    (8, 1, [3, 4, 1]),
+  ]) {
+    test('prompt $prompt shows the tank and refuses an early answer', () {
+      openPrompt(prompt);
+      final number = machine.status.promptNumber;
+      for (final check in checks) {
+        tickUntil((s) => s.tankCheck == check);
+        expect(machine.status.prompt, prompt);
+        expect(machine.status.plannedPause, isFalse);
+        press(action);
+        if (check == checks.last) break;
+        expect(machine.status.promptNumber, number);
+        expect(machine.status.tankCheck, check);
+        expect(machine.status.cause, check == 4 ? 5 : 4);
+      }
+      expect(machine.status.prompt, 0);
+      expect(machine.status.tankCheck, isNull);
+      expect(machine.status.cause, 0);
+    });
+  }
+
+  for (final (prompt, check, cause) in [(4, 2, 4), (4, 4, 5), (5, 3, 4)]) {
+    test('action 9 at prompt $prompt with tank value $check goes to prompt 6 '
+        'and back', () {
+      openPrompt(prompt);
+      tickUntil((s) => s.tankCheck == check);
+      final step = machine.status.step;
+
+      press(9);
+
+      expect(machine.status.prompt, 6);
+      expect(machine.status.tankCheck, isNull);
+      expect(machine.status.cause, cause);
+      for (var i = 0; i < _tickLimit; i++) {
+        machine.tick();
+      }
+
+      press(1);
+
+      expect(machine.status.prompt, prompt);
+      expect(machine.status.step, step);
+      expect(machine.status.tankCheck, check);
+      expect(machine.status.cause, 0);
+      answer(1);
+      expect(machine.status.prompt, 0);
+    });
+  }
+
+  for (final (prompt, check) in [(4, 6), (5, 1), (2, 2), (8, 3)]) {
+    test('action 9 does nothing at prompt $prompt with tank value $check', () {
+      openPrompt(prompt);
+      tickUntil((s) => s.tankCheck == check);
+      final number = machine.status.promptNumber;
+      press(9);
+      expect(machine.status.prompt, prompt);
+      expect(machine.status.promptNumber, number);
+    });
+  }
 }

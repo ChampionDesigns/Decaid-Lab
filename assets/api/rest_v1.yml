@@ -985,13 +985,28 @@ paths:
         The machine sends no reply: read the status again and look for a
         changed prompt, step or cause. A new prompt number alone does not
         mean that the machine accepted the answer: read the prompt, step
-        and cause. Prompt 8 takes action 1. After a refused answer the
-        prompt stays and `cause` is 4 (no tank) or 5 (low level).
-        Exception: at prompts 4 and 5 the third counted refusal opens
-        prompt 6. Ask the user for at least 1.5 L for the rinse. With less,
-        prompt 4, and prompt 8 in the rinse, can refuse with cause 5 above
-        the refill mark. The machine does this at most two times for each
-        prompt and does not count these refusals.
+        and cause. Prompt 8 takes action 1. While `tankCheck` is 2 to 5, the
+        machine refuses the answer at prompts 2, 4, 5 and 8: the prompt and
+        its number stay, `cause` is 4 (no tank) or 5 (low level), and
+        nothing is counted. When the tank is ready but the machine cannot
+        go on, prompts 4 and 5 open prompt 6 with the cause; nothing is
+        counted. One tank change is enough for each prompt. At prompt 6,
+        action 1 opens prompt 5 if prompt 6 came from prompt 5, else
+        prompt 4, and does not ask for a tank change again. Only a rinse
+        that started and stopped is a failed rinse. After two failed
+        rinses the machine ignores action 1 at prompt 6: the prompt and
+        its number stay, until action 7 permits one more rinse or the
+        machine restarts. After prompt 8 the rinse goes on at the
+        same point. Ask the user for at least 1.5 L for the rinse.
+        Firmware that gives `tankCheck` null at these prompts is
+        different. It counts refused answers at prompts 4 and 5; the third
+        one opens prompt 6 and is a failed rinse too. Action 1 at prompt 6
+        opens prompt 4 and needs a new tank change; the limit of two
+        failed rinses is the same. After prompt 8 the rinse can start again from
+        its beginning, so the user must empty the jug and the drip tray
+        too. With less than 1.5 L, prompt 4, and prompt 8 in the rinse,
+        can refuse with cause 5 above the refill mark, at most two times
+        for each prompt; these refusals are not counted.
       tags: [Machine]
       requestBody:
         required: true
@@ -1004,13 +1019,16 @@ paths:
                 action:
                   type: integer
                   minimum: 1
-                  maximum: 8
+                  maximum: 9
                   description: >-
                     1 water is in the tank, 2 acid is in the tank, 3 one
                     more pass, 4 finish and rinse, 5 ask to clear the acid flag,
                     6 confirm the clear of the acid flag, 7 permit one more
                     rinse attempt (support only), 8 this client continues the
-                    session.
+                    session, 9 the machine does not see the tank. Action 9
+                    works only at prompts 4 and 5 while `tankCheck` is 2 to
+                    5. It opens prompt 6 and counts no failed rinse. First
+                    ask the user if the tank is in.
                 promptNumber:
                   type: integer
                   minimum: 0
@@ -9429,6 +9447,7 @@ components:
         - lastFlow
         - plannedPause
         - plannedPauseSeconds
+        - tankCheck
       properties:
         step:
           type: integer
@@ -9507,6 +9526,13 @@ components:
           maximum: 1270
           description: >-
             Time left of the planned pause in seconds, rounded up to a multiple of 5. Null without a planned pause, and also when `plannedPause` is true and the end is not known.
+        tankCheck:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 255
+          description: >-
+            State of the water tank while prompt 2, 4, 5 or 8 is open: 1 ready, 2 waits for the tank to go out (never at prompt 8), 3 the tank is out, 4 the tank is in and there is no good level yet, 5 the level is below the refill mark, 6 ready but with less water than one rinse needs (only at prompt 4). The machine takes the answer at 1 and 6 and refuses it at 2 to 5. Null at every other prompt, without a prompt, and with firmware that does not report it. Unknown codes are preserved.
     GuidedDescaleRecord:
       type: object
       required:
