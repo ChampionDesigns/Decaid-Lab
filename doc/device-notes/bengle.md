@@ -377,16 +377,22 @@ Prompt 8 (the tank is out or low) waits for action 1.
 - **Prompt 6 can also open after an answer** at prompt 4 or 5, when the tank is
   ready but the machine cannot go on. `cause` gives the reason, and no failed
   rinse is counted.
-- **Action 1 at prompt 6 goes back** to the prompt it came from, with no new
-  tank change.
+- **Action 1 at prompt 6** opens prompt 5 if prompt 6 came from prompt 5, else
+  prompt 4. It does not ask for a tank change again.
+- **Two failed rinses block action 1 at prompt 6.** Only a rinse that started
+  and stopped is a failed rinse. After two, the machine ignores action 1: the
+  prompt and its number stay, until action 7 permits one more rinse or the
+  machine restarts.
 - **After prompt 8 the rinse goes on at the same point.** At prompt 4 ask the
   user for at least 1.5 L.
 
 Firmware that gives null at these prompts works differently:
 
 - It does not know action 9. Do not turn the answer off: it counts a refused
-  answer at prompts 4 and 5, and the third one opens prompt 6.
-- Action 1 at prompt 6 opens prompt 4 and needs a new tank change.
+  answer at prompts 4 and 5, and the third one opens prompt 6 and
+  is a failed rinse too.
+- Action 1 at prompt 6 opens prompt 4 and needs a new tank change. The limit of
+  two failed rinses is the same.
 - With less than 1.5 L it can refuse the answer at prompt 4, and at prompt 8 in
   the rinse, with `cause` 5 above the refill mark. It does this at most two
   times for each prompt and does not count these two answers.

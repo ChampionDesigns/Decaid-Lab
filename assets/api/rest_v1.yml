@@ -991,13 +991,18 @@ paths:
         nothing is counted. When the tank is ready but the machine cannot
         go on, prompts 4 and 5 open prompt 6 with the cause; nothing is
         counted. One tank change is enough for each prompt. At prompt 6,
-        action 1 goes back to the prompt it came from and does not ask
-        for a tank change again. After prompt 8 the rinse goes on at the
+        action 1 opens prompt 5 if prompt 6 came from prompt 5, else
+        prompt 4, and does not ask for a tank change again. Only a rinse
+        that started and stopped is a failed rinse. After two failed
+        rinses the machine ignores action 1 at prompt 6: the prompt and
+        its number stay, until action 7 permits one more rinse or the
+        machine restarts. After prompt 8 the rinse goes on at the
         same point. Ask the user for at least 1.5 L for the rinse.
         Firmware that gives `tankCheck` null at these prompts is
         different. It counts refused answers at prompts 4 and 5; the third
-        one opens prompt 6. Action 1 at prompt 6 opens prompt 4 and needs
-        a new tank change. After prompt 8 the rinse can start again from
+        one opens prompt 6 and is a failed rinse too. Action 1 at prompt 6
+        opens prompt 4 and needs a new tank change; the limit of two
+        failed rinses is the same. After prompt 8 the rinse can start again from
         its beginning, so the user must empty the jug and the drip tray
         too. With less than 1.5 L, prompt 4, and prompt 8 in the rinse,
         can refuse with cause 5 above the refill mark, at most two times
