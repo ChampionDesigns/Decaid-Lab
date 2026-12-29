@@ -24,13 +24,33 @@ class MockGuidedDescale {
   static const List<_Segment> _rinse = [_openPause, _pump, _timedPause, _pump];
   static const int _restriction = 1080;
   static const double _flow = 8;
-  static const Map<int, int> _actionForPrompt = {1: 1, 2: 2, 4: 1, 5: 1, 8: 1};
+  static const Map<int, int> _actionForPrompt = {
+    1: 1,
+    2: 2,
+    4: 1,
+    5: 1,
+    6: 1,
+    8: 1,
+  };
+  static const int _ticksPerTankCheck = 20;
+  static const int _tankSettling = 4;
+  static const Map<int, List<int>> _tankChecks = {
+    2: [2, 3, _tankSettling, 1],
+    4: [2, 3, _tankSettling, 6],
+    5: [2, 3, _tankSettling, 1],
+    8: [3, _tankSettling, 1],
+  };
+  static const int _causeNoTank = 4;
+  static const int _causeLowLevel = 5;
 
   MachineState _state = MachineState.idle;
   int _step = 0;
   int _prompt = 0;
   int _promptNumber = 0;
   int _lastPromptNumber = 0;
+  int _blockedPrompt = 0;
+  int _tankTick = 0;
+  int _cause = 0;
   List<_Segment> _segments = const [];
   int _tick = 0;
   int _passes = 0;
@@ -72,7 +92,7 @@ class MockGuidedDescale {
     exposure: 0,
     heatersLocked: active,
     recommendedLevel: 0,
-    cause: 0,
+    cause: _cause,
     minutesLeft: _acidFlag && _step >= 3 && _step <= 5 ? 180 : null,
     progress: _stepTicks > 0 ? 100 * _tick ~/ _stepTicks : null,
     flowReference: null,
@@ -83,7 +103,23 @@ class MockGuidedDescale {
     plannedPauseSeconds: _activity == _Activity.timedPause
         ? (_segmentTicksLeft / _ticksPerPauseUnit).ceil() * _secondsPerPauseUnit
         : null,
+    tankCheck: _tankCheck,
   );
+
+  int? get _tankCheck {
+    final checks = _tankChecks[_prompt];
+    if (checks == null) return null;
+    final index = _tankTick ~/ _ticksPerTankCheck;
+    return index < checks.length ? checks[index] : checks.last;
+  }
+
+  bool get _tankReady {
+    final checks = _tankChecks[_prompt];
+    return checks == null || _tankCheck == checks.last;
+  }
+
+  int get _tankCause =>
+      _tankCheck == _tankSettling ? _causeLowLevel : _causeNoTank;
 
   int get _stepTicks =>
       _segments.fold(0, (total, segment) => total + segment.ticks);
@@ -127,7 +163,18 @@ class MockGuidedDescale {
       if (promptNumber == 0) _promptNumber = _nextPromptNumber();
       return;
     }
-    if (promptNumber != _promptNumber || _actionForPrompt[_prompt] != action) {
+    if (promptNumber != _promptNumber) return;
+    if (action == 9) {
+      _openRinseFailed();
+      return;
+    }
+    if (_actionForPrompt[_prompt] != action) return;
+    if (!_tankReady) {
+      _cause = _tankCause;
+      return;
+    }
+    if (_prompt == 6) {
+      _switchPrompt(_blockedPrompt, cause: 0);
       return;
     }
     if (_prompt == 8) {
@@ -151,6 +198,7 @@ class MockGuidedDescale {
       _finish();
       return;
     }
+    if (_tankChecks.containsKey(_prompt)) _tankTick++;
     if (_segments.isEmpty || ++_tick < _stepTicks) return;
     _stopRun();
     switch (_step) {
@@ -176,10 +224,24 @@ class MockGuidedDescale {
     _openPrompt(step: 6, prompt: 4);
   }
 
+  void _openRinseFailed() {
+    if ((_prompt != 4 && _prompt != 5) || _tankReady) return;
+    _blockedPrompt = _prompt;
+    _switchPrompt(6, cause: _tankCause);
+  }
+
+  void _switchPrompt(int prompt, {required int cause}) {
+    _prompt = prompt;
+    _promptNumber = _nextPromptNumber();
+    _cause = cause;
+  }
+
   void _openPrompt({required int step, required int prompt}) {
     _step = step;
     _stopRun();
     _prompt = prompt;
+    _tankTick = 0;
+    _cause = 0;
     _promptNumber = _nextPromptNumber();
   }
 
@@ -187,6 +249,7 @@ class MockGuidedDescale {
 
   void _runStep(int step, List<_Segment> segments) {
     _step = step;
+    _cause = 0;
     _prompt = 0;
     _promptNumber = 0;
     _segments = segments;

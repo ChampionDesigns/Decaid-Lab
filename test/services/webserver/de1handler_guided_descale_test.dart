@@ -193,7 +193,7 @@ void main() {
       final (api, transport) = await _bengleApi();
       const bytes = [
         3, 2, 17, 0x01, 0x09, 0, 178, 255, //
-        0xFF, 0xFF, 0x38, 0x04, 0x38, 0x04, 160, 120,
+        0xFF, 0xFF, 0x38, 0x04, 0x38, 0x04, 160, 3,
       ];
       transport.queueMmrResponseRawSequence(BengleMmr.descaleStatus, [
         bytes,
@@ -218,8 +218,9 @@ void main() {
         'flowFirst': 1080,
         'flowLast': 1080,
         'lastFlow': 8.0,
-        'plannedPause': true,
-        'plannedPauseSeconds': 600,
+        'plannedPause': false,
+        'plannedPauseSeconds': null,
+        'tankCheck': 3,
       });
       expect((await api.get('descale')).body['step'], 4);
     });
@@ -291,7 +292,7 @@ void main() {
       final (api, transport) = await _bengleApi();
       for (final (action, promptNumber) in [
         (0, 1),
-        (9, 1),
+        (10, 1),
         (1, -1),
         (1, 256),
         (1.5, 1),
@@ -303,7 +304,7 @@ void main() {
       }
       expect(transport.writes, isEmpty);
 
-      for (final (action, promptNumber) in [(1, 255), (8, 0)]) {
+      for (final (action, promptNumber) in [(1, 255), (8, 0), (9, 17)]) {
         transport.writes.clear();
         final result = await api.command(action, promptNumber);
         expect(result.status, 202);
@@ -403,7 +404,9 @@ void main() {
       final numbers = <int>{};
 
       Future<void> answer(int prompt, int action) async {
-        final status = await untilStatus((s) => s['prompt'] == prompt);
+        final status = await untilStatus(
+          (s) => s['prompt'] == prompt && [null, 1, 6].contains(s['tankCheck']),
+        );
         await machine.currentSnapshot.first;
         final number = status['promptNumber'] as int;
         expect(number, isNot(0));
