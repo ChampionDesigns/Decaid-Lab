@@ -386,6 +386,7 @@ Firmware that gives null at these prompts works differently:
 
 - It does not know action 9. Do not turn the answer off: it counts a refused
   answer at prompts 4 and 5, and the third one opens prompt 6.
+- Action 1 at prompt 6 opens prompt 4 and needs a new tank change.
 - With less than 1.5 L it can refuse the answer at prompt 4, and at prompt 8 in
   the rinse, with `cause` 5 above the refill mark. It does this at most two
   times for each prompt and does not count these two answers.

@@ -994,8 +994,14 @@ paths:
         action 1 goes back to the prompt it came from and does not ask
         for a tank change again. After prompt 8 the rinse goes on at the
         same point. Ask the user for at least 1.5 L for the rinse.
-        Firmware that gives `tankCheck` null at these prompts counts
-        refused answers at prompts 4 and 5; the third one opens prompt 6.
+        Firmware that gives `tankCheck` null at these prompts is
+        different. It counts refused answers at prompts 4 and 5; the third
+        one opens prompt 6. Action 1 at prompt 6 opens prompt 4 and needs
+        a new tank change. After prompt 8 the rinse can start again from
+        its beginning, so the user must empty the jug and the drip tray
+        too. With less than 1.5 L, prompt 4, and prompt 8 in the rinse,
+        can refuse with cause 5 above the refill mark, at most two times
+        for each prompt; these refusals are not counted.
       tags: [Machine]
       requestBody:
         required: true
