@@ -7,7 +7,8 @@ const int kGuidedDescaleFeatureCapsBit = 0x04;
 const int kGuidedDescaleStatusLength = 16;
 const int kGuidedDescaleRecordLength = 32;
 const int kGuidedDescaleMinAction = 1;
-const int kGuidedDescaleMaxAction = 8;
+const int kGuidedDescaleMaxAction = 9;
+const Set<int> _tankPrompts = {2, 4, 5, 8};
 
 const Set<MachineState> guidedDescaleOnlyStates = {
   MachineState.cooldown,
@@ -61,6 +62,7 @@ class GuidedDescaleStatus {
     required this.lastFlow,
     required this.plannedPause,
     required this.plannedPauseSeconds,
+    required this.tankCheck,
   });
 
   factory GuidedDescaleStatus.decode(List<int> payload) {
@@ -70,10 +72,12 @@ class GuidedDescaleStatus {
       'DescaleStatus',
     );
     final locks = data.getUint8(4);
-    final pause = data.getUint8(15);
+    final prompt = data.getUint8(1);
+    final pauseOrTank = data.getUint8(15);
+    final pause = prompt == 0 ? pauseOrTank : 0;
     return GuidedDescaleStatus(
       step: data.getUint8(0),
-      prompt: data.getUint8(1),
+      prompt: prompt,
       promptNumber: data.getUint8(2),
       passes: data.getUint8(3) >> 4,
       acidFlag: (locks & 0x01) != 0,
@@ -89,6 +93,9 @@ class GuidedDescaleStatus {
       lastFlow: _flowOrNull(data.getUint8(14)),
       plannedPause: pause != 0,
       plannedPauseSeconds: _pauseSecondsOrNull(pause),
+      tankCheck: _tankPrompts.contains(prompt) && pauseOrTank != 0
+          ? pauseOrTank
+          : null,
     );
   }
 
@@ -109,6 +116,7 @@ class GuidedDescaleStatus {
   final double? lastFlow;
   final bool plannedPause;
   final int? plannedPauseSeconds;
+  final int? tankCheck;
 
   bool get permitsAutomaticStateRequest => step == 0 && !acidFlag;
 
@@ -130,6 +138,7 @@ class GuidedDescaleStatus {
     'lastFlow': lastFlow,
     'plannedPause': plannedPause,
     'plannedPauseSeconds': plannedPauseSeconds,
+    'tankCheck': tankCheck,
   };
 }
 
