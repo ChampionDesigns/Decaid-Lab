@@ -854,6 +854,10 @@ the wait. The wait ends when the shot no longer blocks the upload, or when the
 workflow returns to the profile of the running shot. A change of only the yield
 goes to the running shot at once, unless the upload after a reconnect waits.
 
+`Profile.runsAs` compares two profiles without `target_weight`, because the
+machine never gets that value. The sync and the saved shot use it, so a client
+that writes the yield into `target_weight` still has the same profile.
+
 #### Two Cache Layers
 
 | Cache | Location | Cleared on | Effect |

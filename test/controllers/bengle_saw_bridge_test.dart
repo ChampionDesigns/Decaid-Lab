@@ -572,6 +572,71 @@ void main() {
       expect(bengle.writes, ['40.0 g']);
     });
 
+    group('from a client that posts the profile of its record and puts the '
+        'yield into the target weight', () {
+      Profile recordOf(String title, double targetWeight) =>
+          profile(title).copyWith(targetWeight: targetWeight);
+
+      Future<void> put(Profile record, double targetYield) {
+        final current = workflow.currentWorkflow;
+        workflow.setWorkflow(
+          current.copyWith(
+            profile: record.copyWith(targetWeight: targetYield),
+            context: current.context?.copyWith(targetYield: targetYield),
+          ),
+        );
+        return pumpDebounce();
+      }
+
+      Future<void> stepYield(double targetYield) {
+        final current = workflow.currentWorkflow;
+        workflow.setWorkflow(
+          current.copyWith(
+            context: current.context?.copyWith(targetYield: targetYield),
+          ),
+        );
+        return pumpDebounce();
+      }
+
+      Future<void> startPourOf(Profile record, double targetYield) async {
+        await report(MachineState.idle, MachineSubstate.idle);
+        await sync.uploadDirect(record);
+        await put(record, targetYield);
+        await report(MachineState.espresso, MachineSubstate.pouring);
+        bengle.writes.clear();
+      }
+
+      test('a return to the running profile is not held', () async {
+        final running = recordOf('Running', 0);
+        final other = recordOf('Other', 0);
+        await startPourOf(running, 40);
+
+        expect(await sync.uploadDirect(other), isTrue);
+        await put(other, 18);
+        expect(await sync.uploadDirect(running), isFalse);
+        await put(running, 40);
+        await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+        expect(bengle.writes, isEmpty);
+      });
+
+      test('a yield step after the return goes to the running '
+          'shot', () async {
+        final running = recordOf('Running', 36);
+        final other = recordOf('Other', 0);
+        await startPourOf(running, 36);
+        await stepYield(42);
+
+        await sync.uploadDirect(other);
+        await put(other, 18);
+        expect(await sync.uploadDirect(running), isFalse);
+        await put(running, 42);
+        await stepYield(44);
+
+        expect(bengle.writes, ['42.0 g', '44.0 g']);
+      });
+    });
+
     test('a reconnect in the pour keeps the stop weight of a held recipe '
         'back', () async {
       await select('B', 18);

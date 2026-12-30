@@ -894,7 +894,7 @@ class De1StateManager with WidgetsBindingObserver {
   /// Keeps the last workflow that still has the profile of the running shot.
   void _followShotWorkflow() {
     final workflow = _workflowController.currentWorkflow;
-    if (workflow.profile == _currentShotWorkflow?.profile) {
+    if (workflow.profile.runsAs(_currentShotWorkflow?.profile)) {
       _currentShotWorkflow = workflow;
     }
   }

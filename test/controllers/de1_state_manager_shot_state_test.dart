@@ -595,6 +595,29 @@ void main() {
       expect(record.annotations?.actualDoseWeight, 18);
     });
 
+    test('a new dose is saved after a return that changed the target weight of '
+        'the profile', () async {
+      await startPour();
+      final shotProfile = workflowController.currentWorkflow.profile;
+      select(
+        profile: shotProfile.copyWith(title: 'Recipe B'),
+        context: const WorkflowContext(targetDoseWeight: 9, targetYield: 18),
+      );
+      select(
+        profile: shotProfile.copyWith(targetWeight: 42),
+        context: atStart.copyWith(targetYield: 42),
+      );
+      select(
+        context: atStart.copyWith(targetYield: 42, targetDoseWeight: 18.4),
+      );
+
+      final record = await endPour();
+
+      expect(record.workflow.profile.title, shotProfile.title);
+      expect(record.workflow.context?.targetYield, 42);
+      expect(record.workflow.context?.targetDoseWeight, 18.4);
+    });
+
     test('a new dose with the same profile is saved', () async {
       await startPour();
       select(context: atStart.copyWith(targetDoseWeight: 18.4));

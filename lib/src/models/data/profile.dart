@@ -172,6 +172,12 @@ class Profile extends Equatable {
     );
   }
 
+  /// True when [other] differs at most in its target weight. The machine never
+  /// gets that value; its stop weight comes from the yield of the workflow.
+  bool runsAs(Profile? other) =>
+      other != null &&
+      copyWith(targetWeight: 0) == other.copyWith(targetWeight: 0);
+
   Profile adjustTemperature(double offset) {
     return copyWith(
       steps: steps

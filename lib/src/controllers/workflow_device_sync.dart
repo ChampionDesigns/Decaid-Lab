@@ -85,7 +85,8 @@ class WorkflowDeviceSync {
   bool get profileWaits =>
       !_uploadSafe &&
       (_connectUploadDue ||
-          (_desiredProfile != null && _desiredProfile != _refusedProfile));
+          (_desiredProfile != null &&
+              !_desiredProfile!.runsAs(_refusedProfile)));
 
   Stream<void> get profileWaitEnds => _profileWaitEnds.stream;
 
@@ -96,9 +97,9 @@ class WorkflowDeviceSync {
   void _onChange() {
     final next = _workflow.currentWorkflow.profile;
     final direct = _heldDirect;
-    if (direct != null && next == direct.workflowProfile) return;
+    if (direct != null && next.runsAs(direct.workflowProfile)) return;
     _heldDirect = null;
-    if (next == _desiredProfile) {
+    if (next.runsAs(_desiredProfile)) {
       if (direct != null) unawaited(_drain());
       return;
     }
@@ -109,7 +110,7 @@ class WorkflowDeviceSync {
   /// the profile waits for its end. Then it replaces an upload that waits.
   Future<bool> uploadDirect(Profile profile) async {
     if (!_uploadSafe) {
-      final alreadyOnMachine = _knownOnMachine?.profile == profile;
+      final alreadyOnMachine = profile.runsAs(_knownOnMachine?.profile);
       if (alreadyOnMachine && !profileWaits) return false;
       _heldDirect = (
         profile: profile,
@@ -168,7 +169,7 @@ class WorkflowDeviceSync {
           _settleOnMachine(profile);
           return;
         }
-        if (profile == _refusedProfile) {
+        if (profile.runsAs(_refusedProfile)) {
           return;
         }
         if (!_uploadSafe) {
@@ -246,12 +247,12 @@ class WorkflowDeviceSync {
     final direct = _heldDirect;
     return !_uploadSafe &&
         direct != null &&
-        direct.profile != direct.workflowProfile;
+        !direct.profile.runsAs(direct.workflowProfile);
   }
 
   void _settleOnMachine(Profile profile) {
     final known = _onMachine!;
-    if (known.profile == profile) {
+    if (profile.runsAs(known.profile)) {
       _onMachine = (
         profile: profile,
         workflowProfile: _heldDirect?.workflowProfile ?? profile,
@@ -279,7 +280,7 @@ class WorkflowDeviceSync {
 
   Profile _workflowProfileCoveredBy(Profile sent) {
     final direct = _heldDirect;
-    if (direct == null || direct.profile != sent) return sent;
+    if (direct == null || !sent.runsAs(direct.profile)) return sent;
     _heldDirect = null;
     _desiredProfile = null;
     return direct.workflowProfile;
@@ -295,8 +296,8 @@ class WorkflowDeviceSync {
   bool _isOnMachine(Profile profile) {
     final known = _knownOnMachine;
     return known != null &&
-        (profile == known.profile ||
-            (_heldDirect == null && profile == known.workflowProfile));
+        (profile.runsAs(known.profile) ||
+            (_heldDirect == null && profile.runsAs(known.workflowProfile)));
   }
 
   void _surfaceRefusal(ProfileModeUnsupportedException refusal) {
