@@ -44,6 +44,7 @@ class WorkflowDeviceSync {
   Profile? _lastPushedProfile;
   int _lastPushedRawWrites = 0;
   Profile? _desiredProfile;
+  ({Profile profile, Profile workflowProfile})? _heldDirect;
 
   /// The profile the connected machine PERMANENTLY refused — a
   /// [ProfileModeUnsupportedException] (missing capability, or not a Bengle).
@@ -78,10 +79,31 @@ class WorkflowDeviceSync {
 
   void _onChange() {
     final next = _workflow.currentWorkflow.profile;
+    final direct = _heldDirect;
+    if (direct != null && next == direct.workflowProfile) return;
+    _heldDirect = null;
     if (next == _desiredProfile) {
       return;
     }
-    _desiredProfile = next;
+    _want(next);
+  }
+
+  /// Takes a profile that a client sent directly to the machine, when a shot
+  /// runs. It replaces an upload that waits, and goes out when the shot ends.
+  /// Returns false when the caller can upload now.
+  bool holdDirectUpload(Profile profile) {
+    if (_uploadSafe) return false;
+    _heldDirect = (
+      profile: profile,
+      workflowProfile: _workflow.currentWorkflow.profile,
+    );
+    _lastPushedProfile = null;
+    _want(profile);
+    return true;
+  }
+
+  void _want(Profile profile) {
+    _desiredProfile = profile;
     _attempt = 0;
     _refusedProfile = null;
     _cancelRetry();
@@ -91,7 +113,7 @@ class WorkflowDeviceSync {
   void _onInitSettled(int? generation) {
     if (generation == null || generation != _generation) return;
     _lastPushedProfile = null;
-    _desiredProfile = _workflow.currentWorkflow.profile;
+    _desiredProfile = _heldDirect?.profile ?? _workflow.currentWorkflow.profile;
     _attempt = 0;
     _refusedProfile = null;
     _cancelRetry();
@@ -122,9 +144,8 @@ class WorkflowDeviceSync {
           await _de1.runDeviceWrite((device) => device.setProfile(profile));
           if (generation != _generation) return;
           final rawWritesAfter = _rawWrites();
-          _lastPushedProfile = rawWritesBefore == rawWritesAfter
-              ? profile
-              : null;
+          final sent = _workflowProfileCoveredBy(profile);
+          _lastPushedProfile = rawWritesBefore == rawWritesAfter ? sent : null;
           _lastPushedRawWrites = rawWritesAfter;
           _attempt = 0;
           if (_errorSurfaced) {
@@ -180,6 +201,14 @@ class WorkflowDeviceSync {
         unawaited(_drain());
       }
     }
+  }
+
+  Profile _workflowProfileCoveredBy(Profile sent) {
+    final direct = _heldDirect;
+    if (direct == null || direct.profile != sent) return sent;
+    _heldDirect = null;
+    _desiredProfile = null;
+    return direct.workflowProfile;
   }
 
   int _rawWrites() =>
@@ -249,6 +278,7 @@ class WorkflowDeviceSync {
   void _onDe1Change(De1Interface? device) {
     _watchRawProfileWrites(device);
     _watchUploadSafety(device);
+    _heldDirect = null;
     if (device == null) {
       _generation++;
       _cancelRetry();

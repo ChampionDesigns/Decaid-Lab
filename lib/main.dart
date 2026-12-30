@@ -852,7 +852,6 @@ Future<void> startDecaidNormalServices({
     persistenceController.saveWorkflow(workflowController.currentWorkflow);
     de1Controller.defaultWorkflow = workflowController.currentWorkflow;
   });
-  // ignore: unused_local_variable
   final workflowDeviceSync = WorkflowDeviceSync(
     workflowController: workflowController,
     de1Controller: de1Controller,
@@ -1199,6 +1198,7 @@ Future<void> startDecaidNormalServices({
             beanStorage: beanStorage,
             grinderStorage: grinderStorage,
             connectionManager: connectionManager,
+            workflowDeviceSync: workflowDeviceSync,
             backupSources: BackupDataSources(
               pageShots: (limit, {afterTimestamp, afterCreatedAt, afterId}) =>
                   pageShotsForExport(

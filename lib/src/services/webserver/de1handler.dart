@@ -5,6 +5,7 @@ class De1Handler {
   final De1Controller _controller;
   final ScaleController _scaleController;
   final WorkflowController _workflowController;
+  final WorkflowDeviceSync? _workflowDeviceSync;
   final Set<String> _bengleSettingsGroups;
   final log = Logger("De1WebHandler");
 
@@ -13,6 +14,7 @@ class De1Handler {
     required this._settingsController,
     required this._scaleController,
     required this._workflowController,
+    this._workflowDeviceSync,
     String bengleCoalescedSettings = const String.fromEnvironment(
       'bengleCoalescedSettings',
       defaultValue: 'fanTank,flush,heater',
@@ -1280,8 +1282,12 @@ class De1Handler {
       return jsonBadRequest({'error': 'Invalid profile', 'message': '$e'});
     }
 
-    return withDe1((_) async {
+    return withDe1((de1) async {
       try {
+        assertProfileSupportedBy(de1, profile);
+        if (_workflowDeviceSync?.holdDirectUpload(profile) ?? false) {
+          return jsonOk({'held': true});
+        }
         await _controller.runDeviceWrite(
           (device) => device.setProfile(profile),
         );

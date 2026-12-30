@@ -717,7 +717,25 @@ paths:
               $ref: "#/components/schemas/Profile"
       responses:
         "200":
-          description: Profile updated successfully
+          description: >-
+            The machine took the profile (body `null`), or the app holds it
+            (body `{"held": true}`). The app holds a profile from the start of
+            a shot until the pour is done or the machine leaves `espresso`,
+            and after a connect until the machine reports its state. Then it
+            sends the profile one time. A newer profile, from this route or
+            from the workflow, replaces the held one. If the machine
+            disconnects first, the app sends the workflow profile after the
+            next connect.
+          content:
+            application/json:
+              schema:
+                nullable: true
+                type: object
+                required: [held]
+                properties:
+                  held:
+                    type: boolean
+                    enum: [true]
         "400":
           description: >-
             Malformed JSON body, or an invalid profile. A step `volume`,

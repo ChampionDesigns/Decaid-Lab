@@ -818,7 +818,8 @@ API, or stored profile records.
 `WorkflowDeviceSync` owns profile uploads caused by workflow changes and
 machine connect/reconnect. `De1Controller` no longer uploads the profile
 as part of startup defaults — `POST /api/v1/machine/profile` remains a
-direct machine operation outside workflow synchronization.
+direct machine operation outside workflow synchronization, except while a shot
+runs (below).
 
 #### Upload hold during a shot
 
@@ -836,6 +837,14 @@ While the upload is held, nothing enters the device write queue, so a Stop and
 other writes go out at once. When it becomes true, the sync uploads the newest
 profile one time. If the link drops first, the upload after the next connect
 covers the held profile.
+
+`POST /api/v1/machine/profile` follows the same rule through
+`WorkflowDeviceSync.holdDirectUpload`. There is one held profile: the newest
+one of the workflow and the route. The route answers `200` with
+`{"held": true}` at once, and `400` at once for a profile that the machine can
+never take. A workflow change that keeps the workflow profile does not replace
+a held direct profile. After a link loss, the workflow profile goes out, not
+the held direct profile.
 
 #### Two Cache Layers
 

@@ -973,7 +973,10 @@ Content-Type: application/json
 }
 ```
 
-Uploads a complete profile to the machine.
+Uploads a complete profile to the machine. The answer is `200` with body
+`null`. While a shot runs, the answer is `200` with body `{"held": true}`: the
+app sends the profile when the shot ends, so tell the user that it starts with
+the next shot.
 
 #### Update Shot Settings
 ```http

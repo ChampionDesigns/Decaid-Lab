@@ -455,6 +455,29 @@ void main() {
       expect(uploads(), ['Before']);
     });
 
+    test('a direct profile held before the connect settles goes out after the '
+        'pour', () async {
+      await pick('Before');
+      de1Controller.retireConnectedDevice(de1);
+      final reconnected = _RecordingDe1();
+      addTearDown(reconnected.dispose);
+      reconnected.emitStateAndSubstate(
+        MachineState.espresso,
+        MachineSubstate.pouring,
+      );
+      de1 = reconnected;
+      await de1Controller.connectToDe1(reconnected);
+      await Future<void>.delayed(Duration.zero);
+      expect(sync.holdDirectUpload(_profile('Posted')), isTrue);
+      await settleInit(de1Controller, reconnected);
+      await settle();
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(uploads(), ['Posted']);
+    });
+
     test('a connect waits for the first state of the machine', () async {
       await pick('Before');
       de1Controller.retireConnectedDevice(de1);
