@@ -417,19 +417,16 @@ void main() {
   });
 
   group('upload hold during a shot', () {
-    Future<void> settle() =>
-        Future<void>.delayed(const Duration(milliseconds: 10));
-
     Future<void> report(MachineState state, MachineSubstate substate) {
       de1.emitStateAndSubstate(state, substate);
-      return settle();
+      return pumpEventQueue();
     }
 
     Future<void> pick(String title) {
       workflow.setWorkflow(
         workflow.currentWorkflow.copyWith(profile: _profile(title)),
       );
-      return settle();
+      return pumpEventQueue();
     }
 
     List<String> uploads() => [for (final p in de1.setProfileCalls) p.title];
@@ -446,7 +443,7 @@ void main() {
       de1 = reconnected;
       await de1Controller.connectToDe1(reconnected);
       await settleInit(de1Controller, reconnected);
-      await settle();
+      await pumpEventQueue();
       expect(uploads(), isEmpty);
 
       await report(MachineState.espresso, MachineSubstate.pouringDone);
@@ -470,7 +467,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(await sync.uploadDirect(_profile('Posted')), isTrue);
       await settleInit(de1Controller, reconnected);
-      await settle();
+      await pumpEventQueue();
 
       await report(MachineState.espresso, MachineSubstate.pouringDone);
       await report(MachineState.idle, MachineSubstate.idle);
@@ -486,7 +483,7 @@ void main() {
       de1 = silent;
       await de1Controller.connectToDe1(silent);
       await settleInit(de1Controller, silent);
-      await settle();
+      await pumpEventQueue();
       expect(uploads(), isEmpty);
 
       await report(MachineState.idle, MachineSubstate.idle);
