@@ -102,8 +102,6 @@ final class StopEpoch {
     );
   }
 
-  void raise() => _value++;
-
   bool overtook(StateWriteTicket ticket) =>
       ticket.pumpStart && ticket.stopEpoch != _value;
 

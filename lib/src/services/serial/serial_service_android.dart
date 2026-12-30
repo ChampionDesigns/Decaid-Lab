@@ -12,6 +12,7 @@ import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/scan_filter.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale_serial.dart';
 import 'package:reaprime/src/models/device/impl/sensor/bengle_debug_port.dart';
@@ -53,6 +54,7 @@ class SerialServiceAndroid
        _usbEventStream = usbEventStream ?? (() => UsbSerial.usbEventStream),
        _detectOverride = detectDevice;
 
+  final PendingStops _pendingStops = PendingStops();
   final Map<String, AndroidSerialPort> _transportForDeviceId = {};
   final Map<int, String> _canonicalSerialByPhysicalId = {};
   Future<void> _admission = Future.value();
@@ -908,12 +910,12 @@ class SerialServiceAndroid
 
     if (device.productName == "DE1") {
       _log.info("short circuit to de1");
-      return UnifiedDe1(transport: transport);
+      return UnifiedDe1(transport: transport, pendingStops: _pendingStops);
     }
 
     if (device.productName == "Bengle") {
       _log.info("short circuit to bengle");
-      return Bengle(transport: transport);
+      return Bengle(transport: transport, pendingStops: _pendingStops);
     }
 
     if (device.productName == "Half Decent Scale") {
@@ -928,7 +930,7 @@ class SerialServiceAndroid
     );
     if (usbModel != null) {
       _log.info("short circuit via VID:PID -> $usbModel");
-      return UnifiedDe1(transport: transport);
+      return UnifiedDe1(transport: transport, pendingStops: _pendingStops);
     }
 
     final List<Uint8List> rawData = [];
@@ -1006,8 +1008,8 @@ class SerialServiceAndroid
             "Detected: ${isBengle ? 'Bengle' : 'DE1'} (v13Model=$v13Model)",
           );
           return isBengle
-              ? Bengle(transport: transport)
-              : UnifiedDe1(transport: transport);
+              ? Bengle(transport: transport, pendingStops: _pendingStops)
+              : UnifiedDe1(transport: transport, pendingStops: _pendingStops);
         }
       }
 
