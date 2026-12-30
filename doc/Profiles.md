@@ -820,6 +820,23 @@ machine connect/reconnect. `De1Controller` no longer uploads the profile
 as part of startup defaults — `POST /api/v1/machine/profile` remains a
 direct machine operation outside workflow synchronization.
 
+#### Upload hold during a shot
+
+A shot never changes its profile after it starts. The header of an upload
+clears all steps of the machine's profile, and the firmware ends the running
+shot when an upload is open in preinfusion or in the pour. An upload that
+starts late in the heat-up can still be open then.
+
+`profileUploadSafe` (`lib/src/models/device/profile_upload_safety.dart`) is
+false in `espresso` until substate `pouringDone`. It is true in every other
+state, because a loss of mains goes from the pour to idle without
+`pouringDone`. It gives no value until the machine reports its state on the
+present connection. `WorkflowDeviceSync` checks it before it queues an upload.
+While the upload is held, nothing enters the device write queue, so a Stop and
+other writes go out at once. When it becomes true, the sync uploads the newest
+profile one time. If the link drops first, the upload after the next connect
+covers the held profile.
+
 #### Two Cache Layers
 
 | Cache | Location | Cleared on | Effect |

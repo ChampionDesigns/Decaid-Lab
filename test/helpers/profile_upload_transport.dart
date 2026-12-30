@@ -136,6 +136,9 @@ class ProfileUploadSerialTransport extends SerialTransport
 
   void emitConnectionState(ConnectionState state) => _connState.add(state);
 
+  void reportIdle() =>
+      injectSerial('[${Endpoint.stateInfo.representation}]0200\n');
+
   void injectSerial(String chunk) => _readCtl.add(chunk);
 
   static bool _isProfile(String command) =>
@@ -186,6 +189,7 @@ class ProfileUploadSerialTransport extends SerialTransport
       profileWriteCount++;
     }
     writes.add(command);
+    if (command == '<+${Endpoint.stateInfo.representation}>') reportIdle();
     final payload = _payloadOf(command);
     if (payload != null) _payloads.add(payload);
     _answerMmrRead(command);

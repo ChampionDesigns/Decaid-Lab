@@ -9,6 +9,7 @@ import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/profile_upload_safety.dart';
 import 'package:reaprime/src/models/device/raw_profile_write_counter.dart';
 import 'package:reaprime/src/models/errors.dart';
 
@@ -71,6 +72,9 @@ class WorkflowDeviceSync {
   StreamSubscription<int?>? _initSettledSub;
   StreamSubscription<De1RawMessage>? _rawWriteSub;
   int _rawProfileWrites = 0;
+  StreamSubscription<bool>? _uploadSafeSub;
+  bool _uploadSafe = false;
+  bool _uploadHeld = false;
 
   void _onChange() {
     final next = _workflow.currentWorkflow.profile;
@@ -106,6 +110,11 @@ class WorkflowDeviceSync {
           return;
         }
         if (profile == _refusedProfile) {
+          return;
+        }
+        if (!_uploadSafe) {
+          _uploadHeld = true;
+          _log.info('Profile upload held until the machine can take it');
           return;
         }
         try {
@@ -217,6 +226,20 @@ class WorkflowDeviceSync {
     }, onError: (Object _) {});
   }
 
+  void _watchUploadSafety(De1Interface? device) {
+    _uploadSafeSub?.cancel();
+    _uploadSafeSub = null;
+    _uploadSafe = false;
+    _uploadHeld = false;
+    if (device == null) return;
+    _uploadSafeSub = profileUploadSafe(device).listen((safe) {
+      _uploadSafe = safe;
+      if (!safe || !_uploadHeld) return;
+      _uploadHeld = false;
+      unawaited(_drain());
+    }, onError: (Object _) {});
+  }
+
   static bool _isRawProfileWrite(De1RawMessage message) {
     if (message.operation != De1RawOperationType.write) return false;
     final endpoint = Endpoint.fromUuid(message.characteristicUUID);
@@ -225,6 +248,7 @@ class WorkflowDeviceSync {
 
   void _onDe1Change(De1Interface? device) {
     _watchRawProfileWrites(device);
+    _watchUploadSafety(device);
     if (device == null) {
       _generation++;
       _cancelRetry();
@@ -253,6 +277,7 @@ class WorkflowDeviceSync {
     _initSettledSub = null;
     _rawWriteSub?.cancel();
     _rawWriteSub = null;
+    _watchUploadSafety(null);
     if (_errorSurfaced) {
       _errorSurfaced = false;
       _refusalSurfaced = false;
