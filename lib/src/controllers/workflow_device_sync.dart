@@ -128,6 +128,7 @@ class WorkflowDeviceSync {
     } finally {
       if (generation == _generation) {
         _recordOnMachine(sent ? profile : null, rawWritesBefore);
+        if (sent) _clearError();
       }
     }
     return false;
@@ -182,11 +183,7 @@ class WorkflowDeviceSync {
           if (generation != _generation) return;
           _recordOnMachine(profile, rawWritesBefore);
           _attempt = 0;
-          if (_errorSurfaced) {
-            _errorSurfaced = false;
-            _refusalSurfaced = false;
-            onUploadErrorCleared?.call();
-          }
+          _clearError();
         } on ProfileModeUnsupportedException catch (e) {
           if (generation != _generation) return;
           _refusedProfile = profile;
@@ -266,6 +263,13 @@ class WorkflowDeviceSync {
     );
   }
 
+  void _clearError() {
+    if (!_errorSurfaced) return;
+    _errorSurfaced = false;
+    _refusalSurfaced = false;
+    onUploadErrorCleared?.call();
+  }
+
   Duration _scheduleRetry(int generation) {
     final delay = retryDelays[min(_attempt, retryDelays.length - 1)];
     _attempt++;
@@ -323,11 +327,7 @@ class WorkflowDeviceSync {
       _cancelRetry();
       _refusedProfile = null;
       _attempt = 0;
-      if (_errorSurfaced) {
-        _errorSurfaced = false;
-        _refusalSurfaced = false;
-        onUploadErrorCleared?.call();
-      }
+      _clearError();
       return;
     }
     _generation = _de1.connectionGeneration;
@@ -346,10 +346,6 @@ class WorkflowDeviceSync {
     _rawWriteSub = null;
     _watchUploadSafety(null);
     _profileWaitEnds.close();
-    if (_errorSurfaced) {
-      _errorSurfaced = false;
-      _refusalSurfaced = false;
-      onUploadErrorCleared?.call();
-    }
+    _clearError();
   }
 }

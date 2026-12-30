@@ -1154,6 +1154,43 @@ void main() {
       expect(cleared, 1);
     });
 
+    test('another profile that a client posts and selects clears a failed '
+        'upload, and the retry does not run', () async {
+      final errors = <ConnectionError>[];
+      var cleared = 0;
+      final controller = await freshController();
+      final flaky = _FlakyDe1();
+      await controller.connectToDe1(flaky);
+      await settleInit(controller, flaky);
+      final time = FakeTime();
+
+      final sync = time.run(
+        () => buildSync(
+          controller,
+          onUploadError: errors.add,
+          onUploadErrorCleared: () => cleared++,
+        ),
+      );
+      await time.elapse(const Duration(milliseconds: 5));
+      expect(errors.single.kind, ConnectionErrorKind.profileUploadFailed);
+      expect(cleared, 0);
+
+      final held = time.run(() => sync.uploadDirect(_profile('Other')));
+      await time.elapse(Duration.zero);
+      expect(await held, isFalse);
+      time.run(
+        () => wf.setWorkflow(
+          wf.currentWorkflow.copyWith(profile: _profile('Other')),
+        ),
+      );
+      await time.elapse(const Duration(milliseconds: 100));
+
+      expect(cleared, 1);
+      expect(errors, hasLength(1));
+      expect(flaky.totalCalls, 2);
+      expect(flaky.setProfileCalls.map((p) => p.title), ['Other']);
+    });
+
     test('no profile push before init settles', () async {
       final controller = await freshController();
       final de1 = _RecordingDe1();
