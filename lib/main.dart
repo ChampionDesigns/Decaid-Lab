@@ -864,6 +864,7 @@ Future<void> startDecaidNormalServices({
   final bengleSawBridge = BengleSawBridge(
     workflowController: workflowController,
     de1Controller: de1Controller,
+    workflowDeviceSync: workflowDeviceSync,
   );
 
   // ignore: unused_local_variable

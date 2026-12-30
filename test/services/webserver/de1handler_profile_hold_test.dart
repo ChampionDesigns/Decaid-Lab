@@ -177,6 +177,16 @@ void main() {
     expect(uploadedPressures(), [6, 3]);
   });
 
+  test('a profile that the machine already has is not held', () async {
+    expect(await post(_profile(6).toJson()), [200, null]);
+    await report(De1StateEnum.espresso, De1SubState.pour);
+
+    expect(await post(_profile(6).toJson()), [200, null]);
+
+    await report(De1StateEnum.idle, De1SubState.noState);
+    expect(uploadedPressures(), [6]);
+  });
+
   test('a profile that the machine can never take gets 400 in a '
       'pour', () async {
     await report(De1StateEnum.espresso, De1SubState.pour);

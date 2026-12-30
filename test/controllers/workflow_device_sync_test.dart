@@ -468,7 +468,7 @@ void main() {
       de1 = reconnected;
       await de1Controller.connectToDe1(reconnected);
       await Future<void>.delayed(Duration.zero);
-      expect(sync.holdDirectUpload(_profile('Posted')), isTrue);
+      expect(await sync.uploadDirect(_profile('Posted')), isTrue);
       await settleInit(de1Controller, reconnected);
       await settle();
 

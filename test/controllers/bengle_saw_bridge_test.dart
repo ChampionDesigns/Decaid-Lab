@@ -5,14 +5,19 @@ import 'package:reaprime/src/controllers/bengle_saw_bridge.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/controllers/workflow_device_sync.dart';
+import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
+import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
+import 'package:rxdart/rxdart.dart';
 
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
@@ -118,6 +123,41 @@ class _RecordingBengle implements BengleInterface {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _ShotBengle extends _RecordingBengle {
+  final snapshots = BehaviorSubject<MachineSnapshot>();
+  final List<String> writes = [];
+
+  void report(MachineState state, MachineSubstate substate) => snapshots.add(
+    MachineSnapshot(
+      timestamp: DateTime(2026),
+      state: MachineStateSnapshot(state: state, substate: substate),
+      flow: 0,
+      pressure: 0,
+      targetFlow: 0,
+      targetPressure: 0,
+      mixTemperature: 90,
+      groupTemperature: 90,
+      targetMixTemperature: 93,
+      targetGroupTemperature: 93,
+      profileFrame: 0,
+      steamTemperature: 0,
+    ),
+  );
+
+  @override
+  Stream<MachineSnapshot> get currentSnapshot => snapshots.stream;
+
+  @override
+  Stream<De1RawMessage> get rawOutStream => const Stream.empty();
+
+  @override
+  Future<void> setProfile(Profile profile) async => writes.add(profile.title);
+
+  @override
+  Future<void> setStopAtWeightTarget(double grams) async =>
+      writes.add('$grams g');
 }
 
 const _debounce = Duration(milliseconds: 20);
@@ -433,4 +473,116 @@ void main() {
       await bridge.dispose();
     },
   );
+
+  group('a recipe change in a shot', () {
+    late _ShotBengle bengle;
+    late WorkflowDeviceSync sync;
+
+    Profile profile(String title) =>
+        workflow.currentWorkflow.profile.copyWith(title: title);
+
+    Future<void> select(String title, double targetYield) {
+      final current = workflow.currentWorkflow;
+      workflow.setWorkflow(
+        current.copyWith(
+          profile: profile(title),
+          context: (current.context ?? const WorkflowContext()).copyWith(
+            targetYield: targetYield,
+          ),
+        ),
+      );
+      return pumpDebounce();
+    }
+
+    Future<void> report(MachineState state, MachineSubstate substate) {
+      bengle.report(state, substate);
+      return pumpDebounce();
+    }
+
+    setUp(() async {
+      await select('A', 36);
+      sync = WorkflowDeviceSync(
+        workflowController: workflow,
+        de1Controller: de1Controller,
+      );
+      final bridge = BengleSawBridge(
+        workflowController: workflow,
+        de1Controller: de1Controller,
+        workflowDeviceSync: sync,
+        debounce: _debounce,
+      );
+      bengle = _ShotBengle();
+      addTearDown(bengle.snapshots.close);
+      addTearDown(sync.dispose);
+      addTearDown(bridge.dispose);
+      await connectBengle(bengle);
+      await report(MachineState.idle, MachineSubstate.idle);
+      expect(bengle.writes, unorderedEquals(['A', '36.0 g']));
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      bengle.writes.clear();
+    });
+
+    test('another recipe sends its profile and its stop weight one time each, '
+        'after the pour', () async {
+      await select('B', 18);
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(bengle.writes, ['B', '18.0 g']);
+    });
+
+    test('a posted profile holds the stop weight of its workflow', () async {
+      expect(await sync.uploadDirect(profile('B')), isTrue);
+      await select('B', 18);
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+      expect(bengle.writes, ['B', '18.0 g']);
+    });
+
+    test('a change of only the yield goes to the running shot', () async {
+      await select('A', 40);
+
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    test('a return to the profile of the shot sends the present '
+        'yield', () async {
+      await select('B', 18);
+      await select('A', 40);
+      expect(bengle.writes, ['40.0 g']);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    test('a posted return never sends the yield of the other '
+        'recipe', () async {
+      await sync.uploadDirect(profile('B'));
+      await select('B', 18);
+
+      expect(await sync.uploadDirect(profile('A')), isFalse);
+      await pumpDebounce();
+      expect(bengle.writes, isEmpty);
+      await select('A', 40);
+
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    test('a reconnect in the pour keeps the stop weight of a held recipe '
+        'back', () async {
+      await select('B', 18);
+      de1Controller.retireConnectedDevice(bengle);
+      await connectBengle(bengle);
+      await pumpDebounce();
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+      expect(bengle.writes, unorderedEquals(['B', '18.0 g']));
+    });
+  });
 }

@@ -1285,8 +1285,10 @@ class De1Handler {
     return withDe1((de1) async {
       try {
         assertProfileSupportedBy(de1, profile);
-        if (_workflowDeviceSync?.holdDirectUpload(profile) ?? false) {
-          return jsonOk({'held': true});
+        final sync = _workflowDeviceSync;
+        if (sync != null) {
+          final held = await sync.uploadDirect(profile);
+          return jsonOk(held ? {'held': true} : null);
         }
         await _controller.runDeviceWrite(
           (device) => device.setProfile(profile),

@@ -41,8 +41,9 @@ class WorkflowDeviceSync {
 
   final void Function()? onUploadErrorCleared;
 
-  Profile? _lastPushedProfile;
-  int _lastPushedRawWrites = 0;
+  /// The profile on the machine, and the workflow profile that needs no upload
+  /// because of it. They differ after a direct upload.
+  ({Profile? profile, Profile? workflowProfile, int rawWrites})? _onMachine;
   Profile? _desiredProfile;
   ({Profile profile, Profile workflowProfile})? _heldDirect;
 
@@ -76,6 +77,21 @@ class WorkflowDeviceSync {
   StreamSubscription<bool>? _uploadSafeSub;
   bool _uploadSafe = false;
   bool _uploadHeld = false;
+  bool _connectUploadDue = false;
+  final _profileWaitEnds = StreamController<void>.broadcast();
+
+  /// True while a shot runs and another profile waits for its end. A value that
+  /// belongs to that profile must wait too.
+  bool get profileWaits =>
+      !_uploadSafe &&
+      (_connectUploadDue ||
+          (_desiredProfile != null && _desiredProfile != _refusedProfile));
+
+  Stream<void> get profileWaitEnds => _profileWaitEnds.stream;
+
+  void _reportWaitEnd() {
+    if (!profileWaits && !_profileWaitEnds.isClosed) _profileWaitEnds.add(null);
+  }
 
   void _onChange() {
     final next = _workflow.currentWorkflow.profile;
@@ -83,23 +99,38 @@ class WorkflowDeviceSync {
     if (direct != null && next == direct.workflowProfile) return;
     _heldDirect = null;
     if (next == _desiredProfile) {
+      if (direct != null) unawaited(_drain());
       return;
     }
     _want(next);
   }
 
-  /// Takes a profile that a client sent directly to the machine, when a shot
-  /// runs. It replaces an upload that waits, and goes out when the shot ends.
-  /// Returns false when the caller can upload now.
-  bool holdDirectUpload(Profile profile) {
-    if (_uploadSafe) return false;
-    _heldDirect = (
-      profile: profile,
-      workflowProfile: _workflow.currentWorkflow.profile,
-    );
-    _lastPushedProfile = null;
-    _want(profile);
-    return true;
+  /// Sends a profile that a client posted. Returns true when a shot runs and
+  /// the profile waits for its end. Then it replaces an upload that waits.
+  Future<bool> uploadDirect(Profile profile) async {
+    if (!_uploadSafe) {
+      final alreadyOnMachine = _knownOnMachine?.profile == profile;
+      if (alreadyOnMachine && !profileWaits) return false;
+      _heldDirect = (
+        profile: profile,
+        workflowProfile: _workflow.currentWorkflow.profile,
+      );
+      _want(profile);
+      return !alreadyOnMachine;
+    }
+    final generation = _generation;
+    final rawWritesBefore = _rawWrites();
+    var sent = false;
+    try {
+      await _de1.runDeviceWrite((device) => device.setProfile(profile));
+      sent = true;
+    } finally {
+      if (generation == _generation) {
+        final covered = _knownOnMachine?.workflowProfile;
+        _recordOnMachine(sent ? profile : null, covered, rawWritesBefore);
+      }
+    }
+    return false;
   }
 
   void _want(Profile profile) {
@@ -112,7 +143,8 @@ class WorkflowDeviceSync {
 
   void _onInitSettled(int? generation) {
     if (generation == null || generation != _generation) return;
-    _lastPushedProfile = null;
+    _connectUploadDue = false;
+    _onMachine = null;
     _desiredProfile = _heldDirect?.profile ?? _workflow.currentWorkflow.profile;
     _attempt = 0;
     _refusedProfile = null;
@@ -127,8 +159,13 @@ class WorkflowDeviceSync {
     try {
       while (generation == _generation) {
         final profile = _desiredProfile;
-        if (profile == null || _isOnMachine(profile)) {
-          _desiredProfile = null;
+        if (profile == null) return;
+        if (_isOnMachine(profile)) {
+          if (_directAwaitsItsWorkflow) {
+            _uploadHeld = true;
+            return;
+          }
+          _settleOnMachine(profile);
           return;
         }
         if (profile == _refusedProfile) {
@@ -143,10 +180,8 @@ class WorkflowDeviceSync {
           final rawWritesBefore = _rawWrites();
           await _de1.runDeviceWrite((device) => device.setProfile(profile));
           if (generation != _generation) return;
-          final rawWritesAfter = _rawWrites();
-          final sent = _workflowProfileCoveredBy(profile);
-          _lastPushedProfile = rawWritesBefore == rawWritesAfter ? sent : null;
-          _lastPushedRawWrites = rawWritesAfter;
+          final covered = _workflowProfileCoveredBy(profile);
+          _recordOnMachine(profile, covered, rawWritesBefore);
           _attempt = 0;
           if (_errorSurfaced) {
             _errorSurfaced = false;
@@ -156,7 +191,7 @@ class WorkflowDeviceSync {
         } on ProfileModeUnsupportedException catch (e) {
           if (generation != _generation) return;
           _refusedProfile = profile;
-          _lastPushedProfile = null;
+          _onMachine = null;
           _log.warning('setProfile refused by the machine model: ${e.message}');
           _surfaceRefusal(e);
           continue;
@@ -165,7 +200,7 @@ class WorkflowDeviceSync {
           return;
         } catch (e, st) {
           if (generation != _generation) return;
-          _lastPushedProfile = null;
+          _onMachine = null;
           final delay = _scheduleRetry(generation);
           final message =
               'setProfile failed (attempt $_attempt); retrying in '
@@ -200,7 +235,46 @@ class WorkflowDeviceSync {
       if (!_disposed && generation != _generation && _desiredProfile != null) {
         unawaited(_drain());
       }
+      _reportWaitEnd();
     }
+  }
+
+  /// A client that returns to the profile of the running shot posts it first
+  /// and sends its workflow after that. Until then the workflow, with its
+  /// values, is still the one that waits.
+  bool get _directAwaitsItsWorkflow {
+    final direct = _heldDirect;
+    return !_uploadSafe &&
+        direct != null &&
+        direct.profile != direct.workflowProfile;
+  }
+
+  void _settleOnMachine(Profile profile) {
+    final known = _onMachine!;
+    if (known.profile == profile) {
+      _onMachine = (
+        profile: profile,
+        workflowProfile: _heldDirect?.workflowProfile ?? profile,
+        rawWrites: known.rawWrites,
+      );
+    }
+    _heldDirect = null;
+    _desiredProfile = null;
+  }
+
+  void _recordOnMachine(
+    Profile? profile,
+    Profile? workflowProfile,
+    int rawWritesBefore,
+  ) {
+    final rawWrites = _rawWrites();
+    _onMachine = rawWrites != rawWritesBefore
+        ? null
+        : (
+            profile: profile,
+            workflowProfile: workflowProfile,
+            rawWrites: rawWrites,
+          );
   }
 
   Profile _workflowProfileCoveredBy(Profile sent) {
@@ -214,8 +288,16 @@ class WorkflowDeviceSync {
   int _rawWrites() =>
       _rawProfileWrites + rawProfileWritesOf(_de1.connectedDe1OrNull);
 
-  bool _isOnMachine(Profile profile) =>
-      profile == _lastPushedProfile && _lastPushedRawWrites == _rawWrites();
+  ({Profile? profile, Profile? workflowProfile, int rawWrites})?
+  get _knownOnMachine =>
+      _onMachine?.rawWrites == _rawWrites() ? _onMachine : null;
+
+  bool _isOnMachine(Profile profile) {
+    final known = _knownOnMachine;
+    return known != null &&
+        (profile == known.profile ||
+            (_heldDirect == null && profile == known.workflowProfile));
+  }
 
   void _surfaceRefusal(ProfileModeUnsupportedException refusal) {
     _errorSurfaced = true;
@@ -251,7 +333,7 @@ class WorkflowDeviceSync {
     _rawWriteSub?.cancel();
     _rawWriteSub = device?.rawOutStream.where(_isRawProfileWrite).listen((_) {
       _rawProfileWrites++;
-      _lastPushedProfile = null;
+      _onMachine = null;
     }, onError: (Object _) {});
   }
 
@@ -263,9 +345,12 @@ class WorkflowDeviceSync {
     if (device == null) return;
     _uploadSafeSub = profileUploadSafe(device).listen((safe) {
       _uploadSafe = safe;
-      if (!safe || !_uploadHeld) return;
-      _uploadHeld = false;
-      unawaited(_drain());
+      if (!safe) return;
+      if (_uploadHeld) {
+        _uploadHeld = false;
+        unawaited(_drain());
+      }
+      _reportWaitEnd();
     }, onError: (Object _) {});
   }
 
@@ -279,11 +364,12 @@ class WorkflowDeviceSync {
     _watchRawProfileWrites(device);
     _watchUploadSafety(device);
     _heldDirect = null;
+    _connectUploadDue = device != null;
+    _onMachine = null;
     if (device == null) {
       _generation++;
       _cancelRetry();
       _desiredProfile = null;
-      _lastPushedProfile = null;
       _refusedProfile = null;
       _attempt = 0;
       if (_errorSurfaced) {
@@ -308,6 +394,7 @@ class WorkflowDeviceSync {
     _rawWriteSub?.cancel();
     _rawWriteSub = null;
     _watchUploadSafety(null);
+    _profileWaitEnds.close();
     if (_errorSurfaced) {
       _errorSurfaced = false;
       _refusalSurfaced = false;

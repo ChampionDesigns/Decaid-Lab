@@ -839,18 +839,26 @@ profile one time. If the link drops first, the upload after the next connect
 covers the held profile.
 
 `POST /api/v1/machine/profile` follows the same rule through
-`WorkflowDeviceSync.holdDirectUpload`. There is one held profile: the newest
+`WorkflowDeviceSync.uploadDirect`. There is one held profile: the newest
 one of the workflow and the route. The route answers `200` with
 `{"held": true}` at once, and `400` at once for a profile that the machine can
-never take. A workflow change that keeps the workflow profile does not replace
+never take. A posted profile that the machine already has is not held: the
+route answers `200` with `null`. A workflow change that keeps the workflow profile does not replace
 a held direct profile. After a link loss, the workflow profile goes out, not
 the held direct profile.
+
+The stop weight of a Bengle waits with the profile, because the firmware reads
+`EndOfShotWeight` during the pour. `BengleSawBridge` writes nothing while
+`WorkflowDeviceSync.profileWaits` is true, and writes the present yield after
+the wait. The wait ends when the shot no longer blocks the upload, or when the
+workflow returns to the profile of the running shot. A change of only the yield
+goes to the running shot at once, unless the upload after a reconnect waits.
 
 #### Two Cache Layers
 
 | Cache | Location | Cleared on | Effect |
 |-------|----------|------------|--------|
-| `_lastPushedProfile` | `WorkflowDeviceSync` | Disconnect, upload failure | Prevents redundant uploads within one connection |
+| `_onMachine` | `WorkflowDeviceSync` | Disconnect, upload failure | Prevents redundant uploads within one connection |
 | `_currentProfile` | `UnifiedDe1` | Every `onConnect()`, every upload start | Prevents redundant uploads within one device session |
 
 Both must be cleared on connection edges. The sync cache is cleared when
