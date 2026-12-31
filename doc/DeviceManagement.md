@@ -218,7 +218,7 @@ Discovery services are responsible for scanning and creating device instances. E
     serial: `UnifiedDe1Transport` keeps a local mirror of the 9-byte shot
     settings (stock firmware defaults initially, refreshed by live `[K]`
     frames and by every `updateShotSettings` write) and seeds the
-    shot-settings subject from it right after `<B>02`. `De1Controller`'s
+    shot-settings subject from it at the end of the serial connect. `De1Controller`'s
     initial read therefore succeeds and startup defaults (including
     configured steam duration) are applied without any machine cooperation.
 

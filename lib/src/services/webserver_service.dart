@@ -16,6 +16,7 @@ import 'package:reaprime/src/controllers/profile_controller.dart';
 import 'package:reaprime/src/controllers/scale_controller.dart';
 import 'package:reaprime/src/controllers/sensor_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/controllers/workflow_device_sync.dart';
 import 'package:reaprime/src/models/data/profile_record.dart';
 import 'package:reaprime/src/models/data/shot_state_event.dart';
 import 'package:reaprime/src/models/data/utils.dart';
@@ -29,6 +30,7 @@ import 'package:reaprime/src/models/device/grinder_device.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/scale_calibration.dart';
 import 'package:reaprime/src/models/device/scale_preference.dart';
+import 'package:reaprime/src/models/device/profile_support_check.dart';
 import 'package:reaprime/src/models/errors.dart';
 import 'package:reaprime/src/models/device/sensor.dart';
 import 'package:reaprime/src/plugins/plugin_loader_service.dart';
@@ -194,6 +196,7 @@ Future<ApiListener> startWebServer(
   BeanStorageService? beanStorage,
   GrinderStorageService? grinderStorage,
   required ConnectionManager connectionManager,
+  required WorkflowDeviceSync workflowDeviceSync,
   required BackupDataSources backupSources,
   WifiScaleDiscoveryService? wifiScaleDiscoveryService,
   RememberedDevicesController? rememberedDevicesController,
@@ -211,6 +214,7 @@ Future<ApiListener> startWebServer(
     settingsController: settingsController,
     scaleController: scaleController,
     workflowController: workflowController,
+    workflowDeviceSync: workflowDeviceSync,
   );
   final firmwareHandler = FirmwareHandler(
     controller: de1Controller,
