@@ -44,6 +44,27 @@ const Set<String> bengleFirmwareHeaderKeys = {
 
 const int bengleFirmwareBoardMarker = 0xBE100001;
 const int bengleFirmwareCompressedBoardMarker = 0xBE1C0001;
+const int bengleFirmwareSignedBoardMarker = 0xBE200001;
+const int bengleFirmwareSignedCompressedBoardMarker = 0xBE2C0001;
+
+const Set<int> _acceptedBoardMarkers = {
+  bengleFirmwareBoardMarker,
+  bengleFirmwareCompressedBoardMarker,
+  bengleFirmwareSignedBoardMarker,
+  bengleFirmwareSignedCompressedBoardMarker,
+};
+
+bool _isCompressedMarker(Object? marker) =>
+    marker == bengleFirmwareCompressedBoardMarker ||
+    marker == bengleFirmwareSignedCompressedBoardMarker;
+
+bool _isSignedMarker(Object? marker) =>
+    marker == bengleFirmwareSignedBoardMarker ||
+    marker == bengleFirmwareSignedCompressedBoardMarker;
+
+/// The first build whose bootloader accepts a signed image.
+const int bengleFirstSignedFirmwareBuild = 1153;
+
 const String bengleMs24BootloaderRestrictionCode = 'bengle_ms24_bootloader';
 const String bengleMs24BootloaderUnverifiedWarning =
     'bengle_ms24_bootloader_unverified';
@@ -65,6 +86,9 @@ const int bengleFirmwareBlockByteCount = 1024;
 
 /// Entries in the fixed checksum table that follows the header.
 const int bengleFirmwareChecksumTableEntries = 1008;
+
+/// First checksum table entry that holds the signatures of a signed image.
+const int bengleFirmwareSignatureStartEntry = 972;
 
 /// Bytes of the public header that precedes the checksum table.
 const int bengleFirmwareHeaderByteCount = 64;
@@ -92,8 +116,8 @@ final class BengleFirmwareImageHeader {
   /// Checksum over the checksum table and the payload as stored.
   final int checkSum;
 
-  /// The board marker word, accepted only as [bengleFirmwareBoardMarker] or
-  /// [bengleFirmwareCompressedBoardMarker].
+  /// The board marker word, accepted only as one of the raw or compressed
+  /// application markers, signed or not.
   final int boardMarker;
 
   /// The monotonic numeric version the producer stamped.
@@ -111,7 +135,7 @@ final class BengleFirmwareImageHeader {
   /// Checksum over the header fields that precede it.
   final int headerSum;
 
-  bool get isCompressed => boardMarker == bengleFirmwareCompressedBoardMarker;
+  bool get isCompressed => _isCompressedMarker(boardMarker);
 
   /// Whether the stored bytes fill this header's declared block grid.
   int get imageByteCount => _imageByteCountForBody(bodyByteCount);
@@ -135,14 +159,13 @@ final class BengleFirmwareImageHeader {
     final bleByteCount = field(20);
     final headerSum = field(60);
 
-    if (boardMarker != bengleFirmwareBoardMarker &&
-        boardMarker != bengleFirmwareCompressedBoardMarker) {
+    if (!_acceptedBoardMarkers.contains(boardMarker)) {
       throw FirmwareImageHeaderRejected(
         'board marker 0x${boardMarker.toRadixString(16).padLeft(8, '0')} is '
-        'neither the raw nor the compressed application marker',
+        'not a known application marker',
       );
     }
-    final compressed = boardMarker == bengleFirmwareCompressedBoardMarker;
+    final compressed = _isCompressedMarker(boardMarker);
     if (bodyByteCount <= 0 || bodyByteCount > bengleFirmwareMaxBodyByteCount) {
       throw FirmwareImageHeaderRejected(
         'body byte count $bodyByteCount is outside 1..'
@@ -217,11 +240,10 @@ final class BengleFirmwareImageHeader {
         );
       }
     }
-    for (
-      var entry = blockCount;
-      entry < bengleFirmwareChecksumTableEntries;
-      entry++
-    ) {
+    final unusedEntriesEnd = _isSignedMarker(boardMarker)
+        ? bengleFirmwareSignatureStartEntry
+        : bengleFirmwareChecksumTableEntries;
+    for (var entry = blockCount; entry < unusedEntriesEnd; entry++) {
       if (field(bengleFirmwareHeaderByteCount + entry * 4) != 0) {
         throw FirmwareImageHeaderRejected(
           'unused checksum entry $entry is not zero',
@@ -281,7 +303,7 @@ final class _HeaderExpectation {
   final int cpuByteCount;
   final int bleByteCount;
 
-  bool get isCompressed => boardMarker == bengleFirmwareCompressedBoardMarker;
+  bool get isCompressed => _isCompressedMarker(boardMarker);
 
   int get imageByteCount => _imageByteCountForBody(bodyByteCount);
 
@@ -297,12 +319,10 @@ final class _HeaderExpectation {
       }
     }
     final boardMarker = header['expectedHeaderBoardMarker'];
-    if (boardMarker is! int ||
-        (boardMarker != bengleFirmwareBoardMarker &&
-            boardMarker != bengleFirmwareCompressedBoardMarker)) {
+    if (boardMarker is! int || !_acceptedBoardMarkers.contains(boardMarker)) {
       _rejectHeader(
-        'expectedHeaderBoardMarker must be $bengleFirmwareBoardMarker or '
-        '$bengleFirmwareCompressedBoardMarker',
+        'expectedHeaderBoardMarker must be one of '
+        '${_acceptedBoardMarkers.join(', ')}',
       );
     }
     final bodyByteCount = header['expectedBodyByteCount'];
@@ -332,7 +352,7 @@ final class _HeaderExpectation {
         'expectedBleByteCount must be an aligned non-empty segment',
       );
     }
-    if (boardMarker == bengleFirmwareCompressedBoardMarker) {
+    if (_isCompressedMarker(boardMarker)) {
       if (cpuByteCount + bleByteCount > bengleFirmwareMaxDecodedByteCount) {
         _rejectHeader(
           'the expected decoded CPU and BLE segments must fit inside the '
@@ -394,8 +414,10 @@ Never _rejectReadback(String message) => throw FirmwareReleaseFormatException(
 );
 
 bool bengleArtifactRequiresMs24(FirmwareReleaseArtifact artifact) =>
-    artifact.header['expectedHeaderBoardMarker'] ==
-    bengleFirmwareCompressedBoardMarker;
+    _isCompressedMarker(artifact.header['expectedHeaderBoardMarker']);
+
+bool bengleArtifactIsSigned(FirmwareReleaseArtifact artifact) =>
+    _isSignedMarker(artifact.header['expectedHeaderBoardMarker']);
 
 /// The metadata contract of one Bengle release.
 final class BengleFirmwareImageFormatProfile
