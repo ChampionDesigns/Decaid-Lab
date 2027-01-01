@@ -28,6 +28,7 @@ import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/mock_device_scanner.dart';
 import '../helpers/mock_scale_controller.dart';
 import '../helpers/mock_settings_service.dart';
+import '../helpers/recovering_firmware_transport.dart';
 import '../helpers/test_de1.dart';
 
 Profile _profile(String title) => Profile(
@@ -378,6 +379,66 @@ class _RawWriteTransport extends FakeBleTransport {
     if (error != null) throw error;
   }
 }
+
+class _DroppingLinkTransport extends RecoveringFirmwareTransport {
+  final firstFrameEntered = Completer<void>();
+  final releaseFirstFrame = Completer<void>();
+
+  @override
+  Future<void> connect() async {
+    await super.connect();
+    emitConnectionState(ConnectionState.connected);
+  }
+
+  @override
+  Future<void> disconnect() async {
+    await super.disconnect();
+    emitConnectionState(ConnectionState.disconnected);
+  }
+
+  @override
+  Future<Uint8List> read(
+    String serviceUUID,
+    String characteristicUUID, {
+    Duration? timeout,
+  }) async {
+    if (characteristicUUID == Endpoint.stateInfo.uuid) {
+      return Uint8List(20)..[0] = 2;
+    }
+    if (characteristicUUID == Endpoint.shotSettings.uuid) {
+      return Uint8List(20)..setAll(0, [0, 150, 30, 75, 50, 30, 36, 94]);
+    }
+    return super.read(serviceUUID, characteristicUUID, timeout: timeout);
+  }
+
+  @override
+  Future<void> write(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    bool withResponse = true,
+    Duration? timeout,
+  }) async {
+    await super.write(
+      serviceUUID,
+      characteristicUUID,
+      data,
+      withResponse: withResponse,
+      timeout: timeout,
+    );
+    if (characteristicUUID != Endpoint.frameWrite.uuid) return;
+    if (firstFrameEntered.isCompleted) return;
+    firstFrameEntered.complete();
+    await releaseFirstFrame.future;
+  }
+}
+
+List<List<int>> _profileWritesOf(FakeBleTransport transport) => [
+  for (final write in transport.writes)
+    if (write.characteristicUUID == Endpoint.headerWrite.uuid ||
+        write.characteristicUUID == Endpoint.frameWrite.uuid)
+      write.data,
+];
 
 void main() {
   late WorkflowController workflow;
@@ -840,7 +901,7 @@ void main() {
       );
     });
 
-    test('DeviceNotConnectedException does not schedule a retry', () async {
+    test('a DeviceNotConnectedException schedules a retry', () async {
       final gone = _NotConnectedDe1();
       final controller = await connect(gone);
       buildSync(controller);
@@ -851,8 +912,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(
         gone.totalCalls,
-        1,
-        reason: 'reconnect path owns the re-upload; no retry timer',
+        greaterThan(1),
+        reason: 'a link repair does not report a reconnect',
       );
     });
 
@@ -1607,6 +1668,61 @@ void main() {
         reason: 'same-profile upload without reconnect must deduplicate',
       );
     });
+  });
+
+  test('a link that drops in an upload and comes back gets the whole '
+      'profile', () async {
+    final undisturbed = FakeBleTransport()..queueOnConnectResponses();
+    final reference = UnifiedDe1(transport: undisturbed);
+    await reference.onConnect();
+    await reference.setProfile(_limiterProfile('P1'));
+    final wholeProfile = _profileWritesOf(undisturbed);
+
+    final transport = _DroppingLinkTransport()
+      ..machineRawCalFlowEst = 1000
+      ..queueConnectResponses()
+      ..queueMmrResponseInt(MMRItem.targetSteamFlow, 150)
+      ..queueMmrResponseInt(MMRItem.hotWaterFlowRate, 400)
+      ..queueMmrResponseInt(MMRItem.flushFlowRate, 600)
+      ..queueMmrResponseInt(MMRItem.flushTimeout, 50)
+      ..queueMmrResponseInt(MMRItem.flushTemp, 900);
+    final machine = UnifiedDe1(transport: transport);
+    final devices = DeviceController([MockDeviceDiscoveryService()]);
+    await devices.initialize();
+    final controller = De1Controller(controller: devices);
+    await controller.connectToDe1(machine);
+    await controller.initSettled.firstWhere((generation) => generation != null);
+    final workflow = WorkflowController();
+    workflow.setWorkflow(
+      workflow.currentWorkflow.copyWith(profile: _limiterProfile('P1')),
+    );
+    final errors = <ConnectionError>[];
+    final uploaded = Completer<void>();
+    final sync = WorkflowDeviceSync(
+      workflowController: workflow,
+      de1Controller: controller,
+      retryDelays: const [Duration(milliseconds: 20)],
+      onUploadError: errors.add,
+      onUploadErrorCleared: uploaded.complete,
+    );
+    addTearDown(sync.dispose);
+    await transport.firstFrameEntered.future;
+    transport
+      ..holdNextConnect = true
+      ..timeoutNextMmrWrite();
+    final otherWrite = machine.setFanThreshhold(20);
+    await transport.connectEntered.future;
+
+    transport.releaseFirstFrame.complete();
+    await pumpEventQueue();
+    expect(_profileWritesOf(transport), wholeProfile.take(2));
+    transport.writes.clear();
+    transport.releaseConnect();
+    await otherWrite;
+    await uploaded.future.timeout(const Duration(seconds: 3));
+
+    expect(_profileWritesOf(transport), wholeProfile);
+    expect(errors.single.kind, ConnectionErrorKind.profileUploadFailed);
   });
 
   group('a raw profile write on a UnifiedDe1', () {
