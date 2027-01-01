@@ -29,6 +29,7 @@ extension UnifiedDe1GuidedDescale on UnifiedDe1 {
     required int epoch,
   }) {
     _guidedDescaleReported = (featureCaps & kGuidedDescaleFeatureCapsBit) != 0;
+    _groupCleaningSupported = (featureCaps & kGroupCleaningFeatureCapsBit) != 0;
     final appFlags = _appFeatureFlagsWord(
       includePistonPurge: (featureCaps & kPistonPurgeFeatureCapsBit) != 0,
       includeGuidedDescale: _guidedDescaleReported,

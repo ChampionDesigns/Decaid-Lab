@@ -1078,6 +1078,103 @@ paths:
           description: Machine write queue is full or the operation was refused.
         "504":
           description: The write timed out. Read the status before retrying.
+  /api/v1/machine/cleaning:
+    get:
+      summary: Read the group cleaning status
+      description: >-
+        Read the state of the group cleaning from the machine. Every call is a
+        new read; poll at most once a second. Available only when the machine
+        advertises `groupCleaning`. The machine owns the steps, the pressures
+        and the times.
+      tags: [Machine]
+      responses:
+        "200":
+          description: Current group cleaning status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroupCleaningStatus"
+        "404":
+          description: groupCleaning is unsupported on the connected machine.
+        "500":
+          description: No machine is connected or the status could not be read.
+        "503":
+          description: Machine write queue is full. Try reading status later.
+        "504":
+          description: Status timed out or is temporarily unavailable.
+  /api/v1/machine/cleaning/start:
+    post:
+      summary: Start a run of the group cleaning
+      description: >-
+        Send the request for a clean run or a rinse run, only on explicit user
+        action. A 202 means that the request was sent, not that the run
+        started: the run is on when the machine state is `cleaning`, in both
+        runs. The app does not check the machine state. The machine refuses a
+        start that it cannot do; read `GET /api/v1/machine/start-refusal` for
+        the reason. Stop with `PUT /api/v1/machine/state/idle`.
+      tags: [Machine]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [run]
+              properties:
+                run:
+                  type: string
+                  enum: [clean, rinse]
+            example:
+              run: clean
+      responses:
+        "202":
+          description: Request sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestSent]
+                properties:
+                  requestSent:
+                    type: boolean
+              example:
+                requestSent: true
+        "400":
+          description: The body is malformed or the run is unknown.
+        "404":
+          description: groupCleaning is unsupported on the connected machine.
+        "409":
+          description: A start is pending, or a stop cancelled the start.
+        "500":
+          description: No machine is connected or the request failed.
+        "503":
+          description: Machine write queue is full or the operation was refused.
+        "504":
+          description: Request timed out. Check the status before retrying.
+  /api/v1/machine/start-refusal:
+    get:
+      summary: Read the reason of the last refused start
+      description: >-
+        Read the last start that the machine refused, for every start and not
+        only for the group cleaning. Every call is a new read. Read it before
+        a start and again after it: a changed `count` is a new refusal.
+        Firmware without this report gives 0 in every field.
+      tags: [Machine]
+      responses:
+        "200":
+          description: Last refused start.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StartRefusal"
+        "404":
+          description: No Bengle is connected.
+        "500":
+          description: The connection changed or the value could not be read.
+        "503":
+          description: Machine write queue is full. Try reading it later.
+        "504":
+          description: The read timed out or is temporarily unavailable.
   /api/v1/machine/capabilities:
     get:
       summary: List machine capabilities
@@ -9127,7 +9224,8 @@ components:
             `WorkflowContext.targetYield` into the SAW MMR), `ledStrip`,
             `scaleCalibration`, `preheat` and `wakeSchedule`. A Bengle
             also returns `pistonPurge` when the Piston Purge negotiation
-            succeeds on this connection. Check membership, not list
+            succeeds on this connection, and `groupCleaning` when the
+            machine reports the group cleaning. Check membership, not list
             position or length. Note: the milk-probe scaffolding lives in
             `/sensors`, not here.
           items:
@@ -9142,6 +9240,7 @@ components:
               - wakeSchedule
               - pistonPurge
               - guidedDescale
+              - groupCleaning
           example:
             - cupWarmer
             - integratedScale
@@ -9446,6 +9545,93 @@ components:
         lastResult:
           type: integer
           description: Last outcome code. This alone does not confirm recovery.
+    GroupCleaningStatus:
+      type: object
+      required:
+        - run
+        - stage
+        - block
+        - repeat
+        - secondsLeft
+        - result
+        - safeToOpen
+        - rinseNecessary
+      description: >-
+        State of the group cleaning. Unknown codes pass through.
+      properties:
+        run:
+          type: integer
+          description: >-
+            0 none since the start of the machine, 1 clean run, 2 rinse run.
+            The value stays after the end of the run.
+        stage:
+          type: integer
+          description: >-
+            0 no run is on, 1 heat, 2 fill, 3 hold, 4 release, 5 rinse above
+            the screen, 6 safe end.
+        block:
+          type: integer
+          description: >-
+            0 heat or safe end, 1 spread, 2 soak, 3 flush, 4 rinse.
+        repeat:
+          type: integer
+          description: Repeat in the block from 1; 0 when `block` is 0.
+        secondsLeft:
+          type: integer
+          nullable: true
+          description: >-
+            Seconds left of the run. Null when the machine does not know it,
+            as in the heat.
+        result:
+          type: integer
+          description: >-
+            Result of the last run: 0 none or a run is on, 1 good, 2 stopped,
+            3 no blind basket, 4 the drain did not open, 5 no water, 6 the
+            pressure was too high, 7 ended by a switch, the mains or an error,
+            8 no heat.
+        safeToOpen:
+          type: boolean
+          description: >-
+            Whether the machine reports that the portafilter is safe to open.
+        rinseNecessary:
+          type: boolean
+          description: Whether a rinse run is still necessary.
+      example:
+        run: 1
+        stage: 3
+        block: 2
+        repeat: 2
+        secondsLeft: 184
+        result: 0
+        safeToOpen: false
+        rinseNecessary: true
+    StartRefusal:
+      type: object
+      required: [count, requestedState, reason]
+      properties:
+        count:
+          type: integer
+          description: >-
+            Refusals since the start of the machine, 0 to 255; 0 comes after
+            255. 0 with the other fields 0 means no refusal.
+        requestedState:
+          type: integer
+          description: The state request that the machine refused.
+        reason:
+          type: integer
+          description: >-
+            1 the group is cold, 21 a pump job runs, 25 fill the tank, 27 a
+            descale is not complete, 101 a firmware update, 102 a clean, an
+            air purge, a valve clear or a factory test runs, 103 a profile is
+            being sent, 104 no space in the flash, 105 not possible now, 217
+            no mains, 218 the pump recovery failed, 219 the pump needs setup,
+            220 the front switch is off, 223 a descale request was refused
+            (the cause is in `GET /api/v1/machine/descale`). Unknown reasons
+            pass through.
+      example:
+        count: 1
+        requestedState: 18
+        reason: 25
     GuidedDescaleStatus:
       type: object
       required:

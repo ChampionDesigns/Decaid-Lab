@@ -55,6 +55,7 @@ extension UnifiedDe1PistonPurge on UnifiedDe1 {
     _pistonPurgeSupportedEpoch = -1;
     _finishPistonPurgeOptIn();
     _clearGuidedDescale();
+    _groupCleaningSupported = false;
     _transport.clearRawStateInfoEvidence();
   }
 

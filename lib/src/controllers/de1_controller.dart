@@ -16,6 +16,7 @@ import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/device_identity.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
+import 'package:reaprime/src/models/device/group_cleaning.dart';
 import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
@@ -165,6 +166,7 @@ class De1Controller {
   _ManagedFirmwareBinding? _activeManagedUpload;
   _PendingPistonPurgeStart? _pendingPistonPurgeStart;
   GuidedDescaleStartTicket? _pendingGuidedDescaleStart;
+  bool _groupCleaningStartPending = false;
 
   int _connectionGeneration = 0;
   String _connectionMachineIdentity = '';
@@ -991,6 +993,27 @@ class De1Controller {
         _pendingGuidedDescaleStart = null;
       }
       ticket.cancel();
+    }
+  }
+
+  Future<void> requestGroupCleaningStart(GroupCleaningRun run) async {
+    final device = connectedDe1();
+    if (device is! GroupCleaningCapability) {
+      throw const GroupCleaningUnsupportedException();
+    }
+    if (_groupCleaningStartPending) {
+      throw const GroupCleaningStartPendingException();
+    }
+    final capability = device as GroupCleaningCapability;
+    _groupCleaningStartPending = true;
+    try {
+      await _enqueueDeviceWrite(
+        (_) => capability.startGroupCleaning(run),
+        replayPolicy: De1ReplayPolicy.never,
+        stateRequest: MachineState.cleaning,
+      );
+    } finally {
+      _groupCleaningStartPending = false;
     }
   }
 

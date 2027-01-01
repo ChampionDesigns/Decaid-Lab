@@ -82,7 +82,7 @@ void main() {
     transport = _HeldMmrWriteTransport();
     addTearDown(transport.dispose);
     final bengle = Bengle(transport: transport);
-    transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0x7);
+    transport.queueOnConnectResponses(v13Model: 128, featureCaps: 0xF);
     transport.queueMmrResponseRaw(
       BengleMmr.descaleStatus,
       List.filled(kGuidedDescaleStatusLength, 0),
@@ -473,6 +473,29 @@ void main() {
       ]);
     });
   });
+
+  for (final run in ['clean', 'rinse']) {
+    test('an idle drops a $run start that waits', () async {
+      final start = Future.sync(
+        () => handler(
+          Request(
+            'POST',
+            Uri.parse('http://x/api/v1/machine/cleaning/start'),
+            body: jsonEncode({'run': run}),
+          ),
+        ),
+      );
+      await _settle();
+
+      final idle = await send('PUT', '/api/v1/machine/state/idle');
+      expect(idle.statusCode, 200);
+      slowWrite.complete();
+
+      expect((await start).statusCode, 409);
+      await _settle();
+      expect(_requestedStates(transport), [_idle]);
+    });
+  }
 
   group('a raw state payload that does not decode', () {
     for (final payload in ['02f', '0', '+2', '0x02', ' 2']) {

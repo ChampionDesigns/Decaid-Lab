@@ -44,6 +44,7 @@ MachineState mapDe1ToMachineState(De1StateEnum de1State) {
       return MachineState.airPurge;
 
     case De1StateEnum.clean:
+    case De1StateEnum.cleanRinse:
       return MachineState.cleaning;
 
     case De1StateEnum.descale:

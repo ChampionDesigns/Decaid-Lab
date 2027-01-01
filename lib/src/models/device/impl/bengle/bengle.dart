@@ -22,7 +22,8 @@ class Bengle extends UnifiedDe1
         WakeScheduleCapability,
         PuckEstimatorCapability,
         PistonPurgeDevice,
-        GuidedDescaleDevice
+        GuidedDescaleDevice,
+        GroupCleaningDevice
     implements BengleInterface {
   Bengle({
     required super.transport,

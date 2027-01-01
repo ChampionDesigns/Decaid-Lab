@@ -926,6 +926,9 @@ For browser clients on a different origin, `ETag` is exposed via `Access-Control
 | GET | `/api/v1/machine/descale/record` | Record of the last guided descale. 404 if unsupported. | |
 | POST | `/api/v1/machine/descale/start` | Request the `cooldown`, `acid` or `rinse` phase. 409 if the machine state does not permit it or a start is pending. | |
 | POST | `/api/v1/machine/descale/command` | Answer the open prompt with an `action` and its `promptNumber`. | |
+| GET | `/api/v1/machine/cleaning` | [Group cleaning status](device-notes/bengle.md#group-cleaning). 404 if unsupported. | |
+| POST | `/api/v1/machine/cleaning/start` | Request the `clean` or `rinse` run. 409 if a start is pending or a stop cancelled it. | |
+| GET | `/api/v1/machine/start-refusal` | [Reason of the last refused start](device-notes/bengle.md#refused-start) of any kind. 404 when no Bengle is connected. | |
 | GET | `/api/v1/machine/settings` | DE1 machine settings (temps, flows) | |
 | POST | `/api/v1/machine/settings` | Update machine settings (one grouped, serialized device write per request). API fan writes are retained locally per machine across app restarts and reapplied after reconnect; the default is 55 (DE1 clamps it to 50) until a fan value is written. The bounded map keeps 32 machines and evicts the oldest-updated entry. Each connection captures its raw handshake serial, falling back to device ID; account-resolved effective serials are excluded. Raw identity changes across connections do not migrate buckets, while account-only effective identity changes within a connection leave the bucket fixed. If neither is available, defaults are used with no retained entry. | |
 | POST | `/api/v1/machine/shotSettings` | Update shot settings (steam temp, hot water, target volume, group temp) | |
