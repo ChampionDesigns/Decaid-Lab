@@ -818,12 +818,12 @@ registers:
         _editRow(
           'TankTemp',
           (block) =>
-              block.replaceFirst('effective_max: 60', 'effective_max: 59'),
+              block.replaceFirst('effective_max: 40', 'effective_max: 39'),
         ),
       );
       expect(
         effectiveBoundProblems(contract, entriesUnderTest, boundExceptions),
-        [contains('differ from the effective range 0..59 of TankTemp')],
+        [contains('differ from the effective range 0..39 of TankTemp')],
       );
     });
 
@@ -882,11 +882,11 @@ registers:
         entriesUnderTest,
         boundExceptions,
         appBound: (address) => address == MMRItem.tankTemp
-            ? (min: 0, max: 59)
+            ? (min: 0, max: 39)
             : bengleWriteBound(address),
       );
       expect(problems, [
-        contains('app bounds [0..59] differ from the effective range 0..60'),
+        contains('app bounds [0..39] differ from the effective range 0..40'),
       ]);
     });
 

@@ -4,7 +4,7 @@ import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 typedef MmrWriteBound = ({int? min, int? max});
 
 const Map<MMRItem, MmrWriteBound> bengleMmrItemBounds = {
-  MMRItem.tankTemp: (min: 0, max: 60),
+  MMRItem.tankTemp: (min: 0, max: 40),
   MMRItem.heaterUp1Flow: (min: 5, max: 80),
   MMRItem.heaterUp2Flow: (min: 5, max: 80),
   MMRItem.waterHeaterIdleTemp: (min: 5, max: 1000),
