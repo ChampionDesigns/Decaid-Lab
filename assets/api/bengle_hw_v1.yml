@@ -286,9 +286,10 @@ registers:
     min: 0
     max: 60
     effective_min: 0
-    effective_max: 60
+    effective_max: 40
+    bound_note: "From firmware build 1231, a write above 40 stores 40, and a read gives 40. The stored file uses the same limit at the load. 0 = no tank warm-up, also after a restart. Before, both limits were 60, and no water moved in the warm-up."
     unit: degC
-    semantics: "Tank water temperature threshold."
+    semantics: "Tank water temperature threshold. Limit the input to 0 or 1 to 40. A read gives the value that the firmware uses."
 
   - name: HeaterUp1Flow
     fw_row: 8

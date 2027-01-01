@@ -191,9 +191,6 @@ class WorkflowDeviceSync {
           _log.warning('setProfile refused by the machine model: ${e.message}');
           _surfaceRefusal(e);
           continue;
-        } on DeviceNotConnectedException {
-          _log.fine('DE1 not connected; skipping profile push');
-          return;
         } catch (e, st) {
           if (generation != _generation) return;
           _onMachine = null;

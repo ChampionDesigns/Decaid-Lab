@@ -873,6 +873,9 @@ physical upload.
 #### Retry and Failure Behavior
 
 - Failed workflow profile uploads retry with capped backoff (3s, 10s, 30s).
+  This includes an upload that fails because the Bluetooth link dropped: a link
+  repair does not report a new connection, so only the retry sends the profile
+  again.
 - Intermediate workflow changes coalesce — only the latest profile is
   pushed when the current upload finishes.
 - `profileUploadFailed` is surfaced on `ConnectionManager.status` while
