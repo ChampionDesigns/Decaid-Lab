@@ -9588,7 +9588,7 @@ components:
             Result of the last run: 0 none or a run is on, 1 good, 2 stopped,
             3 no blind basket, 4 the drain did not open, 5 no water, 6 the
             pressure was too high, 7 ended by a switch, the mains or an error,
-            8 no heat.
+            8 no heat, 9 the drain opened late.
         safeToOpen:
           type: boolean
           description: >-
