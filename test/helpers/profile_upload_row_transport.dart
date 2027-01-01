@@ -11,6 +11,7 @@ const _notComplete = 4;
 
 class ProfileUploadRowTransport extends FakeBleTransport {
   final List<int> loseSlotsOnce = [];
+  bool loseHeaderOnce = false;
   int? unansweredRowRead;
   bool servesRow = true;
   int uploads = 0;
@@ -66,6 +67,10 @@ class ProfileUploadRowTransport extends FakeBleTransport {
           BengleMmr.profileUpload.address & 0xFFFFFF;
 
   void _startUpload(int steps) {
+    if (loseHeaderOnce) {
+      loseHeaderOnce = false;
+      return;
+    }
     uploads++;
     _steps = steps;
     _state = _open;
@@ -73,6 +78,7 @@ class ProfileUploadRowTransport extends FakeBleTransport {
   }
 
   void _takeFrame(int slot) {
+    if (_state != _open) return;
     if (loseSlotsOnce.remove(slot)) return;
     _slots.add(slot);
     if (slot != _steps) return;

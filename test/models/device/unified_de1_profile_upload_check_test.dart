@@ -133,6 +133,25 @@ void main() {
     });
   }
 
+  test('a lost header fails the upload and the next one goes out', () async {
+    final transport = _transport();
+    final bengle = await _connect(transport);
+    await bengle.setProfile(_profile());
+    final rowBefore = transport.row;
+    final second = _profile().copyWith(title: 'second', tankTemperature: 21);
+    transport.loseHeaderOnce = true;
+
+    await expectLater(
+      bengle.setProfile(second),
+      throwsA(isA<ProfileUploadIncompleteException>()),
+    );
+
+    expect(transport.row, rowBefore);
+    expect(transport.uploads, 1);
+    await bengle.setProfile(second);
+    expect(transport.uploads, 2);
+  });
+
   test('no answer after the upload fails it and the same profile goes out '
       'again', () async {
     final transport = _transport()..unansweredRowRead = 2;
