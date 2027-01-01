@@ -83,6 +83,10 @@ void main() {
     );
   });
 
+  test('each group cleaning run is a pump start', () {
+    expect(pumpStartStateBytes, containsAll([0x12, 0x1A]));
+  });
+
   group('BLE', () {
     late _TimeoutOnceTransport transport;
     late UnifiedDe1 de1;
