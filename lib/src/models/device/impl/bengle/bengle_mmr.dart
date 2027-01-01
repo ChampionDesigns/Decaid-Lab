@@ -187,7 +187,11 @@ enum BengleMmr implements MmrAddress {
   pumpPurgeStatus(0x00803994, 4, MmrValueKind.int32, 'PumpPurgeStatus'),
   descaleStatus(0x00803AF0, 16, MmrValueKind.bytes, 'DescaleStatus'),
   descaleCommand(0x00803B00, 4, MmrValueKind.bytes, 'DescaleCommand'),
-  descaleRecord(0x00803B10, 32, MmrValueKind.bytes, 'DescaleRecord');
+  descaleRecord(0x00803B10, 32, MmrValueKind.bytes, 'DescaleRecord'),
+
+  startRefused(0x00803B30, 4, MmrValueKind.bytes, 'StartRefused'),
+
+  cleanStatus(0x00803B34, 8, MmrValueKind.bytes, 'CleanStatus');
 
   const BengleMmr(
     this.address,
