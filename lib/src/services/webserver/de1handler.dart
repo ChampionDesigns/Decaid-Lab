@@ -66,6 +66,7 @@ class De1Handler {
             caps.add('pistonPurge');
           }
           if (_guidedDescaleOf(de1) != null) caps.add('guidedDescale');
+          if (_groupCleaningOf(de1) != null) caps.add('groupCleaning');
         }
         return jsonOk({'capabilities': caps});
       });
@@ -86,6 +87,10 @@ class De1Handler {
     );
     app.post('/api/v1/machine/descale/start', _guidedDescaleStartHandler);
     app.post('/api/v1/machine/descale/command', _guidedDescaleCommandHandler);
+
+    app.get('/api/v1/machine/cleaning', _groupCleaningStatusHandler);
+    app.post('/api/v1/machine/cleaning/start', _groupCleaningStartHandler);
+    app.get('/api/v1/machine/start-refusal', _startRefusalHandler);
 
     app.get('/api/v1/machine/stepShaperDefaults', _stepShaperDefaultsHandler);
 
@@ -900,6 +905,54 @@ class De1Handler {
           promptNumber: promptNumber,
         );
         return jsonAccepted({'commandSent': true});
+      });
+
+  GroupCleaningCapability? _groupCleaningOf(De1Interface de1) {
+    if (de1 is! GroupCleaningCapability) return null;
+    final capability = de1 as GroupCleaningCapability;
+    return capability.groupCleaningSupported ? capability : null;
+  }
+
+  Future<Response> _withGroupCleaning(
+    Future<Response> Function(GroupCleaningCapability cleaning) call,
+  ) => _withPistonPurgeErrors(() async {
+    final capability = _groupCleaningOf(_controller.connectedDe1());
+    try {
+      if (capability == null) throw const GroupCleaningUnsupportedException();
+      return await call(capability);
+    } on GroupCleaningUnsupportedException {
+      return jsonNotFound({'error': 'groupCleaning not supported'});
+    } on GroupCleaningStartPendingException catch (e) {
+      return jsonConflict({'error': e.toString()});
+    }
+  });
+
+  Future<Response> _groupCleaningStatusHandler(Request _) => _withGroupCleaning(
+    (cleaning) async =>
+        jsonOk((await cleaning.readGroupCleaningStatus()).toJson()),
+  );
+
+  Future<Response> _groupCleaningStartHandler(Request request) =>
+      _withGroupCleaning((_) async {
+        final body = await _readSmallJsonObject(request);
+        final run = GroupCleaningRun.values
+            .where((run) => run.name == body?['run'])
+            .firstOrNull;
+        if (run == null) {
+          return jsonBadRequest({'error': 'run must be clean or rinse'});
+        }
+        await _controller.requestGroupCleaningStart(run);
+        return jsonAccepted({'requestSent': true});
+      });
+
+  Future<Response> _startRefusalHandler(Request _) =>
+      _withPistonPurgeErrors(() async {
+        final de1 = _controller.connectedDe1OrNull;
+        if (de1 is! StartRefusalCapability) {
+          return jsonNotFound({'error': 'startRefusal not supported'});
+        }
+        final capability = de1 as StartRefusalCapability;
+        return jsonOk((await capability.readStartRefusal()).toJson());
       });
 
   Future<Map<String, dynamic>?> _readSmallJsonObject(Request request) async {

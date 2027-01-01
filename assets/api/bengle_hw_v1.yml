@@ -1028,11 +1028,11 @@ registers:
     mult: 1
     value_kind: int32
     min: 0
-    max: 7
+    max: 15 # 0xF
     unit: bitmask
     since: unreleased
     requires_firmware: "a firmware lane image only, not on the firmware master branch; on firmware without it, the read fails and the app counts every bit as 0"
-    semantics: "Firmware feature capabilities. Bit 0 = the shot tail byte 2 is the DE1 emulation switch. Bit 1 = the firmware knows the API state PistonPurge (0x17); an app sends request 0x17 only when bit 1 is 1, and a failed read counts as bit 1 = 0. 0x3 on the lane image. The app reads it once at each Bengle connect (one attempt, 4 s) and never on a DE1. Bit 2 (0x4) = the firmware knows the guided descale (rows 72 to 74, the API states 0x18 and 0x19); proposal, unreleased. An app sends 0x18, 0x19 or a DescaleCommand only when bit 2 is 1, and a failed read counts as bit 2 = 0."
+    semantics: "Firmware feature capabilities. Bit 0 = the shot tail byte 2 is the DE1 emulation switch. Bit 1 = the firmware knows the API state PistonPurge (0x17); an app sends request 0x17 only when bit 1 is 1, and a failed read counts as bit 1 = 0. 0x3 on the lane image. The app reads it once at each Bengle connect (one attempt, 4 s) and never on a DE1. Bit 2 (0x4) = the firmware knows the guided descale (rows 72 to 74, the API states 0x18 and 0x19); proposal, unreleased. An app sends 0x18, 0x19 or a DescaleCommand only when bit 2 is 1, and a failed read counts as bit 2 = 0. Bit 3 (0x8) = the firmware knows the group cleaning (row 76, the rinse request 0x1A); proposal, unreleased. An app sends 0x1A only when bit 3 is 1, and a failed read counts as bit 3 = 0. Request 0x12 starts the clean run and request 0x1A starts the rinse run; the machine reports the API state 0x12 in both runs. The app sets no feature flag for it."
 
   # --- Native shaping report (contract_version 5) -----------------------------
   - name: NativeShapeLatched
@@ -1124,6 +1124,35 @@ registers:
     since: unreleased
     requires_firmware: "a firmware lane image only; the app reads it only when FeatureCaps bit 2 is set"
     semantics: "Proposal. The last session. One Len 7 request gives two reply frames (0x00803B10, 0x00803B20). Final only when DescaleStatus byte 0 is 0 and the acid flag is 0. Byte 0 format, 1; 0 = no record. Byte 1 result: 1 complete, 2 ended before any acid stroke, 3 owner clear, 4 not complete. Byte 2 passes, as DescaleStatus byte 3. Byte 3 step at the end. Byte 4 cause. Byte 5 stored exposure. Bytes 6-7 acid minutes, 0xFFFF unknown. Bytes 8-15 acid volume and 16-23 rinse volume, mL, 4 x U16: steam heater, group, spigot, return. Bytes 24-25 and 26-27 restriction checks, mbar, 0xFFFF none: the first after the first pass, in the acid; the last in plain water, after the rinse. Bytes 28 and 29 the flow of these checks, 0.05 mL/s for each count, 255 none. Byte 30 result message: 0 not available, 1 flow improved, 2 the flow is normal, 3 restriction persists. Byte 31 session count, low byte."
+
+  # --- Refused start and group cleaning (proposal, unreleased) ----------------
+  - name: StartRefused
+    fw_row: 75
+    address: "0x00803B30"
+    length: 4
+    perms: R # read-only; RAM only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "build 1229 or later; older firmware reads 0"
+    semantics: "Proposal. The last start that the machine refused. Read the 4 bytes in one read (Len 0). Byte 0 refusal count: 0 none since the start of the machine, 0 comes after 255. Byte 1 the refused state request. Byte 2 reason: 1 the group is cold, 21 a pump job runs or is due, 25 fill the tank, 27 a descale is not complete, 101 a firmware update, 102 another drink, a clean, an air purge, a valve clear or a factory test runs, 103 a profile is being sent, 104 no space in the flash, 105 not possible now, 217 no mains, 218 the pump recovery failed, 219 the pump needs setup, 220 the front switch is off, 223 a descale request was refused (the cause is in row 72). The app passes an unknown reason through. Byte 3 zero. The machine also sends the 4 bytes with no read after each change, so a read must take only a reply with its own address."
+
+  - name: CleanStatus
+    fw_row: 76
+    address: "0x00803B34"
+    length: 8
+    perms: R # read-only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "no image serves it yet; the app reads it only when FeatureCaps bit 3 is set"
+    semantics: "Proposal. Read the 8 bytes in one read of two words (Len 1). Little-endian. Byte 0 run: 0 none since the start of the machine, 1 clean run, 2 rinse run; it stays after the end of the run. Byte 1 stage: 0 no run is on, 1 heat, 2 fill, 3 hold, 4 release, 5 rinse above the screen, 6 safe end. Byte 2 block: 0 heat or safe end, 1 spread, 2 soak, 3 flush, 4 rinse. Byte 3 repeat in the block, 1 to n, 0 when byte 2 is 0. Bytes 4-5 seconds left of the run, 0xFFFF not known (the heat), 0 when no run is on. Byte 6 result of the last run: 0 none or a run is on, 1 good, 2 stopped, 3 no blind basket, 4 the drain did not open, 5 no water, 6 the pressure was too high, 7 ended by a switch, the mains or an error, 8 no heat, 9 the drain opened late; it stays until the next start of a run or a power cut. Byte 7 bit 0 safe to open, bit 1 rinse necessary; the app ignores the other bits. The app passes unknown codes through. The machine also sends the 8 bytes with no read when a byte from 0 to 3, 6 or 7 changes, so a read must take only a reply with its own address."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle
