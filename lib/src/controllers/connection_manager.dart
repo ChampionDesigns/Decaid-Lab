@@ -420,6 +420,9 @@ class ConnectionManager {
     try {
       final connected = de1Controller.connectedDe1OrNull;
       if (connected != null && connected.deviceId != attempt.machine.deviceId) {
+        if (connected is BengleInterface) {
+          markExpectingDisconnect(BengleVirtualScale(connected).deviceId);
+        }
         await connected.disconnect();
       }
       await de1Controller.connectToDe1(attempt.machine);
@@ -2466,6 +2469,12 @@ class ConnectionManager {
         _ensureScaleReacquisition();
         _completeSelectionSessionIfResolved(selectionSession);
       } else if (!_isConnecting) {
+        if (machine is BengleInterface) {
+          await _attachBengleVirtualScale(machine);
+          if (!identical(_machineAttempt, attempt)) {
+            return const ConnectionResult.conflict();
+          }
+        }
         _publishStatus(currentStatus.copyWith(phase: ConnectionPhase.ready));
       }
       return const ConnectionResult.succeeded();

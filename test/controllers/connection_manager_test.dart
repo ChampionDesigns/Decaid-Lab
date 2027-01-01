@@ -15,6 +15,7 @@ import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/models/adapter_state.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
+import 'package:reaprime/src/models/device/impl/bengle/mock_bengle.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/scan_result.dart';
 import 'package:reaprime/src/models/device/machine.dart';
@@ -568,6 +569,35 @@ void main() {
         oldReleased.complete();
         expect((await switching).success, isTrue);
         expect(realDe1Controller.connectedDe1OrNull, same(bluetooth));
+      });
+
+      test('a switch to another Bengle entry moves the integrated scale to it '
+          'without a scale error', () async {
+        await createManager(timeout: const Duration(seconds: 5));
+        final usb = MockBengle(deviceId: 'usb-bengle');
+        final bluetooth = MockBengle(deviceId: 'ble-bengle');
+        addTearDown(usb.disconnect);
+        addTearDown(bluetooth.disconnect);
+        expect((await manager.connectMachine(usb)).success, isTrue);
+        expect(
+          realScaleController.connectedScale().deviceId,
+          'bengle-internal-usb-bengle',
+        );
+        final errors = <String>[];
+        final statuses = manager.status.listen((status) {
+          final error = status.error;
+          if (error != null) errors.add(error.kind);
+        });
+        addTearDown(statuses.cancel);
+
+        expect((await manager.connectMachine(bluetooth)).success, isTrue);
+        await pumpEventQueue();
+
+        expect(
+          realScaleController.connectedScale().deviceId,
+          'bengle-internal-ble-bengle',
+        );
+        expect(errors, isEmpty);
       });
 
       test('timed-out machine source cannot be adopted later', () async {
