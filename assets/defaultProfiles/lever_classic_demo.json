@@ -45,7 +45,7 @@
       "weight": "0.0"
     }
   ],
-  "tank_temperature": "90",
+  "tank_temperature": "0",
   "target_weight": "36",
   "target_volume": "0",
   "target_volume_count_start": "0",

@@ -186,6 +186,7 @@ void main() {
         expect(s.volume, 0.0, reason: '${s.name} volume cap disabled');
       }
       expect(p.targetWeight, 36.0);
+      expect(p.tankTemperature, 0, reason: 'no tank warm-up');
     });
 
     test('round-trips losslessly through the profile model', () {
