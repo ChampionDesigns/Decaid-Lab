@@ -498,7 +498,7 @@ class ShotSequencer {
     }
     _scaleConnected = connected;
     if (!connected) {
-      _continueWithoutScale();
+      _continueWithoutScale('Scale connection changed');
     }
   }
 
@@ -509,6 +509,10 @@ class ShotSequencer {
         snapshot.connectionGeneration == _scaleConnectionGeneration &&
         snapshot.connectionGeneration == scaleController.connectionGeneration) {
       _latestScale = snapshot;
+      if (snapshot.stale) {
+        _continueWithoutScale('Scale is silent');
+        return;
+      }
       if (!_tareTracked || _tareAborted) return;
       if (_state == ShotState.preheating) {
         _onPreheatReading(snapshot);
@@ -525,10 +529,10 @@ class ShotSequencer {
     }
     _latestScale = null;
     _scaleConnectionGeneration = generation;
-    _continueWithoutScale();
+    _continueWithoutScale('Scale connection changed');
   }
 
-  void _continueWithoutScale() {
+  void _continueWithoutScale(String cause) {
     if (_scaleLost ||
         _tareAborted ||
         _state == ShotState.idle ||
@@ -539,9 +543,8 @@ class ShotSequencer {
       _abortUnconfirmedTare();
       return;
     }
-    _disableStopAtWeight(
-      'Scale connection changed during shot (state: ${_state.name})',
-    );
+    _disableStopAtWeight('$cause during shot (state: ${_state.name})');
+    _stateStream.add(_state);
   }
 
   void _disableStopAtWeight(String reason) {
@@ -560,6 +563,7 @@ class ShotSequencer {
         _scaleLost ||
         !_scaleConnected ||
         scale == null ||
+        scale.stale ||
         scale.connectionGeneration != _scaleConnectionGeneration ||
         scale.connectionGeneration != scaleController.connectionGeneration ||
         machine.timestamp.difference(scale.timestamp).abs() >=

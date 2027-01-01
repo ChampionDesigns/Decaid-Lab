@@ -1156,8 +1156,10 @@ paths:
       summary: Read the reason of the last refused start
       description: >-
         Read the last start that the machine refused, for every start and not
-        only for the group cleaning. Every call is a new read. Read it before
-        a start and again after it: a changed `count` is a new refusal.
+        only for the group cleaning. Every call is a new read. Read it one time
+        after the machine connects and keep `count`. Read it again after a
+        start: a changed `count` is a new refusal. Do not read it just before
+        a start, because the read delays the start.
         Firmware without this report gives 0 in every field.
       tags: [Machine]
       responses:

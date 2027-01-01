@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 const bengleShotSampleLength = 28;
+const _noFreshScaleDataFlag = 0x08;
 
 final class BengleShotSample {
   const BengleShotSample({
@@ -36,6 +37,8 @@ final class BengleShotSample {
   final double steamTemperature;
   final double milkTemperature;
   final int flags;
+
+  bool get scaleStale => flags & _noFreshScaleDataFlag != 0;
 }
 
 BengleShotSample? decodeBengleShotSample(ByteData data) {

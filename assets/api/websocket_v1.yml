@@ -109,8 +109,8 @@ channels:
       The id is an opaque URI path component encoded once by the client. The
       socket remains bound to that device id and is cleaned up when closed.
       Both primary and auxiliary snapshots use the raw scale payload
-      (`batteryLevel`, `timerValue`, and `flow`); this addressed stream does
-      not enter shot state.
+      (`batteryLevel`, `timerValue`, `flow`, and `stale`); this addressed
+      stream does not enter shot state.
     address: ws/v1/scales/{id}/snapshot
     parameters:
       id:
@@ -889,10 +889,23 @@ components:
           type: integer
           nullable: true
           description: Timer elapsed time in milliseconds. Null if scale doesn't support timers or timer hasn't been started.
+        stale:
+          type: boolean
+          description: >
+            True when the machine reports that its built-in scale sends no
+            fresh data. Do not use `weight` and `weightFlow` of such a frame.
+            The scale stays connected. Always false for other scales.
+      examples:
+        - timestamp: "2026-06-17T10:32:18.903"
+          weight: 0.0
+          weightFlow: 0.0
+          battery: 100
+          timerValue: null
+          stale: true
     AddressedScaleSnapshot:
       type: object
       description: Raw snapshot emitted by an addressed primary or auxiliary scale stream.
-      required: [timestamp, weight, batteryLevel, timerValue, flow]
+      required: [timestamp, weight, batteryLevel, timerValue, flow, stale]
       properties:
         timestamp:
           type: string
@@ -908,6 +921,12 @@ components:
         flow:
           type: number
           nullable: true
+        stale:
+          type: boolean
+          description: >
+            True when the machine reports that its built-in scale sends no
+            fresh data. Do not use `weight` and `flow` of such a frame. Always
+            false for other scales.
     ScaleStatus:
       type: object
       description: >
@@ -992,9 +1011,14 @@ components:
         scaleLost:
           type: boolean
           description: >
-            True once the scale dropped mid-shot. Sticky for the remainder of
-            the shot — stop-at-weight stays disabled even if scaleConnected
-            flips back.
+            True once the scale dropped mid-shot, or once the built-in scale of
+            a Bengle went silent mid-shot (`stale` on the scale feed;
+            scaleConnected then stays true). Sticky for the remainder of the
+            shot — stop-at-weight stays disabled even if scaleConnected flips
+            back. A scale that drops or goes silent sends a `state` frame at
+            once, with an unchanged `state`. Exception: with `blockOnNoScale`
+            and no confirmed tare, the shot aborts with a `tareUnconfirmed`
+            decision instead, and scaleLost stays false.
         machineHasAutonomousSAW:
           type: boolean
           description: >
