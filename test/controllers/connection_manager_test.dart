@@ -545,6 +545,31 @@ void main() {
         addTearDown(() async => manager.dispose());
       }
 
+      test('a switch to another machine disconnects the old one before the new '
+          'one connects', () async {
+        await createManager(timeout: const Duration(seconds: 1));
+        final oldReleased = Completer<void>();
+        final usb = _FakeDe1(
+          deviceId: 'usb-machine',
+          disconnectStarted: Completer<void>(),
+          disconnectCompleter: oldReleased,
+        );
+        final bluetooth = _BlockingDe1(
+          deviceId: 'ble-machine',
+          sourceTransport: TransportType.ble,
+        )..proceed.complete();
+        expect((await manager.connectMachine(usb)).success, isTrue);
+
+        final switching = manager.connectMachine(bluetooth);
+        await pumpEventQueue();
+        expect(usb.disconnectCalls, 1);
+        expect(bluetooth.started.isCompleted, isFalse);
+
+        oldReleased.complete();
+        expect((await switching).success, isTrue);
+        expect(realDe1Controller.connectedDe1OrNull, same(bluetooth));
+      });
+
       test('timed-out machine source cannot be adopted later', () async {
         await createManager();
         final machine = _BlockingDe1();

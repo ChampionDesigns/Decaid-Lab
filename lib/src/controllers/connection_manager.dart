@@ -418,6 +418,10 @@ class ConnectionManager {
 
   Future<void> _connectMachineSource(_MachineConnectAttempt attempt) async {
     try {
+      final connected = de1Controller.connectedDe1OrNull;
+      if (connected != null && connected.deviceId != attempt.machine.deviceId) {
+        await connected.disconnect();
+      }
       await de1Controller.connectToDe1(attempt.machine);
     } finally {
       attempt.sourcePending = false;
