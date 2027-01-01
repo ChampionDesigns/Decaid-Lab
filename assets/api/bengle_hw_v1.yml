@@ -1139,7 +1139,7 @@ registers:
     unit: null
     since: unreleased
     requires_firmware: "build 1229 or later; older firmware reads 0"
-    semantics: "Proposal. The last start that the machine refused. Read the 4 bytes in one read (Len 0). Byte 0 refusal count: 0 none since the start of the machine, 0 comes after 255. Byte 1 the refused state request. Byte 2 reason: 1 the group is cold, 21 a pump job runs or is due, 25 fill the tank, 27 a descale is not complete, 101 a firmware update, 102 another drink, a clean, an air purge, a valve clear or a factory test runs, 103 a profile is being sent, 104 no space in the flash, 105 not possible now, 217 no mains, 218 the pump recovery failed, 219 the pump needs setup, 220 the front switch is off, 223 a descale request was refused (the cause is in row 72). The app passes an unknown reason through. Byte 3 zero. The machine also sends the 4 bytes with no read after each change, so a read must take only a reply with its own address."
+    semantics: "Proposal. The last start that the machine refused. Read the 4 bytes in one read (Len 0). Byte 0 refusal count: 0 none since the start of the machine, 0 comes after 255. Byte 1 the refused state request. Byte 2 reason: 1 the group is cold, 21 a pump job runs or is due, 25 fill the tank, 27 a descale is not complete, 101 a firmware update, 102 another drink, a clean, an air purge, a valve clear or a factory test runs, 103 a profile is being sent, 104 no space in the flash, 105 not possible now, 106 the profile did not arrive completely, 204 a heater probe gives no value, 217 no mains, 218 the pump recovery failed, 219 the pump needs setup, 220 the front switch is off, 223 a descale request was refused (the cause is in row 72). The app passes an unknown reason through. Byte 3 zero. The machine also sends the 4 bytes with no read after each change, so a read must take only a reply with its own address."
 
   - name: CleanStatus
     fw_row: 76
@@ -1154,6 +1154,20 @@ registers:
     since: unreleased
     requires_firmware: "no image serves it yet; the app reads it only when FeatureCaps bit 3 is set"
     semantics: "Proposal. Read the 8 bytes in one read of two words (Len 1). Little-endian. Byte 0 run: 0 none since the start of the machine, 1 clean run, 2 rinse run; it stays after the end of the run. Byte 1 stage: 0 no run is on, 1 heat, 2 fill, 3 hold, 4 release, 5 rinse above the screen, 6 safe end. Byte 2 block: 0 heat or safe end, 1 spread, 2 soak, 3 flush, 4 rinse. Byte 3 repeat in the block, 1 to n, 0 when byte 2 is 0. Bytes 4-5 seconds left of the run, 0xFFFF not known (the heat), 0 when no run is on. Byte 6 result of the last run: 0 none or a run is on, 1 good, 2 stopped, 3 no blind basket, 4 the drain did not open, 5 no water, 6 the pressure was too high, 7 ended by a switch, the mains or an error, 8 no heat, 9 the drain opened late; it stays until the next start of a run or a power cut. Byte 7 bit 0 safe to open, bit 1 rinse necessary; the app ignores the other bits. The app passes unknown codes through. The machine also sends the 8 bytes with no read when a byte from 0 to 3, 6 or 7 changes, so a read must take only a reply with its own address."
+
+  - name: ProfileUpload
+    fw_row: 77
+    address: "0x00803B3C"
+    length: 4
+    perms: R # read-only; RAM only
+    mult: 1
+    value_kind: bytes
+    min: null
+    max: null
+    unit: null
+    since: unreleased
+    requires_firmware: "build 1232 or later; older firmware reads 0"
+    semantics: "Proposal. The result of the last profile upload. Read the 4 bytes in one read (Len 0). Byte 0 count of complete uploads since the start of the machine, 0 comes after 255. Byte 1 state: 1 no upload since the start, 2 open, 3 complete, 4 not complete; 0 means firmware without this row. Byte 2 the number of different frame slots that arrived in this upload: steps, extension frames, CurveShaper or Step Shaper frames and the tail. Byte 3 the number of steps in the header. On a Bengle the app reads the row before the header. If byte 1 is not 0, it reads the row again after the last write. The upload is good only when byte 1 is 3, byte 0 changed and byte 2 is the number of different slots that the app wrote; else the app sends the whole profile again. An upload that is not complete does not change the active profile. The machine also sends the 4 bytes with no read when the state changes to 3 or 4, so a read must take only a reply with its own address."
 
 # -----------------------------------------------------------------------------
 # 0xA013 BengleShotSample -- the sole shot/telemetry source on a Bengle

@@ -580,7 +580,9 @@ void main() {
         transport.profilePayloads,
         profile.steps.length,
       );
-      final upload = build(transport).setProfile(profile);
+      final device = build(transport);
+      await connectIfBengle(device, transport);
+      final upload = device.setProfile(profile);
       await Future.any<void>([
         end,
         upload.then<void>(
@@ -781,9 +783,10 @@ void main() {
     late ProfileUploadBleTransport transport;
     late Bengle bengle;
 
-    setUp(() {
+    setUp(() async {
       transport = ProfileUploadBleTransport();
       bengle = Bengle(transport: transport);
+      await connectIfBengle(bengle, transport);
     });
 
     tearDown(() => transport.dispose());

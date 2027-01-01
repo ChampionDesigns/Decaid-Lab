@@ -469,7 +469,8 @@ of any kind. Read it before a start and again after it. A changed `count` is a
 new refusal, and `reason` tells why. Firmware without this report gives 0 in
 every field.
 
-The machine also sends the `StartRefused` and `CleanStatus` rows with no read.
+The machine also sends the `StartRefused`, `CleanStatus` and `ProfileUpload`
+rows with no read.
 A read of any row must take only a reply with its own address.
 
 ## EBus tap

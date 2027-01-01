@@ -191,7 +191,9 @@ enum BengleMmr implements MmrAddress {
 
   startRefused(0x00803B30, 4, MmrValueKind.bytes, 'StartRefused'),
 
-  cleanStatus(0x00803B34, 8, MmrValueKind.bytes, 'CleanStatus');
+  cleanStatus(0x00803B34, 8, MmrValueKind.bytes, 'CleanStatus'),
+
+  profileUpload(0x00803B3C, 4, MmrValueKind.bytes, 'ProfileUpload');
 
   const BengleMmr(
     this.address,

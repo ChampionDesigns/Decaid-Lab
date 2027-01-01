@@ -876,6 +876,14 @@ physical upload.
   This includes an upload that fails because the Bluetooth link dropped: a link
   repair does not report a new connection, so only the retry sends the profile
   again.
+- A Bengle with firmware build 1232 or later reports whether a profile arrived
+  completely (MMR `ProfileUpload`). Decaid reads the row before the header and
+  again after the last write. The upload is good when the state is complete,
+  the count changed and the number of frame slots is the number that Decaid
+  wrote. In each other case, or with no answer in 2 s, the upload fails and the
+  retry sends the whole profile again. Until then the machine keeps its old
+  profile. Older firmware reads 0, so Decaid does no second read. A DE1 gets no
+  read.
 - Intermediate workflow changes coalesce — only the latest profile is
   pushed when the current upload finishes.
 - `profileUploadFailed` is surfaced on `ConnectionManager.status` while

@@ -2,13 +2,28 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:reaprime/src/models/device/device.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/transport/serial_port.dart';
 import 'package:rxdart/rxdart.dart';
 
 import 'fake_ble_transport.dart';
+
+Future<void> connectIfBengle(
+  UnifiedDe1 machine,
+  FakeBleTransport transport,
+) async {
+  if (machine is! Bengle) return;
+  transport
+    ..queuePaletteHydrationResponses()
+    ..queueOnConnectResponses(v13Model: 128);
+  await machine.onConnect();
+  await transport.completeStepShaperConnectRead();
+  transport.writes.clear();
+}
 
 const bool profileLimiterBaselineEncoding = bool.fromEnvironment(
   'PROFILE_LIMITER_BASELINE',
