@@ -19,7 +19,7 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 /// Bump deliberately, together with the enum updates the new contract needs.
 const int _expectedContractVersion = 9;
 
-const int _expectedRegisterCount = 71;
+const int _expectedRegisterCount = 72;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -76,6 +76,7 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(BengleMmr.descaleRecord, 'DescaleRecord'),
   ContractEntry(BengleMmr.startRefused, 'StartRefused'),
   ContractEntry(BengleMmr.cleanStatus, 'CleanStatus'),
+  ContractEntry(BengleMmr.profileUpload, 'ProfileUpload'),
   ContractEntry(BengleScaleMmr.endOfShotWeight, 'EndOfShotWeight'),
   ContractEntry(BengleScaleMmr.scaleTare, 'ScaleTare'),
   ContractEntry(BengleMmr.matSetPoint, 'MatSetPoint'),
@@ -514,6 +515,7 @@ registers:
         'DescaleRecord',
         'StartRefused',
         'CleanStatus',
+        'ProfileUpload',
       ]);
       for (final row in unreleased) {
         expect(fixtureNames, isNot(contains(row.name)));

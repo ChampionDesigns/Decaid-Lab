@@ -150,9 +150,10 @@ void main() {
     late FakeBleTransport transport;
     late Bengle bengle;
 
-    setUp(() {
+    setUp(() async {
       transport = FakeBleTransport();
       bengle = Bengle(transport: transport);
+      await connectIfBengle(bengle, transport);
     });
 
     tearDown(() {

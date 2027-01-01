@@ -814,7 +814,11 @@ void main() {
       },
     );
 
-    for (final item in [BengleMmr.startRefused, BengleMmr.cleanStatus]) {
+    for (final item in [
+      BengleMmr.startRefused,
+      BengleMmr.cleanStatus,
+      BengleMmr.profileUpload,
+    ]) {
       test('an unrequested ${item.name} line before the FeatureCaps reply does '
           'not change the support', () async {
         final transport = _ScriptedBleTransport();
@@ -1311,7 +1315,11 @@ void main() {
       }
     });
 
-    for (final item in [BengleMmr.startRefused, BengleMmr.cleanStatus]) {
+    for (final item in [
+      BengleMmr.startRefused,
+      BengleMmr.cleanStatus,
+      BengleMmr.profileUpload,
+    ]) {
       test('an unrequested ${item.name} line before the status reply does not '
           'change the status', () async {
         final transport = _ScriptedBleTransport();

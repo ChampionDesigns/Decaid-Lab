@@ -8,6 +8,7 @@ import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart
 import 'package:reaprime/src/models/errors.dart';
 
 import '../../helpers/fake_ble_transport.dart';
+import '../../helpers/profile_upload_transport.dart';
 
 const _setpointByte = 2;
 const _temperatureByte = 3;
@@ -153,7 +154,9 @@ Future<Map<int, Uint8List>> _upload(
 ) async {
   final transport = FakeBleTransport();
   try {
-    await build(transport).setProfile(_profile(steps));
+    final device = build(transport);
+    await connectIfBengle(device, transport);
+    await device.setProfile(_profile(steps));
     return _baseFrames(transport, steps.length);
   } finally {
     transport.dispose();
