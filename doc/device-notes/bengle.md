@@ -465,9 +465,10 @@ return 404.
 ## Refused start
 
 `GET /api/v1/machine/start-refusal` gives the last start that a Bengle refused,
-of any kind. Read it before a start and again after it. A changed `count` is a
-new refusal, and `reason` tells why. Firmware without this report gives 0 in
-every field.
+of any kind. Read it one time after the machine connects and keep `count`. Read
+it again after a start. A changed `count` is a new refusal, and `reason` tells
+why. Do not read it just before a start, because the read delays the start.
+Firmware without this report gives 0 in every field.
 
 The machine also sends the `StartRefused`, `CleanStatus` and `ProfileUpload`
 rows with no read.
