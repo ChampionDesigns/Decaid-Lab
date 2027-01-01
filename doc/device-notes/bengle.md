@@ -474,6 +474,18 @@ The machine also sends the `StartRefused`, `CleanStatus` and `ProfileUpload`
 rows with no read.
 A read of any row must take only a reply with its own address.
 
+## Silent scale
+
+Bit 3 (`0x08`) of `Flags` in the `0xA013` sample says that the machine has no
+fresh data from its scale. The machine then sends weight 0, which is not a
+measured weight. The bit is also set from a start of the machine until the first
+scale data. Sleep, tare and calibration do not set it.
+
+Both scale feeds send the bit as `stale`. During a shot, the first sample with
+the bit has the same effect as an external scale that disconnects: `scaleLost`
+is true until the shot ends. The firmware also does not use its stop at weight
+again in that shot, even when the bit clears.
+
 ## EBus tap
 
 Bengle composite devices with VID `0x2e8a`, PID `0x000a`, product name

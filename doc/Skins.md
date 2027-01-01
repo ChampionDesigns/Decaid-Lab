@@ -2471,12 +2471,17 @@ server emits a status frame:
 {
   "timestamp": "2026-02-06T10:30:45.123Z",
   "weight": 18.5,
-  "batteryLevel": 85
+  "batteryLevel": 85,
+  "stale": false
 }
 ```
 
 Client code should branch on the presence of a `status` field vs. a
 `weight` field.
+
+`stale` is true while the built-in scale of a Bengle sends no fresh data. The
+`weight` of such a frame is not a measured weight, so do not show it. The scale
+stays connected. `stale` is always false for other scales.
 
 ### Machine Telemetry Socket Lifecycle
 

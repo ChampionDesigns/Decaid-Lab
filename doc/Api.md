@@ -2053,8 +2053,8 @@ All WebSocket endpoints are on port 8080 at `/ws/v1/...`. See [`assets/api/webso
 | Path | Description | Data |
 |------|-------------|------|
 | `/ws/v1/machine/snapshot` | Machine state stream (~10Hz), including `needsWater`/`refillStopped` when firmware reports a stopped refill kit. Re-binds across a machine reconnect — see [Machine sockets re-bind](#machine-sockets-re-bind-across-a-reconnect). | Temps, pressures, flow, state |
-| `/ws/v1/scale/snapshot` | Scale weight/flow stream. Device-provided flow is passed through; weight-only scales use Decaid's estimator. Stays open across scale disconnects; emits `{"status":"connected"\|"disconnected"}` frames on state change. | Weight, flow, battery |
-| `/ws/v1/scales/{id}/snapshot` | Addressed raw stream for one connected primary or auxiliary scale (`timestamp`, `weight`, `batteryLevel`, `timerValue`, `flow`). Includes status frames and remains isolated from sibling sessions. | Weight, flow, battery |
+| `/ws/v1/scale/snapshot` | Scale weight/flow stream. Device-provided flow is passed through; weight-only scales use Decaid's estimator. Stays open across scale disconnects; emits `{"status":"connected"\|"disconnected"}` frames on state change. `stale` is true while the built-in scale of a Bengle sends no fresh data. | Weight, flow, battery, stale |
+| `/ws/v1/scales/{id}/snapshot` | Addressed raw stream for one connected primary or auxiliary scale (`timestamp`, `weight`, `batteryLevel`, `timerValue`, `flow`, `stale`). Includes status frames and remains isolated from sibling sessions. | Weight, flow, battery, stale |
 | `/ws/v1/machine/shotSettings` | Shot settings changes. Re-binds across a machine reconnect. | Target temp, volume, weight |
 | `/ws/v1/machine/waterLevels` | Water level changes. Re-binds across a machine reconnect. | Current/limit levels |
 | `/ws/v1/machine/raw` | Raw BLE characteristic data. Re-binds across a machine reconnect; writes go to the currently-bound machine. | Hex-encoded bytes |
@@ -2233,6 +2233,10 @@ so a late joiner gets a coherent view from any single frame; `decision` is non-n
 
 - `shotId` equals the persisted `ShotRecord.id`, so the stream can be correlated to the saved shot.
   The final stop reason is also persisted on the record as `stopReason`.
+- `scaleLost` becomes true when the scale disconnects during a shot, or when the built-in scale of a
+  Bengle goes silent (`scaleConnected` then stays true). It stays true until the shot ends. A `state`
+  frame with an unchanged `state` goes out at once. Exception: with `blockOnNoScale` and no confirmed
+  tare, the shot aborts with a `tareUnconfirmed` decision instead, and `scaleLost` stays false.
 - `decision.reason` is an **open set** — tolerate unknown values. Known reasons: `targetWeight`,
   `targetVolume` (app-side targets), `profileSkip` (app-issued weight skip), `profileAdvance`
   (firmware-natural step exit), `apiStop` / `appStop` (stop command attributed to a REST client /

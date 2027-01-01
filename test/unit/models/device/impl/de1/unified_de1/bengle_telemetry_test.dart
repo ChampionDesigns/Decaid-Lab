@@ -69,6 +69,17 @@ void main() {
     expect(decodeBengleShotSample(ByteData(27)), isNull);
   });
 
+  test('only bit 3 of the flags says that the scale is silent', () {
+    bool staleWith(int flags) {
+      final bytes = Uint8List.fromList(_goldenFrame)..[27] = flags;
+      return decodeBengleShotSample(ByteData.sublistView(bytes))!.scaleStale;
+    }
+
+    expect(staleWith(0x08), isTrue);
+    expect(staleWith(0x09), isTrue);
+    expect(staleWith(0xF7), isFalse);
+  });
+
   test('weight is SIGNED S16P4: a negative net weight survives the decode', () {
     // Net weight is CurrW - LastTARE, so lifting the cup or unloading the
     // platform after a tare is genuinely negative. The old unsigned U16P5
