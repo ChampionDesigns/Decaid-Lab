@@ -50,16 +50,20 @@ class _RecoveringSnapshotTransport extends FakeBleTransport {
 }
 
 class _SampleStreamTransport extends _RecoveringSnapshotTransport {
-  final List<String> sampleStreamCalls = [];
+  final List<String> notificationCalls = [];
   Object? unsubscribeError;
 
   void _record(String call, String characteristicUUID) {
-    for (final endpoint in [Endpoint.shotSample, Endpoint.bengleShotSample]) {
-      if (endpoint.uuid == characteristicUUID) {
-        sampleStreamCalls.add('$call ${endpoint.name}');
-      }
-    }
+    final endpoint = Endpoint.values.firstWhere(
+      (endpoint) => endpoint.uuid == characteristicUUID,
+    );
+    notificationCalls.add('$call ${endpoint.name}');
   }
+
+  List<String> get sampleStreamCalls => [
+    for (final call in notificationCalls)
+      if (call.toLowerCase().endsWith('shotsample')) call,
+  ];
 
   @override
   Future<void> subscribe(
@@ -109,13 +113,21 @@ void _sampleStreamTests() {
 
   test('a Bengle over BLE has one sample stream after a recovery', () async {
     final machine = await connect(bengle: true);
-    ble.sampleStreamCalls.clear();
+    ble.notificationCalls.clear();
 
     ble.failNextStateWrite = true;
     await machine.requestState(MachineState.idle);
 
     expect(ble.connectCalls, 2);
-    expect(ble.sampleStreamCalls, _oneBengleSampleStream);
+    expect(ble.notificationCalls, [
+      'subscribe stateInfo',
+      'subscribe bengleShotSample',
+      'subscribe waterLevels',
+      'subscribe shotSettings',
+      'subscribe readFromMMR',
+      'subscribe fwMapRequest',
+      'subscribe calibration',
+    ]);
   });
 
   test('a DE1 over BLE keeps its sample stream', () async {
