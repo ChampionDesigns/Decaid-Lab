@@ -229,6 +229,51 @@ final class _ReportingClient extends _Client
   bool lastTransferReachedMachine = false;
 }
 
+final class _RefusingClient
+    implements
+        FirmwareManagedInstallClient,
+        FirmwareManagedInstallReadbackSource {
+  _RefusingClient({required this.discovery, required this.note});
+
+  final _Discovery discovery;
+  final String note;
+  String? _shown;
+
+  @override
+  FirmwareManagedInstallTarget? get target => _boundTarget;
+
+  @override
+  FirmwareManagedInstallReadback? get readback =>
+      FirmwareManagedInstallReadback(installedBuild: 1152, note: _shown);
+
+  @override
+  Future<void> observe() async {}
+
+  @override
+  Future<FirmwareReleaseCheck> check() => discovery.check(
+    family: FirmwareReleaseFamily.de1,
+    channel: FirmwareReleaseChannel.stable,
+  );
+
+  @override
+  Future<FirmwareOnlinePrepareResult> prepare({
+    required FirmwareOnlineCandidateIdentity candidate,
+  }) async {
+    _shown = note;
+    return const FirmwareOnlinePrepareResult.refused('scripted_refusal');
+  }
+
+  @override
+  Future<FirmwareOnlineConfirmResult> confirm({
+    required FirmwareOnlineConfirmation confirmation,
+    void Function(double progress)? onProgress,
+  }) => throw StateError('a refused preparation is never confirmed');
+
+  @override
+  FirmwareOnlineAbandonResult abandon({required String operationId}) =>
+      throw StateError('a refused preparation has nothing to abandon');
+}
+
 final class _Harness {
   _Harness({
     required this.supportRoot,
@@ -467,6 +512,36 @@ void registerManagedInstallPreviewTests() {
       ),
     );
     expect(find.byKey(managedFirmwareEntryKey), findsOneWidget);
+  });
+
+  testWidgets('shows why a preparation was refused', (tester) async {
+    final machine = TestDe1();
+    addTearDown(machine.dispose);
+    const note = 'Contact Decent support.';
+    await _pumpView(
+      tester,
+      machine: machine,
+      binding: FirmwareManagedInstallBinding(
+        machine: machine,
+        client: _RefusingClient(
+          discovery: _Discovery(SyntheticPackage().candidate),
+          note: note,
+        ),
+      ),
+    );
+
+    await _openDialog(tester);
+    await _check(tester);
+    await _selectPublished(tester);
+    expect(find.text(note), findsNothing);
+    await _prepare(tester);
+
+    expect(find.text(note), findsOneWidget);
+    expect(
+      find.text('Could not prepare this update. Nothing was written.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(managedFirmwareCancelPreviewKey), findsNothing);
   });
 
   testWidgets('checks metadata, prepares the selection and reports staged', (

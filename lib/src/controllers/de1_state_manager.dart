@@ -69,7 +69,7 @@ class De1StateManager with WidgetsBindingObserver {
 
   String? _currentShotId;
   WorkflowMachine? _currentShotMachine;
-  Profile? _currentShotProfile;
+  Workflow? _currentShotWorkflow;
   bool _currentShotLeftEspresso = false;
   bool _currentShotEspressoReentered = false;
   StepShaperReport? _currentShotReportAtExit;
@@ -811,7 +811,8 @@ class De1StateManager with WidgetsBindingObserver {
       sensorController: _sensorController,
     );
     _currentShotMachine = _captureMachineSnapshot();
-    _currentShotProfile = _workflowController.currentWorkflow.profile;
+    _currentShotWorkflow = _workflowController.currentWorkflow;
+    _workflowController.addListener(_followShotWorkflow);
 
     _currentShotSnapshots.clear();
     _currentShotId = Uuid().v4();
@@ -890,10 +891,18 @@ class De1StateManager with WidgetsBindingObserver {
     );
   }
 
+  /// Keeps the last workflow that still has the profile of the running shot.
+  void _followShotWorkflow() {
+    final workflow = _workflowController.currentWorkflow;
+    if (workflow.profile.runsAs(_currentShotWorkflow?.profile)) {
+      _currentShotWorkflow = workflow;
+    }
+  }
+
   void _persistShotIfNeeded() {
-    final profile =
-        _currentShotProfile ?? _workflowController.currentWorkflow.profile;
-    final beverageType = profile.beverageType;
+    final baseWorkflow =
+        _currentShotWorkflow ?? _workflowController.currentWorkflow;
+    final beverageType = baseWorkflow.profile.beverageType;
     if (beverageType == BeverageType.cleaning ||
         beverageType == BeverageType.calibrate ||
         _currentShotSequencer == null) {
@@ -901,13 +910,11 @@ class De1StateManager with WidgetsBindingObserver {
     }
 
     final measurements = List<ShotSnapshot>.from(_currentShotSnapshots);
-    final baseWorkflow = _workflowController.currentWorkflow;
     final startTime = _currentShotSequencer!.shotStartTime;
     final machine = _withStepShaperReport(_currentShotMachine);
 
     final workflow = baseWorkflow.copyWith(
       id: baseWorkflow.id,
-      profile: profile,
       machine: machine,
       clearMachine: machine == null,
     );
@@ -992,7 +999,8 @@ class De1StateManager with WidgetsBindingObserver {
 
     _currentShotSnapshots.clear();
     _currentShotMachine = null;
-    _currentShotProfile = null;
+    _workflowController.removeListener(_followShotWorkflow);
+    _currentShotWorkflow = null;
     _resetShotReportTracking();
 
     if (_currentShotId != null) {

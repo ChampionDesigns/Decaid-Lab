@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/controllers/workflow_device_sync.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/errors.dart';
@@ -11,20 +12,28 @@ class BengleSawBridge {
   BengleSawBridge({
     required WorkflowController workflowController,
     required De1Controller de1Controller,
+    this._workflowDeviceSync,
     this.debounce = const Duration(milliseconds: 250),
   }) : _workflow = workflowController,
        _de1 = de1Controller {
     _lastPushed = _currentTargetYield();
     _workflow.addListener(_onWorkflowChange);
-    _de1Sub = _de1.de1.listen(_onDe1Change);
+    _initSettledSub = _de1.initSettled.listen(_onInitSettled);
+    _profileWaitSub = _workflowDeviceSync?.profileWaitEnds.listen(
+      _onProfileWaitEnd,
+    );
   }
 
   final WorkflowController _workflow;
   final De1Controller _de1;
+  final WorkflowDeviceSync? _workflowDeviceSync;
   final Duration debounce;
   final Logger _log = Logger('BengleSawBridge');
 
-  StreamSubscription<De1Interface?>? _de1Sub;
+  StreamSubscription<int?>? _initSettledSub;
+  int? _settledGeneration;
+  StreamSubscription<void>? _profileWaitSub;
+  bool _heldWithProfile = false;
   Timer? _debounceTimer;
   Timer? _retryTimer;
   double? _lastPushed;
@@ -60,8 +69,9 @@ class BengleSawBridge {
     });
   }
 
-  void _onDe1Change(De1Interface? device) {
-    if (device is! BengleInterface) {
+  void _onInitSettled(int? generation) {
+    _settledGeneration = generation;
+    if (generation == null || _de1.connectedDe1OrNull is! BengleInterface) {
       if (_pushing) _restartAfterDrain = true;
       return;
     }
@@ -70,8 +80,14 @@ class BengleSawBridge {
     _debounceTimer?.cancel();
     _debounceTimer = null;
     _desired = _currentTargetYield();
-    _desiredGeneration = _de1.connectionGeneration;
+    _desiredGeneration = generation;
     if (_pushing) _restartAfterDrain = true;
+    unawaited(_drain());
+  }
+
+  void _onProfileWaitEnd(void _) {
+    if (!_heldWithProfile) return;
+    _heldWithProfile = false;
     unawaited(_drain());
   }
 
@@ -95,6 +111,14 @@ class BengleSawBridge {
         final machine = _de1.connectedDe1OrNull;
         if (machine is! BengleInterface) {
           _log.fine('SAW write skipped — connected machine is not Bengle');
+          return;
+        }
+        if (_settledGeneration != _de1.connectionGeneration) return;
+        if (_workflowDeviceSync?.profileWaits ?? false) {
+          _heldWithProfile = true;
+          _log.info(
+            'SAW write held; its profile waits for the end of the shot',
+          );
           return;
         }
         final generation = _de1.connectionGeneration;
@@ -178,7 +202,9 @@ class BengleSawBridge {
     _desired = null;
     _desiredGeneration = null;
     _restartAfterDrain = false;
-    await _de1Sub?.cancel();
-    _de1Sub = null;
+    await _profileWaitSub?.cancel();
+    _profileWaitSub = null;
+    await _initSettledSub?.cancel();
+    _initSettledSub = null;
   }
 }

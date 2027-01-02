@@ -149,9 +149,14 @@ extension UnifiedDe1MMR on UnifiedDe1 {
           if (!dispatched || responseConsumed) return;
           final (seq, d) = event;
           if (dispatchIngressSeq < 0 || seq <= dispatchIngressSeq) return;
+          final frame = d.buffer.asUint8List().toList();
+          if (frame.length >= 4 &&
+              _mmrFrameAddress(frame) != (address & 0xFFFFFF)) {
+            return;
+          }
           responseConsumed = true;
           if (!responseCompleter!.isCompleted) {
-            responseCompleter.complete(d.buffer.asUint8List().toList());
+            responseCompleter.complete(frame);
           }
         });
         responseFuture = responseCompleter!.future;

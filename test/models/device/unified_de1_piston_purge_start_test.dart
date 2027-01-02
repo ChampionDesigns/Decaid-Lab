@@ -899,10 +899,11 @@ void main() {
       final readsBefore = transport.statusReads;
       transport.pairedNextStatusRead = true;
 
-      await expectLater(
-        bengle.readPistonPurgeStatus(),
-        throwsA(isA<PistonPurgeProtocolException>()),
-        reason: 'SERIAL_PAIRED_FOREIGN_FIRST_STILL_MALFORMED',
+      final paired = await bengle.readPistonPurgeStatus();
+      expect(
+        (paired.requiredFlag, paired.cause, paired.stage, paired.lastResult),
+        (true, 7, 2, 3),
+        reason: 'SERIAL_PAIRED_FOREIGN_FIRST_IS_NOT_THE_REPLY',
       );
       expect(transport.pairedForeignReads, 1);
       expect(transport.statusReads, readsBefore + 1);

@@ -175,3 +175,12 @@ class ProfileModeUnsupportedException implements Exception {
   @override
   String toString() => 'ProfileModeUnsupportedException: $message';
 }
+
+class ProfileUploadIncompleteException implements Exception {
+  final String reason;
+
+  const ProfileUploadIncompleteException(this.reason);
+
+  @override
+  String toString() => 'ProfileUploadIncompleteException: $reason';
+}

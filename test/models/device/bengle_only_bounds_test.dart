@@ -38,7 +38,7 @@ class _Row {
 }
 
 const _rows = <_Row>[
-  _Row(MMRItem.tankTemp, 90, 60),
+  _Row(MMRItem.tankTemp, 90, 40),
   _Row(MMRItem.heaterUp1Flow, 3, 5),
   _Row(MMRItem.heaterUp2Flow, 120, 80),
   _Row(MMRItem.waterHeaterIdleTemp, 1200, 1000),

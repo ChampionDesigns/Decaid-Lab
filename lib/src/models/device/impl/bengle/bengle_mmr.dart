@@ -4,7 +4,7 @@ import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 typedef MmrWriteBound = ({int? min, int? max});
 
 const Map<MMRItem, MmrWriteBound> bengleMmrItemBounds = {
-  MMRItem.tankTemp: (min: 0, max: 60),
+  MMRItem.tankTemp: (min: 0, max: 40),
   MMRItem.heaterUp1Flow: (min: 5, max: 80),
   MMRItem.heaterUp2Flow: (min: 5, max: 80),
   MMRItem.waterHeaterIdleTemp: (min: 5, max: 1000),
@@ -187,7 +187,13 @@ enum BengleMmr implements MmrAddress {
   pumpPurgeStatus(0x00803994, 4, MmrValueKind.int32, 'PumpPurgeStatus'),
   descaleStatus(0x00803AF0, 16, MmrValueKind.bytes, 'DescaleStatus'),
   descaleCommand(0x00803B00, 4, MmrValueKind.bytes, 'DescaleCommand'),
-  descaleRecord(0x00803B10, 32, MmrValueKind.bytes, 'DescaleRecord');
+  descaleRecord(0x00803B10, 32, MmrValueKind.bytes, 'DescaleRecord'),
+
+  startRefused(0x00803B30, 4, MmrValueKind.bytes, 'StartRefused'),
+
+  cleanStatus(0x00803B34, 8, MmrValueKind.bytes, 'CleanStatus'),
+
+  profileUpload(0x00803B3C, 4, MmrValueKind.bytes, 'ProfileUpload');
 
   const BengleMmr(
     this.address,

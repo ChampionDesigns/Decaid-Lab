@@ -19,6 +19,8 @@ const int _kCurveShaperLatchedAddress = 0x00803974;
 const int _kCurveShaperLatchedV2Mask = 0x02;
 const Duration _kCurveShaperProbeTimeout = Duration(seconds: 1);
 const Duration _kCurveShaperProbeAdmissionCeiling = Duration(seconds: 3);
+const Duration _profileUploadReadTimeout = Duration(seconds: 2);
+const int _profileUploadComplete = 3;
 
 class ProfileValueUnsupportedException extends ProfileModeUnsupportedException
     implements UnsupportedError {
@@ -75,15 +77,55 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     final stepShaperBlock = verifiedShaper == null
         ? await _acceptedStepShaperBlock(profile, curveShaperV2)
         : null;
+    final before = isBengle ? await _readProfileUpload() : null;
+    final slots = <int>{};
     await _writeHeader(profile);
-    await _writeSteps(profile, policy);
+    await _writeSteps(profile, policy, slots);
     if (verifiedShaper != null) {
-      await _writeCurveShaper(verifiedShaper);
+      await _writeCurveShaper(verifiedShaper, slots);
     } else if (stepShaperBlock != null) {
-      await _writeStepShaperBlock(stepShaperBlock);
+      await _writeStepShaperBlock(stepShaperBlock, slots);
     }
-    await _writeTail(profile);
+    await _writeTail(profile, slots);
     await _writeMMRInt(MMRItem.tankTemp, profile.tankTemperature.round());
+    if (before != null && before.state != 0) {
+      await _assertProfileArrived(before.count, slots.length);
+    }
+  }
+
+  Future<void> _writeFrame(Uint8List data, Set<int> slots) async {
+    slots.add(data[0]);
+    await _transport.writeWithResponse(Endpoint.frameWrite, data);
+  }
+
+  Future<({int count, int state, int slots})> _readProfileUpload() async {
+    final frame = await _mmrReadRaw(
+      BengleMmr.profileUpload.address,
+      label: BengleMmr.profileUpload.name,
+      timeout: _profileUploadReadTimeout,
+      retries: 0,
+    );
+    return (count: frame[4], state: frame[5], slots: frame[6]);
+  }
+
+  Future<void> _assertProfileArrived(int countBefore, int slotsSent) async {
+    final ({int count, int state, int slots}) after;
+    try {
+      after = await _readProfileUpload();
+    } on MmrTimeoutException {
+      throw const ProfileUploadIncompleteException(
+        'the machine did not answer',
+      );
+    }
+    if (after.state == _profileUploadComplete &&
+        after.count != countBefore &&
+        after.slots == slotsSent) {
+      return;
+    }
+    throw ProfileUploadIncompleteException(
+      'state ${after.state}, count $countBefore to ${after.count}, '
+      '${after.slots} of $slotsSent frames arrived',
+    );
   }
 
   /// Encode a flow (ml/s) or pressure (bar) profile field to its wire byte,
@@ -220,13 +262,13 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return (response[7] & _kCurveShaperLatchedV2Mask) != 0;
   }
 
-  Future<void> _writeCurveShaper(PumpShaping shaper) async {
+  Future<void> _writeCurveShaper(PumpShaping shaper, Set<int> slots) async {
     final encoded = _encodeCurveShaper(shaper);
     for (var slot = 0; slot < 4; slot++) {
       final data = Uint8List(8);
       data[0] = 21 + slot;
       data.setRange(1, 8, encoded, slot * 7);
-      await _transport.writeWithResponse(Endpoint.frameWrite, data);
+      await _writeFrame(data, slots);
     }
   }
 
@@ -276,7 +318,11 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     await _transport.writeWithResponse(Endpoint.headerWrite, data);
   }
 
-  Future<void> _writeSteps(Profile profile, _ProfileUploadPolicy policy) async {
+  Future<void> _writeSteps(
+    Profile profile,
+    _ProfileUploadPolicy policy,
+    Set<int> slots,
+  ) async {
     final scale = isBengle ? 10.0 : 16.0;
 
     for (var i = 0; i < profile.steps.length; i++) {
@@ -310,7 +356,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
       index++;
       Helper.convert_float_to_U10P0(step.volume, data, index);
 
-      await _transport.writeWithResponse(Endpoint.frameWrite, data);
+      await _writeFrame(data, slots);
     }
 
     for (var i = 0; i < profile.steps.length; i++) {
@@ -363,7 +409,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
           data[7] = 0;
         }
 
-        await _transport.writeWithResponse(Endpoint.frameWrite, data);
+        await _writeFrame(data, slots);
         continue;
       }
 
@@ -400,7 +446,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
           data[7] = 0;
         }
 
-        await _transport.writeWithResponse(Endpoint.frameWrite, data);
+        await _writeFrame(data, slots);
         continue;
       }
 
@@ -418,7 +464,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
       data[6] = 0;
       data[7] = 0;
 
-      await _transport.writeWithResponse(Endpoint.frameWrite, data);
+      await _writeFrame(data, slots);
     }
   }
 
@@ -472,16 +518,16 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     return null;
   }
 
-  Future<void> _writeStepShaperBlock(List<int> block) async {
+  Future<void> _writeStepShaperBlock(List<int> block, Set<int> slots) async {
     for (final (i, slot) in _stepShaperSlots.indexed) {
       final data = Uint8List(8);
       data[0] = slot;
       data.setRange(1, 8, block, i * _stepShaperSlotLength);
-      await _transport.writeWithResponse(Endpoint.frameWrite, data);
+      await _writeFrame(data, slots);
     }
   }
 
-  Future<void> _writeTail(Profile profile) async {
+  Future<void> _writeTail(Profile profile, Set<int> slots) async {
     Uint8List data = Uint8List(8);
 
     data[0] = profile.steps.length;
@@ -491,7 +537,7 @@ extension UnifiedDe1Profile on UnifiedDe1 {
     data[5] = 0;
     data[6] = 0;
     data[7] = 0;
-    await _transport.writeWithResponse(Endpoint.frameWrite, data);
+    await _writeFrame(data, slots);
   }
 }
 

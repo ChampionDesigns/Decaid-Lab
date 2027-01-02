@@ -218,7 +218,7 @@ Discovery services are responsible for scanning and creating device instances. E
     serial: `UnifiedDe1Transport` keeps a local mirror of the 9-byte shot
     settings (stock firmware defaults initially, refreshed by live `[K]`
     frames and by every `updateShotSettings` write) and seeds the
-    shot-settings subject from it right after `<B>02`. `De1Controller`'s
+    shot-settings subject from it at the end of the serial connect. `De1Controller`'s
     initial read therefore succeeds and startup defaults (including
     configured steam duration) are applied without any machine cooperation.
 
@@ -835,9 +835,10 @@ and a `BleTimeoutException` is thrown so `UnifiedDe1Transport` can retry via
 Successful machine timeout recovery keeps the logical connection and existing
 typed subscriptions alive. It retires callbacks and clears cached replay from
 the old physical link before reconnecting, then restores notification
-subscriptions, including Bengle samples when enabled. New snapshot subscribers
-wait for fresh samples instead of receiving the previous link's cached snapshot.
-If recovery fails, normal disconnection handling resumes.
+subscriptions, including Bengle samples when enabled. Over Bluetooth a Bengle
+has only `0xA013` after the connection, not `0xA00D`, as over USB. New snapshot
+subscribers wait for fresh samples instead of receiving the previous link's
+cached snapshot. If recovery fails, normal disconnection handling resumes.
 
 ### Crashlytics Error Filtering (telemetry)
 

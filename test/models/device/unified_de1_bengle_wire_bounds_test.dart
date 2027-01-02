@@ -37,7 +37,7 @@ final _setters = <_Setter>[
     MMRItem.tankTemp,
     (d) => d.setTankTempThreshold(90),
     90,
-    60,
+    40,
   ),
   _Setter(
     'setSteamFlow(6)',

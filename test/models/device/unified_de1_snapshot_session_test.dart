@@ -49,6 +49,113 @@ class _RecoveringSnapshotTransport extends FakeBleTransport {
   }
 }
 
+class _SampleStreamTransport extends _RecoveringSnapshotTransport {
+  final List<String> notificationCalls = [];
+  Object? unsubscribeError;
+
+  void _record(String call, String characteristicUUID) {
+    final endpoint = Endpoint.values.firstWhere(
+      (endpoint) => endpoint.uuid == characteristicUUID,
+    );
+    notificationCalls.add('$call ${endpoint.name}');
+  }
+
+  List<String> get sampleStreamCalls => [
+    for (final call in notificationCalls)
+      if (call.toLowerCase().endsWith('shotsample')) call,
+  ];
+
+  @override
+  Future<void> subscribe(
+    String serviceUUID,
+    String characteristicUUID,
+    void Function(Uint8List) callback,
+  ) async {
+    await super.subscribe(serviceUUID, characteristicUUID, callback);
+    _record('subscribe', characteristicUUID);
+  }
+
+  @override
+  Future<void> unsubscribe(
+    String serviceUUID,
+    String characteristicUUID,
+  ) async {
+    _record('unsubscribe', characteristicUUID);
+    final error = unsubscribeError;
+    if (error != null) throw error;
+    await super.unsubscribe(serviceUUID, characteristicUUID);
+  }
+}
+
+const _oneBengleSampleStream = [
+  'subscribe shotSample',
+  'subscribe bengleShotSample',
+  'unsubscribe shotSample',
+];
+
+void _sampleStreamTests() {
+  late _SampleStreamTransport ble;
+
+  Future<_SnapshotMachine> connect({required bool bengle}) async {
+    final machine = _SnapshotMachine(transport: ble, bengle: bengle);
+    addTearDown(machine.dispose);
+    await machine.onConnect();
+    return machine;
+  }
+
+  setUp(() => ble = _SampleStreamTransport()..queueOnConnectResponses());
+
+  test('a Bengle over BLE ends with only its own sample stream', () async {
+    await connect(bengle: true);
+
+    expect(ble.sampleStreamCalls, _oneBengleSampleStream);
+  });
+
+  test('a Bengle over BLE has one sample stream after a recovery', () async {
+    final machine = await connect(bengle: true);
+    ble.notificationCalls.clear();
+
+    ble.failNextStateWrite = true;
+    await machine.requestState(MachineState.idle);
+
+    expect(ble.connectCalls, 2);
+    expect(ble.notificationCalls, [
+      'subscribe stateInfo',
+      'subscribe bengleShotSample',
+      'subscribe waterLevels',
+      'subscribe shotSettings',
+      'subscribe readFromMMR',
+      'subscribe fwMapRequest',
+      'subscribe calibration',
+    ]);
+  });
+
+  test('a DE1 over BLE keeps its sample stream', () async {
+    await connect(bengle: false);
+
+    expect(ble.sampleStreamCalls, ['subscribe shotSample']);
+  });
+
+  test(
+    'a failed unsubscribe keeps the Bengle connected with samples',
+    () async {
+      ble.unsubscribeError = BleTimeoutException('unsubscribe');
+      final machine = await connect(bengle: true);
+      final values = <MachineSnapshot>[];
+      final subscription = machine.currentSnapshot.listen(values.add);
+      addTearDown(subscription.cancel);
+      await pumpEventQueue();
+
+      ble.emitNotification(Endpoint.bengleShotSample, _sample(1, true));
+      await pumpEventQueue();
+
+      expect(ble.sampleStreamCalls, _oneBengleSampleStream);
+      expect(values.single.pressure, 1);
+      expect(ble.disconnectCalls, 0);
+    },
+  );
+}
+
 void _automaticRecoveryTests(bool bengle) {
   test(
     'snapshot bengle=$bengle timeout recovery rejects previous-session replay',
@@ -136,6 +243,7 @@ class _SnapshotMachine extends UnifiedDe1 {
 }
 
 void main() {
+  _sampleStreamTests();
   for (final bengle in [false, true]) {
     _automaticRecoveryTests(bengle);
     test(

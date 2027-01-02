@@ -101,6 +101,7 @@ mixin IntegratedScaleCapability on UnifiedDe1 {
         weight: sample.weight,
         batteryLevel: 100,
         flow: sample.gFlow,
+        stale: sample.scaleStale,
       ),
     );
   }

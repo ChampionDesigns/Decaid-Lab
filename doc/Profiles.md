@@ -818,13 +818,51 @@ API, or stored profile records.
 `WorkflowDeviceSync` owns profile uploads caused by workflow changes and
 machine connect/reconnect. `De1Controller` no longer uploads the profile
 as part of startup defaults — `POST /api/v1/machine/profile` remains a
-direct machine operation outside workflow synchronization.
+direct machine operation outside workflow synchronization, except while a shot
+runs (below).
+
+#### Upload hold during a shot
+
+A shot never changes its profile after it starts. The header of an upload
+clears all steps of the machine's profile, and the firmware ends the running
+shot when an upload is open in preinfusion or in the pour. An upload that
+starts late in the heat-up can still be open then.
+
+`profileUploadSafe` (`lib/src/models/device/profile_upload_safety.dart`) is
+false in `espresso` until substate `pouringDone`. It is true in every other
+state, because a loss of mains goes from the pour to idle without
+`pouringDone`. It gives no value until the machine reports its state on the
+present connection. `WorkflowDeviceSync` checks it before it queues an upload.
+While the upload is held, nothing enters the device write queue, so a Stop and
+other writes go out at once. When it becomes true, the sync uploads the newest
+profile one time. If the link drops first, the upload after the next connect
+covers the held profile.
+
+`POST /api/v1/machine/profile` follows the same rule through
+`WorkflowDeviceSync.uploadDirect`. There is one held profile: the newest
+one of the workflow and the route. The route answers `200` with
+`{"held": true}` at once, and `400` at once for a profile that the machine can
+never take. A posted profile that the machine already has is not held: the
+route answers `200` with `null`. A workflow change that keeps the workflow profile does not replace
+a held direct profile. After a link loss, the workflow profile goes out, not
+the held direct profile.
+
+The stop weight of a Bengle waits with the profile, because the firmware reads
+`EndOfShotWeight` during the pour. `BengleSawBridge` writes nothing while
+`WorkflowDeviceSync.profileWaits` is true, and writes the present yield after
+the wait. The wait ends when the shot no longer blocks the upload, or when the
+workflow returns to the profile of the running shot. A change of only the yield
+goes to the running shot at once, unless the upload after a reconnect waits.
+
+`Profile.runsAs` compares two profiles without `target_weight`, because the
+machine never gets that value. The sync and the saved shot use it, so a client
+that writes the yield into `target_weight` still has the same profile.
 
 #### Two Cache Layers
 
 | Cache | Location | Cleared on | Effect |
 |-------|----------|------------|--------|
-| `_lastPushedProfile` | `WorkflowDeviceSync` | Disconnect, upload failure | Prevents redundant uploads within one connection |
+| `_onMachine` | `WorkflowDeviceSync` | Disconnect, upload failure | Prevents redundant uploads within one connection |
 | `_currentProfile` | `UnifiedDe1` | Every `onConnect()`, every upload start | Prevents redundant uploads within one device session |
 
 Both must be cleared on connection edges. The sync cache is cleared when
@@ -835,6 +873,17 @@ physical upload.
 #### Retry and Failure Behavior
 
 - Failed workflow profile uploads retry with capped backoff (3s, 10s, 30s).
+  This includes an upload that fails because the Bluetooth link dropped: a link
+  repair does not report a new connection, so only the retry sends the profile
+  again.
+- A Bengle with firmware build 1232 or later reports whether a profile arrived
+  completely (MMR `ProfileUpload`). Decaid reads the row before the header and
+  again after the last write. The upload is good when the state is complete,
+  the count changed and the number of frame slots is the number that Decaid
+  wrote. In each other case, or with no answer in 2 s, the upload fails and the
+  retry sends the whole profile again. Until then the machine keeps its old
+  profile. Older firmware reads 0, so Decaid does no second read. A DE1 gets no
+  read.
 - Intermediate workflow changes coalesce — only the latest profile is
   pushed when the current upload finishes.
 - `profileUploadFailed` is surfaced on `ConnectionManager.status` while

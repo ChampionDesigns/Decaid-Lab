@@ -121,6 +121,8 @@ class _Rig {
   }
 
   Future<void> reconnect() async {
+    ble?.queueDeviceInitResponses(v13Model: device is Bengle ? 129 : 1);
+    await device.onConnect();
     de1Controller.adoptDevice(device);
     await de1Controller.initSettled.firstWhere(
       (generation) => generation != null,

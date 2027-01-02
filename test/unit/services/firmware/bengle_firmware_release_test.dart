@@ -24,6 +24,14 @@ const int releaseMarker = 0xBE100001;
 const int releaseCompressedMarker = 0xBE1C0001;
 const int releaseCompressionFlag = 0x000C0000;
 
+const int releaseSignedMarker = 0xBE200001;
+const int releaseSignedCompressedMarker = 0xBE2C0001;
+
+const Map<int, int> releaseSignatureEntries = {
+  972: 0x11223344,
+  1007: 0x55667788,
+};
+
 /// The image-scoped checksum the format defines over a byte range.
 int checksumOf(List<int> bytes, [int start = 0, int? end]) {
   var chk1 = 0;
@@ -47,6 +55,7 @@ final class ReleaseImage {
     int? checkSum,
     int? headerSum,
     int unusedChecksumValue = 0,
+    Map<int, int> checksumEntries = const {},
     int? corruptPayloadOffset,
     int trailingByteCount = 0,
     int? truncateTo,
@@ -68,6 +77,9 @@ final class ReleaseImage {
     }
     for (var entry = blockCount; entry < 1008; entry++) {
       tableView.setUint32(entry * 4, unusedChecksumValue, Endian.little);
+    }
+    for (final MapEntry(key: entry, :value) in checksumEntries.entries) {
+      tableView.setUint32(entry * 4, value, Endian.little);
     }
 
     final domain = <int>[...table, ...payload];
@@ -129,6 +141,23 @@ ReleaseImage compressedReleaseImage({
   bleByteCount: bleByteCount,
   version: version,
   boardMarker: releaseCompressedMarker,
+);
+
+ReleaseImage signedReleaseImage({Map<int, int> checksumEntries = const {}}) =>
+    ReleaseImage(
+      boardMarker: releaseSignedMarker,
+      checksumEntries: {...releaseSignatureEntries, ...checksumEntries},
+    );
+
+ReleaseImage signedCompressedReleaseImage({
+  int bodyByteCount = 2048,
+  Map<int, int> checksumEntries = const {},
+}) => ReleaseImage(
+  bodyByteCount: bodyByteCount,
+  cpuByteCount: 8192,
+  bleByteCount: 4096,
+  boardMarker: releaseSignedCompressedMarker,
+  checksumEntries: {...releaseSignatureEntries, ...checksumEntries},
 );
 
 /// One coherent synthetic Bengle release: image, root manifest, descriptor and
@@ -505,6 +534,76 @@ void main() {
       );
     });
 
+    test('accepts signed raw and signed compressed images', () {
+      final raw = BengleFirmwareImageHeader.verify(signedReleaseImage().bytes);
+      final compressed = BengleFirmwareImageHeader.verify(
+        signedCompressedReleaseImage().bytes,
+      );
+
+      expect(raw.boardMarker, releaseSignedMarker);
+      expect(raw.isCompressed, isFalse);
+      expect(compressed.boardMarker, releaseSignedCompressedMarker);
+      expect(compressed.isCompressed, isTrue);
+      expect(compressed.cpuByteCount, 8192);
+    });
+
+    test('rejects a non-zero entry between the blocks and the signatures', () {
+      final cases = <int, ReleaseImage>{
+        4: signedReleaseImage(checksumEntries: const {4: 7}),
+        2: signedCompressedReleaseImage(checksumEntries: const {2: 7}),
+        971: signedCompressedReleaseImage(checksumEntries: const {971: 7}),
+      };
+      for (final entry in cases.entries) {
+        expect(
+          () => BengleFirmwareImageHeader.verify(entry.value.bytes),
+          throwsA(
+            isA<FirmwareImageHeaderRejected>().having(
+              (error) => error.message,
+              'message',
+              contains('unused checksum entry ${entry.key} '),
+            ),
+          ),
+        );
+      }
+    });
+
+    test('rejects signature entries in an image that is not signed', () {
+      for (final marker in [releaseMarker, releaseCompressedMarker]) {
+        for (final entry in [972, 1007]) {
+          expect(
+            () => BengleFirmwareImageHeader.verify(
+              ReleaseImage(
+                boardMarker: marker,
+                checksumEntries: {entry: 7},
+              ).bytes,
+            ),
+            throwsA(
+              isA<FirmwareImageHeaderRejected>().having(
+                (error) => error.message,
+                'message',
+                contains('unused checksum entry $entry '),
+              ),
+            ),
+          );
+        }
+      }
+    });
+
+    test('rejects a signed body that reaches into the signature entries', () {
+      expect(
+        () => BengleFirmwareImageHeader.verify(
+          signedCompressedReleaseImage(bodyByteCount: 973 * 1024).bytes,
+        ),
+        throwsA(
+          isA<FirmwareImageHeaderRejected>().having(
+            (error) => error.message,
+            'message',
+            contains('body byte count'),
+          ),
+        ),
+      );
+    });
+
     test('rejects bytes outside the declared block grid', () {
       expect(
         () => BengleFirmwareImageHeader.verify(
@@ -775,6 +874,38 @@ void main() {
       expect(bengleFirmwareBoardMarker, releaseMarker);
       expect(bengleArtifactRequiresMs24(raw), isFalse);
       expect(bengleArtifactRequiresMs24(compressed), isTrue);
+    });
+
+    test('follows the compression of a signed marker', () {
+      final raw = ReleasePackage(image: signedReleaseImage())
+          .descriptor
+          .manifest
+          .artifact;
+      final compressed = ReleasePackage(image: signedCompressedReleaseImage())
+          .descriptor
+          .manifest
+          .artifact;
+
+      expect(bengleArtifactRequiresMs24(raw), isFalse);
+      expect(bengleArtifactRequiresMs24(compressed), isTrue);
+    });
+  });
+
+  group('bengleArtifactIsSigned', () {
+    test('answers from the exact marker the artifact states', () {
+      final cases = <ReleaseImage, bool>{
+        ReleaseImage(): false,
+        compressedReleaseImage(): false,
+        signedReleaseImage(): true,
+        signedCompressedReleaseImage(): true,
+      };
+      for (final MapEntry(key: image, value: signed) in cases.entries) {
+        final artifact = ReleasePackage(image: image)
+            .descriptor
+            .manifest
+            .artifact;
+        expect(bengleArtifactIsSigned(artifact), signed);
+      }
     });
   });
 
@@ -1053,6 +1184,33 @@ void main() {
       expect(header.isCompressed, isTrue);
       expect(header.cpuByteCount, 8192);
       expect(source.archiveRequests, hasLength(1));
+    });
+
+    test('acquires signed images, with the ms24 declaration when '
+        'compressed', () async {
+      final packages = [
+        ReleasePackage(image: signedReleaseImage()),
+        ReleasePackage(
+          image: signedCompressedReleaseImage(),
+          restrictions: const [
+            {
+              'code': bengleMs24BootloaderRestrictionCode,
+              'reason': 'Needs an MS24 bootloader. ',
+            },
+          ],
+        ),
+      ];
+      for (final package in packages) {
+        final source = ReleaseSource([package]);
+        final release = BengleFirmwareRelease(client: source.client);
+
+        final checked = await check(release);
+        expect(checked.candidate, isNotNull, reason: checked.detail);
+        final result = await release.acquire(candidate: checked.candidate!);
+
+        expect(result.status, FirmwarePackageStatus.verified);
+        expect(result.package!.copyImageBytes(), package.imageBytes);
+      }
     });
 
     test(

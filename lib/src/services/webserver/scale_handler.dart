@@ -263,7 +263,9 @@ class ScaleHandler {
       }
       snapshotSub = _controller.weightSnapshot.listen((snapshot) {
         try {
-          socket.sink.add(jsonEncode(snapshot.toJson()));
+          socket.sink.add(
+            jsonEncode({...snapshot.toJson(), 'stale': snapshot.stale}),
+          );
         } catch (e, st) {
           _log.severe("failed to send: ", e, st);
         }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,11 +28,13 @@ class _EncoderBackedDe1 extends MockDe1 {
   final FakeBleTransport transport;
   final UnifiedDe1 machine;
   int setProfileCalls = 0;
+  final firstUploadDone = Completer<void>();
 
   @override
   Future<void> setProfile(Profile profile) async {
     setProfileCalls++;
     await machine.setProfile(profile);
+    if (!firstUploadDone.isCompleted) firstUploadDone.complete();
   }
 }
 
@@ -352,7 +355,8 @@ void main() {
           controller: workflow,
           de1controller: controller,
         ).addRoutes(app);
-        await Future<void>.delayed(const Duration(milliseconds: 700));
+        await de1.firstUploadDone.future;
+        await pumpEventQueue();
         de1.setProfileCalls = 0;
         de1.transport.writes.clear();
         Future<Response> getWorkflow() async => app.call(
@@ -413,7 +417,8 @@ void main() {
           controller: workflow,
           de1controller: controller,
         ).addRoutes(app);
-        await Future<void>.delayed(const Duration(milliseconds: 700));
+        await de1.firstUploadDone.future;
+        await pumpEventQueue();
         de1.setProfileCalls = 0;
         de1.transport.writes.clear();
 

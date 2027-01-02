@@ -19,7 +19,7 @@ const String _contractPath = 'assets/api/bengle_hw_v1.yml';
 /// Bump deliberately, together with the enum updates the new contract needs.
 const int _expectedContractVersion = 9;
 
-const int _expectedRegisterCount = 69;
+const int _expectedRegisterCount = 72;
 
 /// One app-declared register under test: the app enum entry and the FIRMWARE
 /// register name of its row in bengle_hw_v1.yml.
@@ -74,6 +74,9 @@ const List<ContractEntry> entriesUnderTest = <ContractEntry>[
   ContractEntry(BengleMmr.descaleStatus, 'DescaleStatus'),
   ContractEntry(BengleMmr.descaleCommand, 'DescaleCommand'),
   ContractEntry(BengleMmr.descaleRecord, 'DescaleRecord'),
+  ContractEntry(BengleMmr.startRefused, 'StartRefused'),
+  ContractEntry(BengleMmr.cleanStatus, 'CleanStatus'),
+  ContractEntry(BengleMmr.profileUpload, 'ProfileUpload'),
   ContractEntry(BengleScaleMmr.endOfShotWeight, 'EndOfShotWeight'),
   ContractEntry(BengleScaleMmr.scaleTare, 'ScaleTare'),
   ContractEntry(BengleMmr.matSetPoint, 'MatSetPoint'),
@@ -510,6 +513,9 @@ registers:
         'DescaleStatus',
         'DescaleCommand',
         'DescaleRecord',
+        'StartRefused',
+        'CleanStatus',
+        'ProfileUpload',
       ]);
       for (final row in unreleased) {
         expect(fixtureNames, isNot(contains(row.name)));
@@ -814,12 +820,12 @@ registers:
         _editRow(
           'TankTemp',
           (block) =>
-              block.replaceFirst('effective_max: 60', 'effective_max: 59'),
+              block.replaceFirst('effective_max: 40', 'effective_max: 39'),
         ),
       );
       expect(
         effectiveBoundProblems(contract, entriesUnderTest, boundExceptions),
-        [contains('differ from the effective range 0..59 of TankTemp')],
+        [contains('differ from the effective range 0..39 of TankTemp')],
       );
     });
 
@@ -878,11 +884,11 @@ registers:
         entriesUnderTest,
         boundExceptions,
         appBound: (address) => address == MMRItem.tankTemp
-            ? (min: 0, max: 59)
+            ? (min: 0, max: 39)
             : bengleWriteBound(address),
       );
       expect(problems, [
-        contains('app bounds [0..59] differ from the effective range 0..60'),
+        contains('app bounds [0..39] differ from the effective range 0..40'),
       ]);
     });
 

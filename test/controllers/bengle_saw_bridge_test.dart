@@ -5,15 +5,21 @@ import 'package:reaprime/src/controllers/bengle_saw_bridge.dart';
 import 'package:reaprime/src/controllers/de1_controller.dart';
 import 'package:reaprime/src/controllers/device_controller.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
+import 'package:reaprime/src/controllers/workflow_device_sync.dart';
+import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
+import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/led_strip.dart';
+import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
+import 'package:rxdart/rxdart.dart';
 
+import '../helpers/fake_time.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 
@@ -98,8 +104,10 @@ class _RecordingBengle implements BengleInterface {
     ),
   );
 
+  Completer<void>? connectPhase;
+
   @override
-  Future<void> setFanThreshhold(int temp) async {}
+  Future<void> setFanThreshhold(int temp) async => connectPhase?.future;
 
   @override
   Future<double> getSteamFlow() async => 0;
@@ -118,6 +126,41 @@ class _RecordingBengle implements BengleInterface {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _ShotBengle extends _RecordingBengle {
+  final snapshots = BehaviorSubject<MachineSnapshot>();
+  final List<String> writes = [];
+
+  void report(MachineState state, MachineSubstate substate) => snapshots.add(
+    MachineSnapshot(
+      timestamp: DateTime(2026),
+      state: MachineStateSnapshot(state: state, substate: substate),
+      flow: 0,
+      pressure: 0,
+      targetFlow: 0,
+      targetPressure: 0,
+      mixTemperature: 90,
+      groupTemperature: 90,
+      targetMixTemperature: 93,
+      targetGroupTemperature: 93,
+      profileFrame: 0,
+      steamTemperature: 0,
+    ),
+  );
+
+  @override
+  Stream<MachineSnapshot> get currentSnapshot => snapshots.stream;
+
+  @override
+  Stream<De1RawMessage> get rawOutStream => const Stream.empty();
+
+  @override
+  Future<void> setProfile(Profile profile) async => writes.add(profile.title);
+
+  @override
+  Future<void> setStopAtWeightTarget(double grams) async =>
+      writes.add('$grams g');
 }
 
 const _debounce = Duration(milliseconds: 20);
@@ -315,6 +358,73 @@ void main() {
     await bridge.dispose();
   });
 
+  group('a connect phase longer than the write limit', () {
+    void setYield(double grams) {
+      final context =
+          workflow.currentWorkflow.context ?? const WorkflowContext();
+      workflow.updateWorkflow(context: context.copyWith(targetYield: grams));
+    }
+
+    Future<void> startConnection(FakeTime time, _RecordingBengle bengle) {
+      time.run(() {
+        bengle.connectPhase = Completer<void>();
+        unawaited(de1Controller.connectToDe1(bengle));
+      });
+      return time.elapse(const Duration(seconds: 3));
+    }
+
+    Future<void> endConnectPhase(FakeTime time, _RecordingBengle bengle) async {
+      await time.elapse(const Duration(seconds: 3));
+      time.run(() => bengle.connectPhase!.complete());
+      await time.elapse(const Duration(seconds: 1));
+    }
+
+    FakeTime startBridge() {
+      final time = FakeTime();
+      time.run(() {
+        de1Controller = De1Controller(controller: deviceController);
+        setYield(28);
+        final bridge = BengleSawBridge(
+          workflowController: workflow,
+          de1Controller: de1Controller,
+        );
+        addTearDown(bridge.dispose);
+      });
+      return time;
+    }
+
+    test('sends the target one time at its end', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [28.0]);
+    });
+
+    test('sends only the newest target after a change in the phase', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      time.run(() => setYield(40));
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [40.0]);
+    });
+
+    test('sends the target again at a second connection', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+      time.run(() => de1Controller.retireConnectedDevice(bengle));
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [28.0, 28.0]);
+    });
+  });
+
   test('dispose stops further writes', () async {
     final bengle = _RecordingBengle();
     await connectBengle(bengle);
@@ -433,4 +543,181 @@ void main() {
       await bridge.dispose();
     },
   );
+
+  group('a recipe change in a shot', () {
+    late _ShotBengle bengle;
+    late WorkflowDeviceSync sync;
+
+    Profile profile(String title) =>
+        workflow.currentWorkflow.profile.copyWith(title: title);
+
+    Future<void> select(String title, double targetYield) {
+      final current = workflow.currentWorkflow;
+      workflow.setWorkflow(
+        current.copyWith(
+          profile: profile(title),
+          context: (current.context ?? const WorkflowContext()).copyWith(
+            targetYield: targetYield,
+          ),
+        ),
+      );
+      return pumpDebounce();
+    }
+
+    Future<void> report(MachineState state, MachineSubstate substate) {
+      bengle.report(state, substate);
+      return pumpDebounce();
+    }
+
+    setUp(() async {
+      await select('A', 36);
+      sync = WorkflowDeviceSync(
+        workflowController: workflow,
+        de1Controller: de1Controller,
+      );
+      final bridge = BengleSawBridge(
+        workflowController: workflow,
+        de1Controller: de1Controller,
+        workflowDeviceSync: sync,
+        debounce: _debounce,
+      );
+      bengle = _ShotBengle();
+      addTearDown(bengle.snapshots.close);
+      addTearDown(sync.dispose);
+      addTearDown(bridge.dispose);
+      await connectBengle(bengle);
+      await report(MachineState.idle, MachineSubstate.idle);
+      expect(bengle.writes, unorderedEquals(['A', '36.0 g']));
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      bengle.writes.clear();
+    });
+
+    test('another recipe sends its profile and its stop weight one time each, '
+        'after the pour', () async {
+      await select('B', 18);
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(bengle.writes, ['B', '18.0 g']);
+    });
+
+    test('a posted profile holds the stop weight of its workflow', () async {
+      expect(await sync.uploadDirect(profile('B')), isTrue);
+      await select('B', 18);
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+      expect(bengle.writes, ['B', '18.0 g']);
+    });
+
+    test('a change of only the yield goes to the running shot', () async {
+      await select('A', 40);
+
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    test('a return to the profile of the shot sends the present '
+        'yield', () async {
+      await select('B', 18);
+      await select('A', 40);
+      expect(bengle.writes, ['40.0 g']);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    test('a posted return never sends the yield of the other '
+        'recipe', () async {
+      await sync.uploadDirect(profile('B'));
+      await select('B', 18);
+
+      expect(await sync.uploadDirect(profile('A')), isFalse);
+      await pumpDebounce();
+      expect(bengle.writes, isEmpty);
+      await select('A', 40);
+
+      expect(bengle.writes, ['40.0 g']);
+    });
+
+    group('from a client that posts the profile of its record and puts the '
+        'yield into the target weight', () {
+      Profile recordOf(String title, double targetWeight) =>
+          profile(title).copyWith(targetWeight: targetWeight);
+
+      Future<void> put(Profile record, double targetYield) {
+        final current = workflow.currentWorkflow;
+        workflow.setWorkflow(
+          current.copyWith(
+            profile: record.copyWith(targetWeight: targetYield),
+            context: current.context?.copyWith(targetYield: targetYield),
+          ),
+        );
+        return pumpDebounce();
+      }
+
+      Future<void> stepYield(double targetYield) {
+        final current = workflow.currentWorkflow;
+        workflow.setWorkflow(
+          current.copyWith(
+            context: current.context?.copyWith(targetYield: targetYield),
+          ),
+        );
+        return pumpDebounce();
+      }
+
+      Future<void> startPourOf(Profile record, double targetYield) async {
+        await report(MachineState.idle, MachineSubstate.idle);
+        await sync.uploadDirect(record);
+        await put(record, targetYield);
+        await report(MachineState.espresso, MachineSubstate.pouring);
+        bengle.writes.clear();
+      }
+
+      test('a return to the running profile is not held', () async {
+        final running = recordOf('Running', 0);
+        final other = recordOf('Other', 0);
+        await startPourOf(running, 40);
+
+        expect(await sync.uploadDirect(other), isTrue);
+        await put(other, 18);
+        expect(await sync.uploadDirect(running), isFalse);
+        await put(running, 40);
+        await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+        expect(bengle.writes, isEmpty);
+      });
+
+      test('a yield step after the return goes to the running '
+          'shot', () async {
+        final running = recordOf('Running', 36);
+        final other = recordOf('Other', 0);
+        await startPourOf(running, 36);
+        await stepYield(42);
+
+        await sync.uploadDirect(other);
+        await put(other, 18);
+        expect(await sync.uploadDirect(running), isFalse);
+        await put(running, 42);
+        await stepYield(44);
+
+        expect(bengle.writes, ['42.0 g', '44.0 g']);
+      });
+    });
+
+    test('a reconnect in the pour keeps the stop weight of a held recipe '
+        'back', () async {
+      await select('B', 18);
+      de1Controller.retireConnectedDevice(bengle);
+      await connectBengle(bengle);
+      await pumpDebounce();
+      expect(bengle.writes, isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+      expect(bengle.writes, unorderedEquals(['B', '18.0 g']));
+    });
+  });
 }

@@ -16,6 +16,7 @@ import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/de1_rawmessage.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/device.dart';
+import 'package:reaprime/src/models/device/machine.dart';
 import 'package:reaprime/src/models/errors.dart';
 
 import 'package:reaprime/src/controllers/connection_manager.dart';
@@ -27,6 +28,7 @@ import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/mock_device_scanner.dart';
 import '../helpers/mock_scale_controller.dart';
 import '../helpers/mock_settings_service.dart';
+import '../helpers/recovering_firmware_transport.dart';
 import '../helpers/test_de1.dart';
 
 Profile _profile(String title) => Profile(
@@ -79,6 +81,11 @@ Profile _limiterProfile(String title) => Profile(
   targetVolumeCountStart: 0,
   tankTemperature: 0,
 );
+
+class _SilentUntilReportDe1 extends _RecordingDe1 {
+  @override
+  Stream<MachineSnapshot> get currentSnapshot => super.currentSnapshot.skip(1);
+}
 
 class _RecordingDe1 extends TestDe1 {
   _RecordingDe1({super.deviceId});
@@ -373,6 +380,66 @@ class _RawWriteTransport extends FakeBleTransport {
   }
 }
 
+class _DroppingLinkTransport extends RecoveringFirmwareTransport {
+  final firstFrameEntered = Completer<void>();
+  final releaseFirstFrame = Completer<void>();
+
+  @override
+  Future<void> connect() async {
+    await super.connect();
+    emitConnectionState(ConnectionState.connected);
+  }
+
+  @override
+  Future<void> disconnect() async {
+    await super.disconnect();
+    emitConnectionState(ConnectionState.disconnected);
+  }
+
+  @override
+  Future<Uint8List> read(
+    String serviceUUID,
+    String characteristicUUID, {
+    Duration? timeout,
+  }) async {
+    if (characteristicUUID == Endpoint.stateInfo.uuid) {
+      return Uint8List(20)..[0] = 2;
+    }
+    if (characteristicUUID == Endpoint.shotSettings.uuid) {
+      return Uint8List(20)..setAll(0, [0, 150, 30, 75, 50, 30, 36, 94]);
+    }
+    return super.read(serviceUUID, characteristicUUID, timeout: timeout);
+  }
+
+  @override
+  Future<void> write(
+    String serviceUUID,
+    String characteristicUUID,
+    Uint8List data, {
+    bool withResponse = true,
+    Duration? timeout,
+  }) async {
+    await super.write(
+      serviceUUID,
+      characteristicUUID,
+      data,
+      withResponse: withResponse,
+      timeout: timeout,
+    );
+    if (characteristicUUID != Endpoint.frameWrite.uuid) return;
+    if (firstFrameEntered.isCompleted) return;
+    firstFrameEntered.complete();
+    await releaseFirstFrame.future;
+  }
+}
+
+List<List<int>> _profileWritesOf(FakeBleTransport transport) => [
+  for (final write in transport.writes)
+    if (write.characteristicUUID == Endpoint.headerWrite.uuid ||
+        write.characteristicUUID == Endpoint.frameWrite.uuid)
+      write.data,
+];
+
 void main() {
   late WorkflowController workflow;
   late DeviceController deviceController;
@@ -408,6 +475,128 @@ void main() {
 
     expect(de1.setProfileCalls.length, equals(1));
     expect(de1.setProfileCalls.single.title, equals('Adaptive v2'));
+  });
+
+  group('upload hold during a shot', () {
+    Future<void> report(MachineState state, MachineSubstate substate) {
+      de1.emitStateAndSubstate(state, substate);
+      return pumpEventQueue();
+    }
+
+    Future<void> pick(String title) {
+      workflow.setWorkflow(
+        workflow.currentWorkflow.copyWith(profile: _profile(title)),
+      );
+      return pumpEventQueue();
+    }
+
+    List<String> uploads() => [for (final p in de1.setProfileCalls) p.title];
+
+    test('a reconnect in a pour uploads one time, after the pour', () async {
+      await pick('Before');
+      de1Controller.retireConnectedDevice(de1);
+      final reconnected = _RecordingDe1();
+      addTearDown(reconnected.dispose);
+      reconnected.emitStateAndSubstate(
+        MachineState.espresso,
+        MachineSubstate.pouring,
+      );
+      de1 = reconnected;
+      await de1Controller.connectToDe1(reconnected);
+      await settleInit(de1Controller, reconnected);
+      await pumpEventQueue();
+      expect(uploads(), isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(uploads(), ['Before']);
+    });
+
+    test('a direct profile held before the connect settles goes out after the '
+        'pour', () async {
+      await pick('Before');
+      de1Controller.retireConnectedDevice(de1);
+      final reconnected = _RecordingDe1();
+      addTearDown(reconnected.dispose);
+      reconnected.emitStateAndSubstate(
+        MachineState.espresso,
+        MachineSubstate.pouring,
+      );
+      de1 = reconnected;
+      await de1Controller.connectToDe1(reconnected);
+      await Future<void>.delayed(Duration.zero);
+      expect(await sync.uploadDirect(_profile('Posted')), isTrue);
+      await settleInit(de1Controller, reconnected);
+      await pumpEventQueue();
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(uploads(), ['Posted']);
+    });
+
+    test('a connect waits for the first state of the machine', () async {
+      await pick('Before');
+      de1Controller.retireConnectedDevice(de1);
+      final silent = _SilentUntilReportDe1();
+      addTearDown(silent.dispose);
+      de1 = silent;
+      await de1Controller.connectToDe1(silent);
+      await settleInit(de1Controller, silent);
+      await pumpEventQueue();
+      expect(uploads(), isEmpty);
+
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(uploads(), ['Before']);
+    });
+
+    test('picks in preinfusion and in the pour upload only the newest '
+        'profile, after the pour', () async {
+      await report(MachineState.espresso, MachineSubstate.preinfusion);
+      await pick('First');
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      await pick('Second');
+      expect(uploads(), isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+
+      expect(uploads(), ['Second']);
+    });
+
+    test('a pick in the heat-up waits and uploads one time, after the '
+        'pour', () async {
+      await report(MachineState.espresso, MachineSubstate.preparingForShot);
+      await pick('Heat-up');
+      await report(MachineState.espresso, MachineSubstate.preinfusion);
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      expect(uploads(), isEmpty);
+
+      await report(MachineState.espresso, MachineSubstate.pouringDone);
+      await report(MachineState.idle, MachineSubstate.idle);
+
+      expect(uploads(), ['Heat-up']);
+    });
+
+    test('a loss of mains in the pour releases the upload at idle', () async {
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      await pick('Waits');
+      await report(MachineState.idle, MachineSubstate.errorNoAC);
+
+      expect(uploads(), ['Waits']);
+    });
+
+    test('a stop goes out at once while an upload waits', () async {
+      await report(MachineState.espresso, MachineSubstate.pouring);
+      await pick('Waits');
+      expect(de1Controller.pendingDeviceWriteCount, 0);
+
+      await de1Controller.requestMachineState(MachineState.idle);
+
+      expect(de1.requestedStates, [MachineState.idle]);
+      expect(uploads(), isEmpty);
+    });
   });
 
   test('setWorkflow with identical profile does not push again', () async {
@@ -712,7 +901,7 @@ void main() {
       );
     });
 
-    test('DeviceNotConnectedException does not schedule a retry', () async {
+    test('a DeviceNotConnectedException schedules a retry', () async {
       final gone = _NotConnectedDe1();
       final controller = await connect(gone);
       buildSync(controller);
@@ -723,8 +912,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(
         gone.totalCalls,
-        1,
-        reason: 'reconnect path owns the re-upload; no retry timer',
+        greaterThan(1),
+        reason: 'a link repair does not report a reconnect',
       );
     });
 
@@ -1021,6 +1210,43 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       expect(flaky.setProfileCalls.map((p) => p.title), ['Persisted']);
       expect(cleared, 1);
+    });
+
+    test('another profile that a client posts and selects clears a failed '
+        'upload, and the retry does not run', () async {
+      final errors = <ConnectionError>[];
+      var cleared = 0;
+      final controller = await freshController();
+      final flaky = _FlakyDe1();
+      await controller.connectToDe1(flaky);
+      await settleInit(controller, flaky);
+      final time = FakeTime();
+
+      final sync = time.run(
+        () => buildSync(
+          controller,
+          onUploadError: errors.add,
+          onUploadErrorCleared: () => cleared++,
+        ),
+      );
+      await time.elapse(const Duration(milliseconds: 5));
+      expect(errors.single.kind, ConnectionErrorKind.profileUploadFailed);
+      expect(cleared, 0);
+
+      final held = time.run(() => sync.uploadDirect(_profile('Other')));
+      await time.elapse(Duration.zero);
+      expect(await held, isFalse);
+      time.run(
+        () => wf.setWorkflow(
+          wf.currentWorkflow.copyWith(profile: _profile('Other')),
+        ),
+      );
+      await time.elapse(const Duration(milliseconds: 100));
+
+      expect(cleared, 1);
+      expect(errors, hasLength(1));
+      expect(flaky.totalCalls, 2);
+      expect(flaky.setProfileCalls.map((p) => p.title), ['Other']);
     });
 
     test('no profile push before init settles', () async {
@@ -1442,6 +1668,61 @@ void main() {
         reason: 'same-profile upload without reconnect must deduplicate',
       );
     });
+  });
+
+  test('a link that drops in an upload and comes back gets the whole '
+      'profile', () async {
+    final undisturbed = FakeBleTransport()..queueOnConnectResponses();
+    final reference = UnifiedDe1(transport: undisturbed);
+    await reference.onConnect();
+    await reference.setProfile(_limiterProfile('P1'));
+    final wholeProfile = _profileWritesOf(undisturbed);
+
+    final transport = _DroppingLinkTransport()
+      ..machineRawCalFlowEst = 1000
+      ..queueConnectResponses()
+      ..queueMmrResponseInt(MMRItem.targetSteamFlow, 150)
+      ..queueMmrResponseInt(MMRItem.hotWaterFlowRate, 400)
+      ..queueMmrResponseInt(MMRItem.flushFlowRate, 600)
+      ..queueMmrResponseInt(MMRItem.flushTimeout, 50)
+      ..queueMmrResponseInt(MMRItem.flushTemp, 900);
+    final machine = UnifiedDe1(transport: transport);
+    final devices = DeviceController([MockDeviceDiscoveryService()]);
+    await devices.initialize();
+    final controller = De1Controller(controller: devices);
+    await controller.connectToDe1(machine);
+    await controller.initSettled.firstWhere((generation) => generation != null);
+    final workflow = WorkflowController();
+    workflow.setWorkflow(
+      workflow.currentWorkflow.copyWith(profile: _limiterProfile('P1')),
+    );
+    final errors = <ConnectionError>[];
+    final uploaded = Completer<void>();
+    final sync = WorkflowDeviceSync(
+      workflowController: workflow,
+      de1Controller: controller,
+      retryDelays: const [Duration(milliseconds: 20)],
+      onUploadError: errors.add,
+      onUploadErrorCleared: uploaded.complete,
+    );
+    addTearDown(sync.dispose);
+    await transport.firstFrameEntered.future;
+    transport
+      ..holdNextConnect = true
+      ..timeoutNextMmrWrite();
+    final otherWrite = machine.setFanThreshhold(20);
+    await transport.connectEntered.future;
+
+    transport.releaseFirstFrame.complete();
+    await pumpEventQueue();
+    expect(_profileWritesOf(transport), wholeProfile.take(2));
+    transport.writes.clear();
+    transport.releaseConnect();
+    await otherWrite;
+    await uploaded.future.timeout(const Duration(seconds: 3));
+
+    expect(_profileWritesOf(transport), wholeProfile);
+    expect(errors.single.kind, ConnectionErrorKind.profileUploadFailed);
   });
 
   group('a raw profile write on a UnifiedDe1', () {

@@ -11,8 +11,11 @@ import 'package:reaprime/src/models/data/step_shaper.dart';
 import 'package:reaprime/src/models/data/pump_shaping.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/de1_firmwaremodel.dart';
+import 'package:reaprime/src/models/device/start_refusal.dart';
 import 'package:reaprime/src/models/device/step_shaper_reporter.dart';
 import 'package:reaprime/src/models/device/step_shaper_defaults.dart';
+import 'package:reaprime/src/models/device/profile_support_check.dart';
+import 'package:reaprime/src/models/device/profile_upload_safety.dart';
 import 'package:reaprime/src/models/device/raw_profile_write_counter.dart';
 import 'package:reaprime/src/models/device/de1_interface.dart';
 import 'package:reaprime/src/models/device/bengle_interface.dart';
@@ -22,6 +25,7 @@ import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/device_identity.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/firmware_update_state.dart';
+import 'package:reaprime/src/models/device/group_cleaning.dart';
 import 'package:reaprime/src/models/device/guided_descale.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.utils.dart';
@@ -62,6 +66,7 @@ part 'unified_de1.raw.dart';
 part 'unified_de1.step_shaper.dart';
 part 'unified_de1.piston_purge.dart';
 part 'unified_de1.guided_descale.dart';
+part 'unified_de1.group_cleaning.dart';
 part 'integrated_scale_capability.dart';
 part 'led_strip_capability.dart';
 part 'scale_calibration_capability.dart';
@@ -102,6 +107,8 @@ class UnifiedDe1
         StepShaperReporter,
         StepShaperDefaultsReader,
         RawProfileWriteCounter,
+        MachineStateSource,
+        ProfileSupportCheck,
         ManagedFirmwareUploadCapability {
   static final BleServiceIdentifier advertisingIdentifier =
       BleServiceIdentifier.short('ffff');
@@ -213,13 +220,21 @@ class UnifiedDe1
   MachineState? get latestMachineState {
     final stateInfo = _transport.latestStateInfo;
     if (stateInfo == null || stateInfo.lengthInBytes == 0) return null;
-    return mapDe1StateInfoToMachineStateSnapshot(
-      stateByte: stateInfo.getUint8(0),
-      substateByte: stateInfo.lengthInBytes > 1 ? stateInfo.getUint8(1) : 0,
-      bengle: implementation == .bengle,
-      guidedDescale: _guidedDescaleReported,
-    ).state;
+    return _mapStateInfo(stateInfo).state;
   }
+
+  @override
+  Stream<MachineStateSnapshot> get machineStates => _transport.state
+      .where((stateInfo) => stateInfo.lengthInBytes > 0)
+      .map(_mapStateInfo);
+
+  MachineStateSnapshot _mapStateInfo(ByteData stateInfo) =>
+      mapDe1StateInfoToMachineStateSnapshot(
+        stateByte: stateInfo.getUint8(0),
+        substateByte: stateInfo.lengthInBytes > 1 ? stateInfo.getUint8(1) : 0,
+        bengle: implementation == .bengle,
+        guidedDescale: _guidedDescaleReported,
+      );
 
   @override
   String get deviceId => _transport.id;
@@ -690,6 +705,7 @@ class UnifiedDe1
   bool _guidedDescaleReported = false;
   bool _guidedDescaleAppFlagLost = false;
   GuidedDescaleStartTicket? _guidedDescaleStart;
+  bool _groupCleaningSupported = false;
 
   bool? _pumpPurgeRequired;
   int _pumpPurgeRequirementSeq = 0;
@@ -1102,6 +1118,12 @@ class UnifiedDe1
   @override
   Future<void> setProfile(Profile profile) =>
       _enqueueProfileUpload(profile, _ProfileUploadPolicy.standard);
+
+  @override
+  void assertProfileSupported(Profile profile) {
+    _assertProfileModeSupported(profile);
+    _assertProfileEncodable(profile);
+  }
 
   Future<void> _enqueueProfileUpload(
     Profile profile,

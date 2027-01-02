@@ -14,6 +14,7 @@ import 'package:reaprime/src/models/device/piston_purge.dart';
 import 'package:reaprime/src/models/errors.dart';
 
 import '../../helpers/fake_ble_transport.dart';
+import '../../helpers/fake_time.dart';
 import '../../helpers/recovering_firmware_transport.dart';
 
 const int _statusAddress = 0x00803994;
@@ -88,6 +89,18 @@ Future<void> _pumpUntil(bool Function() condition, String label) async {
     await pumpEventQueue(times: 1);
   }
   fail('condition not met: $label');
+}
+
+Future<Object?> _statusReadErrorAfterTimeout(Bengle bengle) async {
+  final time = FakeTime();
+  final error = time.run(
+    () => bengle.readPistonPurgeStatus().then<Object?>(
+      (_) => null,
+      onError: (Object error, StackTrace _) => error,
+    ),
+  );
+  await time.elapse(const Duration(seconds: 2));
+  return error;
 }
 
 Future<Bengle> _connectBengle(
@@ -1595,10 +1608,14 @@ void main() {
           requiredFlag: false,
         ),
       );
-      await expectLater(
-        bengle.readPistonPurgeStatus(),
-        throwsA(isA<PistonPurgeProtocolException>()),
-        reason: 'first malformed response is reported as protocol failure',
+      expect(
+        await _statusReadErrorAfterTimeout(bengle),
+        isA<PistonPurgeStatusUnavailableException>().having(
+          (e) => e.quarantined,
+          'quarantined',
+          isTrue,
+        ),
+        reason: 'a line with another address is not the response',
       );
       expect(_statusReads(transport), hasLength(1));
       await expectLater(
@@ -1890,27 +1907,15 @@ void main() {
           address: MMRItem.appFeatureFlags.address,
         );
         transport.nextHintState = [0x02, 26];
-        PistonPurgeStatus? status;
-        Object? error;
-        var done = false;
-        final read = bengle.readPistonPurgeStatus().then<void>(
-          (value) {
-            status = value;
-            done = true;
-          },
-          onError: (Object e, StackTrace st) {
-            error = e;
-            done = true;
-          },
-        );
-        await _pumpUntil(() => done, 'combined foreign reply settlement');
-        await read;
         expect(
-          error,
-          isA<PistonPurgeProtocolException>(),
+          await _statusReadErrorAfterTimeout(bengle),
+          isA<PistonPurgeStatusUnavailableException>().having(
+            (e) => e.quarantined,
+            'quarantined',
+            isTrue,
+          ),
           reason: 'COMBINED_A1_FOREIGN_REPLY_NOT_MASKED',
         );
-        expect(status, isNull);
         expect(
           snapshots.last.pumpPurgeRequired,
           isTrue,
@@ -2773,15 +2778,18 @@ void main() {
                 address: MMRItem.appFeatureFlags.address,
               ),
             );
-            for (var i = 0; i < 300; i++) {
-              async.flushMicrotasks();
-              if (readDone) break;
-            }
+            async.flushMicrotasks();
+            expect(readDone, isFalse);
+            async.elapse(const Duration(seconds: 2));
             expect(readDone, isTrue);
             expect(
               readError,
-              isA<PistonPurgeProtocolException>(),
-              reason: '${label}_FOREIGN_MALFORMED_UNCHANGED',
+              isA<PistonPurgeStatusUnavailableException>().having(
+                (e) => e.quarantined,
+                'quarantined',
+                isTrue,
+              ),
+              reason: '${label}_FOREIGN_REPLY_IS_NO_RESPONSE',
             );
             _emitSample(transport);
             async.flushMicrotasks();
@@ -3023,22 +3031,14 @@ void main() {
         transport.writes.clear();
         transport.armPreDispatch = true;
 
-        Object? error;
-        var done = false;
-        bengle.readPistonPurgeStatus().then<void>(
-          (_) {
-            done = true;
-          },
-          onError: (Object e, StackTrace stack) {
-            error = e;
-            done = true;
-          },
-        );
-        await _pumpUntil(() => done, 'pre-dispatch foreign settlement');
         expect(
-          error,
-          isA<PistonPurgeProtocolException>(),
-          reason: 'PREDISPATCH_FOREIGN_MALFORMED_UNCHANGED',
+          await _statusReadErrorAfterTimeout(bengle),
+          isA<PistonPurgeStatusUnavailableException>().having(
+            (e) => e.quarantined,
+            'quarantined',
+            isTrue,
+          ),
+          reason: 'PREDISPATCH_FOREIGN_REPLY_IS_NO_RESPONSE',
         );
         expect(_statusReads(transport), hasLength(1));
 

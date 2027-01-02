@@ -46,6 +46,7 @@ class ScaleSnapshot {
   final int? batteryLevel;
   final Duration? timerValue;
   final double? flow;
+  final bool stale;
 
   ScaleSnapshot({
     required this.timestamp,
@@ -53,6 +54,7 @@ class ScaleSnapshot {
     required this.batteryLevel,
     this.timerValue,
     this.flow,
+    this.stale = false,
   });
 
   Map<String, dynamic> toJson() {
@@ -62,6 +64,7 @@ class ScaleSnapshot {
       'batteryLevel': batteryLevel,
       'timerValue': timerValue?.inMilliseconds,
       'flow': flow,
+      'stale': stale,
     };
   }
 }

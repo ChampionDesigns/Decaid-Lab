@@ -206,7 +206,19 @@ after it is readable.
 - Stock DE1 firmware does not push a `K` shot-settings frame on connect,
   re-arm, or write. `UnifiedDe1Transport` therefore maintains a local
   nine-byte mirror, refreshed by live frames and successful writes, and seeds
-  the shot-settings subject after `<B>02`.
+  the shot-settings subject at the end of the serial connect.
+
+### First state on serial
+
+Serial has no read of the machine state. Newer Bengle firmware sends `[N]`
+when the app subscribes with `<+N>`. A stock DE1 and older Bengle firmware send
+it only when the state changes or after a write to `RequestedState`. The serial
+connect therefore writes `<B>0d` (`NoRequest`) after the subscriptions. The
+machine sends its state, and the request changes nothing: a drink continues and
+a sleeping machine stays asleep. This behaviour is known from the Bengle
+firmware source; it is not verified on a stock DE1. The connect wrote `<B>02`
+(Idle) before, which stopped a running drink. Idle now goes out only after a
+lost stop (`doc/AI_BLE_NOTES.md`, "Faulted Queue Recovery").
 
 ## Profile upload safety
 

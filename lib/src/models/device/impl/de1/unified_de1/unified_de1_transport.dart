@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logging/logging.dart';
 import 'package:reaprime/src/models/device/device.dart' as device;
+import 'package:reaprime/src/models/device/device_identity.dart';
 import 'package:reaprime/src/models/device/ble_service_identifier.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/bengle_shot_sample.dart';
@@ -190,6 +191,17 @@ class UnifiedDe1Transport {
   );
 
   String get id => _transport.id;
+
+  late String _lostStopKey = id;
+
+  void _captureLostStopKey() {
+    final transport = _transport;
+    if (transport is! CanonicalDeviceIdentity) return;
+    _lostStopKey =
+        (transport as CanonicalDeviceIdentity).canonicalDeviceId ??
+        _lostStopKey;
+  }
+
   int get connectionGeneration => _notificationGeneration;
   bool get supportsGuardedDispatch =>
       transportType == TransportType.ble ||
@@ -288,11 +300,9 @@ class UnifiedDe1Transport {
        _pendingStops = pendingStops ?? PendingStops(),
        transportType = transport.transportType,
        _log = Logger("UnifiedDe1Transport-${transport.id}") {
-    if (transportType == TransportType.ble) {
-      _lostStopMarks = _pendingStops.marked
-          .where((machineId) => machineId == id)
-          .listen((_) => unawaited(_sendIdleForLostStop()));
-    }
+    _lostStopMarks = _pendingStops.marked
+        .where((machineId) => machineId == _lostStopKey)
+        .listen((_) => unawaited(_sendIdleForLostStop()));
   }
   Future<void> connect() async {
     _appConnects++;
@@ -329,6 +339,7 @@ class UnifiedDe1Transport {
     }
 
     await _transport.connect();
+    _captureLostStopKey();
     _cacheCleared = false;
     await _connectionStateSubscription?.cancel();
     _connectionStateSubscription = _transport.connectionState.listen((state) {
@@ -348,7 +359,6 @@ class UnifiedDe1Transport {
     switch (transportType) {
       case TransportType.ble:
         await _bleConnect();
-        await _sendIdleForLostStop();
         break;
       case TransportType.serial:
         await _serialConnect();
@@ -356,9 +366,10 @@ class UnifiedDe1Transport {
       default:
         throw StateError('Unknown transport type: $transportType');
     }
+    await _sendIdleForLostStop();
   }
 
-  Future<void> _bleConnect({int? generation}) async {
+  Future<void> _bleConnect({int? generation, bool bengle = false}) async {
     if (_transport is! BLETransport) {
       throw "wrong transport type";
     }
@@ -398,7 +409,17 @@ class UnifiedDe1Transport {
 
     await _subscribeNotification(Endpoint.stateInfo, _stateNotification);
     checkGeneration();
-    await _subscribeNotification(Endpoint.shotSample, _shotSampleNotification);
+    if (bengle) {
+      await _subscribeNotification(
+        Endpoint.bengleShotSample,
+        _bengleShotSampleNotification,
+      );
+    } else {
+      await _subscribeNotification(
+        Endpoint.shotSample,
+        _shotSampleNotification,
+      );
+    }
     checkGeneration();
     await _subscribeNotification(
       Endpoint.waterLevels,
@@ -530,7 +551,29 @@ class UnifiedDe1Transport {
       case TransportType.wifi:
         throw StateError('Unsupported transport type: $transportType');
     }
-    if (generation == _linkGeneration) _bengleShotSampleEnabled = true;
+    if (generation != _linkGeneration) return;
+    _bengleShotSampleEnabled = true;
+    await _unsubscribeBleShotSample();
+  }
+
+  Future<void> _unsubscribeBleShotSample() async {
+    try {
+      await (_transport as BLETransport).unsubscribe(
+        de1ServiceUUID,
+        Endpoint.shotSample.uuid,
+      );
+    } catch (e, st) {
+      await _queueRecoverySettled();
+      if (await _transport.connectionState.first !=
+          device.ConnectionState.connected) {
+        rethrow;
+      }
+      _log.warning(
+        'shotSample unsubscribe failed; the machine keeps both sample streams',
+        e,
+        st,
+      );
+    }
   }
 
   Future<void> _serialConnect() async {
@@ -552,8 +595,7 @@ class UnifiedDe1Transport {
     await _writeSerialSubscriptions(_transport);
     _startSerialLiveness(generation);
 
-    _stopEpoch.raise();
-    await _transport.writeCommand("<B>02");
+    await _requestFirstSerialState(_transport);
 
     // Seed the subject from the local mirror so reads succeed without any
     // machine cooperation; live frames and local writes refresh the mirror.
@@ -561,6 +603,16 @@ class UnifiedDe1Transport {
       ByteData.sublistView(Uint8List.fromList(_localShotSettings)),
     );
   }
+
+  /// Makes the machine send its state without a change of state. Rationale:
+  /// `doc/device-notes/de1.md`, "First state on serial".
+  Future<void> _requestFirstSerialState(SerialTransport serial) =>
+      serial.writeCommand(
+        _serialCommand(
+          Endpoint.requestedState,
+          Uint8List.fromList([De1StateEnum.noRequest.hexValue]),
+        ),
+      );
 
   Future<void> _writeSerialSubscriptions(
     SerialTransport serial, {
@@ -739,11 +791,11 @@ class UnifiedDe1Transport {
 
   Future<void> dispose() async {
     _cancelRecovery();
-    await _lostStopMarks?.cancel();
-    _lostStopMarks = null;
     _stopSerialLiveness();
     _notificationGeneration++;
     _serialResponses.failAll(StateError('Serial transport disposed'));
+    await _lostStopMarks?.cancel();
+    _lostStopMarks = null;
     await _transportSubscription?.cancel();
     _transportSubscription = null;
     await _connectionStateSubscription?.cancel();
@@ -1320,7 +1372,7 @@ class UnifiedDe1Transport {
     String? label,
   }) {
     final ticket = _stopEpoch.admit(endpoint, data, label: label);
-    if (transportType == TransportType.ble && ticket.stateSequence != null) {
+    if (ticket.stateSequence != null) {
       _machineOrders[ticket] = _pendingStops.nextOrder();
       if (ticket.pumpStart) _decidePendingStop(ticket, pending: false);
     }
@@ -1331,9 +1383,9 @@ class UnifiedDe1Transport {
     final order = _machineOrders[ticket];
     if (order == null) return;
     if (pending) {
-      _pendingStops.mark(id, order);
+      _pendingStops.mark(_lostStopKey, order);
     } else {
-      _pendingStops.clear(id, order);
+      _pendingStops.clear(_lostStopKey, order);
     }
   }
 
@@ -1343,7 +1395,7 @@ class UnifiedDe1Transport {
   }
 
   Future<void> _trackStop(StateWriteTicket ticket, Future<void> write) {
-    if (!ticket.stop || transportType != TransportType.ble) return write;
+    if (!ticket.stop) return write;
     final linkLossesAtAdmit = _linkLosses;
     final decided = write.then(
       (_) => _decidePendingStop(ticket, pending: false),
@@ -1385,9 +1437,14 @@ class UnifiedDe1Transport {
       _recovery != null ||
       _queueRecoveryAfterCancellation != null;
 
-  Future<void> _queueRecoverySettled() => (_transport as BLETransport)
-      .queueRecoverySettled()
-      .timeout(stopRecoveryDeadline, onTimeout: () {});
+  Future<void> _queueRecoverySettled() async {
+    final transport = _transport;
+    if (transport is! BLETransport) return;
+    await transport.queueRecoverySettled().timeout(
+      stopRecoveryDeadline,
+      onTimeout: () {},
+    );
+  }
 
   void _holdStopInFlight(Future<void> work, {bool sendsIdleWhenDone = true}) {
     final ended = work.then<void>((_) {}, onError: (Object _) {});
@@ -1399,11 +1456,10 @@ class UnifiedDe1Transport {
   }
 
   bool get _mayClaimIdleForLostStop =>
-      transportType == TransportType.ble &&
       !_linkReleasedByApp &&
       _stopWritesInFlight.isEmpty &&
       _recovery == null &&
-      _pendingStops.isPending(id);
+      _pendingStops.isPending(_lostStopKey);
 
   Future<void> _sendIdleForLostStop() async {
     if (!_mayClaimIdleForLostStop) return;
@@ -1414,11 +1470,11 @@ class UnifiedDe1Transport {
       return;
     }
     if (!_mayClaimIdleForLostStop) return;
-    if (!_pendingStops.claimIdle(id)) return;
+    if (!_pendingStops.claimIdle(_lostStopKey)) return;
     try {
       await _writeIdleForLostStop();
     } finally {
-      _pendingStops.releaseIdle(id);
+      _pendingStops.releaseIdle(_lostStopKey);
     }
   }
 
@@ -1436,7 +1492,7 @@ class UnifiedDe1Transport {
         idle,
         ticket: ticket,
         beforeDispatch: () {
-          if (!_pendingStops.isPending(id)) {
+          if (!_pendingStops.isPending(_lostStopKey)) {
             throw De1WriteSupersededException(ticket.label);
           }
         },
@@ -2073,12 +2129,11 @@ class UnifiedDe1Transport {
       }
       await _transport.connect();
       _throwIfCancelled(generation);
-      await _bleConnect(generation: generation);
+      await _bleConnect(
+        generation: generation,
+        bengle: restoreBengleShotSample,
+      );
       _throwIfCancelled(generation);
-      if (restoreBengleShotSample) {
-        await subscribeBengleShotSample();
-        _throwIfCancelled(generation);
-      }
       if (restoreEstimator) {
         final estimatorLive = await _restoreEstimatorAfterRecovery(generation);
         _throwIfCancelled(generation);

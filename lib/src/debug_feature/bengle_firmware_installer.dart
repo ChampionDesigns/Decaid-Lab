@@ -148,6 +148,11 @@ abstract final class BenglePilotRefusal {
   /// cannot be named.
   static const String installedBuildUnknown = 'bengle_installed_build_unknown';
 
+  /// The release is signed and the machine runs a build whose bootloader does
+  /// not accept a signed image.
+  static const String bootloaderUpdateRequired =
+      'bengle_bootloader_update_required';
+
   /// The candidate is not a release of this tester's stream.
   static const String streamUnsupported = 'bengle_stream_unsupported';
 
@@ -642,6 +647,18 @@ final class _BenglePilotClient
     final preview = prepared.preview;
     if (!prepared.isPrepared || preview == null) {
       _session.release();
+      if (prepared.reason ==
+          FirmwareManagedProposalRejection.knownIncompatible.code) {
+        return FirmwareOnlinePrepareResult.refused(
+          _refuse(
+            BenglePilotRefusal.bootloaderUpdateRequired,
+            note:
+                'This firmware is signed. A machine on a build before '
+                '$bengleFirstSignedFirmwareBuild needs a bootloader update '
+                'first. Contact Decent support.',
+          ),
+        );
+      }
       return prepared;
     }
     if (preview.family != benglePilotFamily || preview.model != target.model) {
@@ -1015,7 +1032,7 @@ final class _BenglePilotClient
     );
   }
 
-  String? _refuse(String code, {String? note}) {
+  String _refuse(String code, {String? note}) {
     _note = note;
     return code;
   }
@@ -1240,6 +1257,15 @@ final class _BenglePilotCompatibility
       return const FirmwareManagedCompatibilityAssessment(
         outcome: FirmwareManagedCompatibility.unsupportedTarget,
         reasonCodes: ['unsupported_model'],
+      );
+    }
+    final installedBuild = machine.installedBuild;
+    if (bengleArtifactIsSigned(artifact) &&
+        installedBuild != null &&
+        installedBuild < bengleFirstSignedFirmwareBuild) {
+      return const FirmwareManagedCompatibilityAssessment(
+        outcome: FirmwareManagedCompatibility.incompatible,
+        reasonCodes: [BenglePilotRefusal.bootloaderUpdateRequired],
       );
     }
     return FirmwareManagedCompatibilityAssessment(

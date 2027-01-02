@@ -206,8 +206,9 @@ Scale IDs are opaque URI path components: clients encode once and handlers use
 the shared one-decode helper. Auxiliary sessions are runtime-only and never
 enter shot sequencing or persisted preferences.
 The addressed snapshot stream uses the raw `ScaleSnapshot.toJson()` payload
-for both roles (`timestamp`, `weight`, `batteryLevel`, `timerValue`, `flow`);
-the legacy singular stream retains its existing `WeightSnapshot` payload.
+for both roles (`timestamp`, `weight`, `batteryLevel`, `timerValue`, `flow`,
+`stale`); the legacy singular stream sends the `WeightSnapshot` payload plus
+`stale`. `WeightSnapshot.toJson()` has no `stale`, because saved shots use it.
 - `ShotSequencer` emits structured `ShotDecision`s (why a step advanced, why the shot stopped).
 - `SteamSequencer` manages steam session lifecycle (start on entry, finalize on exit).
 - Presence tracking via `PresenceController` — client keep-alive.

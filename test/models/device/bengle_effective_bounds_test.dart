@@ -58,10 +58,10 @@ void main() {
       604799,
     ),
     _Case(
-      'TankTemp max 60',
+      'TankTemp max 40',
       MMRItem.tankTemp.address,
       (b) => b.setTankTempThreshold(90),
-      60,
+      40,
     ),
     _Case(
       'TankTemp min 0',

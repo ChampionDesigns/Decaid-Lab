@@ -30,7 +30,12 @@ import 'package:reaprime/src/services/firmware/firmware_release_source.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 import '../unit/services/firmware/bengle_firmware_release_test.dart'
-    show ReleasePackage, ReleaseSource, compressedReleaseImage;
+    show
+        ReleasePackage,
+        ReleaseSource,
+        compressedReleaseImage,
+        signedCompressedReleaseImage,
+        signedReleaseImage;
 import '../unit/services/firmware/package_fixtures.dart';
 
 /// The synthetic Bengle fixture pins this source and declares its first seven
@@ -657,6 +662,60 @@ void main() {
         expect(machine.stagedImage, orderedEquals(release.imageBytes));
       },
     );
+
+    test('refuses a signed release on a build before 1153', () async {
+      for (final image in [
+        signedReleaseImage(),
+        signedCompressedReleaseImage(),
+      ]) {
+        for (final (build, accepted) in [
+          (1000, false),
+          (1152, false),
+          (1153, true),
+        ]) {
+          final source = ReleaseSource([ReleasePackage(image: image)]);
+          final provider = BengleFirmwareRelease(client: source.client);
+          addTearDown(source.client.close);
+          final harness = _harness();
+          addTearDown(harness.close);
+          final installer = BengleFirmwareInstaller(
+            controller: _controller,
+            store: harness.store,
+            checkRelease: provider.check,
+            packageAcquirer: provider,
+            evidenceReader: harness.reader,
+            clock: harness.clock.call,
+          );
+          final machine = _FakeBengle();
+          addTearDown(machine.dispose);
+          harness.reader.byMachine[machine] = _evidence(build: build);
+          await _connect(machine);
+          final client = await _clientFor(
+            installer,
+            machine,
+            channel: FirmwareReleaseChannel.nightly,
+          );
+
+          final prepared = await _prepareFirstCandidate(client);
+
+          expect(prepared.isPrepared, accepted, reason: prepared.reason);
+          expect(source.archiveRequests, hasLength(accepted ? 1 : 0));
+          expect(machine.managedUploads, 0);
+          expect(
+            prepared.reason,
+            accepted ? isNull : BenglePilotRefusal.bootloaderUpdateRequired,
+          );
+          expect(
+            _readbackOf(client)?.note,
+            accepted
+                ? isNull
+                : 'This firmware is signed. A machine on a build before 1153 '
+                      'needs a bootloader update first. Contact Decent '
+                      'support.',
+          );
+        }
+      }
+    });
 
     test('stages exactly one guarded transfer and reports progress', () async {
       final harness = _harness();

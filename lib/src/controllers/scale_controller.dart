@@ -371,6 +371,7 @@ class ScaleController {
       battery: snapshot.batteryLevel,
       timerValue: snapshot.timerValue,
       connectionGeneration: _connectionGeneration,
+      stale: snapshot.stale,
     );
     _currentWeightSnapshot = weightSnapshot;
     _weightSnapshotController.add(weightSnapshot);
@@ -393,6 +394,7 @@ class WeightSnapshot {
   final int? battery;
   final Duration? timerValue;
   final int connectionGeneration;
+  final bool stale;
   WeightSnapshot({
     required this.timestamp,
     required this.weight,
@@ -401,6 +403,7 @@ class WeightSnapshot {
     this.battery,
     this.timerValue,
     this.connectionGeneration = 0,
+    this.stale = false,
   }) : controlWeightFlow = controlWeightFlow ?? weightFlow;
 
   Map<String, dynamic> toJson() {

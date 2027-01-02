@@ -247,6 +247,15 @@ class FakeBleTransport extends BLETransport {
   }
 
   @override
+  Future<void> unsubscribe(
+    String serviceUUID,
+    String characteristicUUID,
+  ) async {
+    recordTrace('unsubscribe endpoint=${_endpointName(characteristicUUID)}');
+    subscribers.remove(characteristicUUID);
+  }
+
+  @override
   Future<void> setTransportPriority(bool prioritized) async {}
 
   @override
@@ -479,11 +488,11 @@ class FakeBleTransport extends BLETransport {
         }
         return;
       }
-      final featureCaps = ByteData(4)
-        ..setInt32(0, BengleMmr.featureCaps.address, Endian.big);
-      if (featureCaps.getUint8(1) == addrMid1 &&
-          featureCaps.getUint8(2) == addrMid2 &&
-          featureCaps.getUint8(3) == addrLow) {
+      final address = addrMid1 << 16 | addrMid2 << 8 | addrLow;
+      if ([
+        BengleMmr.featureCaps.address & 0xFFFFFF,
+        BengleMmr.profileUpload.address & 0xFFFFFF,
+      ].contains(address)) {
         final cb = subscribers[Endpoint.readFromMMR.uuid];
         if (cb != null) {
           scheduleMicrotask(() {

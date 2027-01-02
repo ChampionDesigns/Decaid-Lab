@@ -75,6 +75,18 @@ List<int> _statusFrame({
   length: length,
 );
 
+void _replyAfterUnrequestedLine(
+  FakeBleTransport transport,
+  BengleMmr unrequested,
+  List<int> reply,
+) {
+  scheduleMicrotask(() {
+    final notify = transport.subscribers[Endpoint.readFromMMR.uuid]!;
+    notify(Uint8List.fromList(_frame(unrequested.address, [1, 0x12, 1, 0])));
+    notify(Uint8List.fromList(reply));
+  });
+}
+
 class _ScriptedBleTransport extends FakeBleTransport {
   bool Function(Uint8List request)? onMmrRead;
   bool Function(Uint8List request)? onMmrWrite;
@@ -802,6 +814,33 @@ void main() {
       },
     );
 
+    for (final item in [
+      BengleMmr.startRefused,
+      BengleMmr.cleanStatus,
+      BengleMmr.profileUpload,
+    ]) {
+      test('an unrequested ${item.name} line before the FeatureCaps reply does '
+          'not change the support', () async {
+        final transport = _ScriptedBleTransport();
+        transport.queueOnConnectResponses(v13Model: 128);
+        transport.queuePaletteHydrationResponses();
+        transport.onMmrRead = (request) {
+          if (_mmrAddressOf(request) != _featureCapsAddress) return false;
+          _replyAfterUnrequestedLine(
+            transport,
+            item,
+            _frame(_featureCapsAddress, [2, 0, 0, 0]),
+          );
+          return true;
+        };
+        final bengle = Bengle(transport: transport);
+        addTearDown(bengle.dispose);
+        await bengle.onConnect();
+
+        expect(bengle.pistonPurgeSupported, isTrue);
+      });
+    }
+
     test(
       'FeatureCaps timeout is bounded, single attempt and legacy-safe',
       () async {
@@ -1252,36 +1291,57 @@ void main() {
       expect(status.lastResult, 0xFF);
     });
 
-    test(
-      'short, foreign-address and invalid-flag frames are rejected',
-      () async {
-        for (final frame in [
-          _statusFrame(requiredFlag: 0, length: 7),
-          _statusFrame(
-            requiredFlag: 1,
-            address: MMRItem.appFeatureFlags.address,
-          ),
-          _statusFrame(requiredFlag: 2),
-          _statusFrame(requiredFlag: 0xFF),
-        ]) {
-          final transport = _ScriptedBleTransport();
-          final bengle = await _connectBengle(transport, featureCaps: 2);
-          transport.onMmrRead = (request) {
-            if (_mmrAddressOf(request) != _statusAddress) return false;
-            scheduleMicrotask(() {
-              transport.subscribers[Endpoint.readFromMMR.uuid]?.call(
-                Uint8List.fromList(frame),
-              );
-            });
-            return true;
-          };
-          await expectLater(
-            bengle.readPistonPurgeStatus(),
-            throwsA(isA<PistonPurgeProtocolException>()),
+    test('short and invalid-flag frames are rejected', () async {
+      for (final frame in [
+        _statusFrame(requiredFlag: 0, length: 7),
+        _statusFrame(requiredFlag: 2),
+        _statusFrame(requiredFlag: 0xFF),
+      ]) {
+        final transport = _ScriptedBleTransport();
+        final bengle = await _connectBengle(transport, featureCaps: 2);
+        transport.onMmrRead = (request) {
+          if (_mmrAddressOf(request) != _statusAddress) return false;
+          scheduleMicrotask(() {
+            transport.subscribers[Endpoint.readFromMMR.uuid]?.call(
+              Uint8List.fromList(frame),
+            );
+          });
+          return true;
+        };
+        await expectLater(
+          bengle.readPistonPurgeStatus(),
+          throwsA(isA<PistonPurgeProtocolException>()),
+        );
+      }
+    });
+
+    for (final item in [
+      BengleMmr.startRefused,
+      BengleMmr.cleanStatus,
+      BengleMmr.profileUpload,
+    ]) {
+      test('an unrequested ${item.name} line before the status reply does not '
+          'change the status', () async {
+        final transport = _ScriptedBleTransport();
+        final bengle = await _connectBengle(transport, featureCaps: 2);
+        transport.onMmrRead = (request) {
+          if (_mmrAddressOf(request) != _statusAddress) return false;
+          _replyAfterUnrequestedLine(
+            transport,
+            item,
+            _statusFrame(requiredFlag: 1, cause: 7, stage: 2, lastResult: 3),
           );
-        }
-      },
-    );
+          return true;
+        };
+
+        final status = await bengle.readPistonPurgeStatus();
+
+        expect(status.requiredFlag, isTrue);
+        expect(status.cause, 7);
+        expect(status.stage, 2);
+        expect(status.lastResult, 3);
+      });
+    }
 
     test(
       'status header byte is ignored and does not set the required flag',

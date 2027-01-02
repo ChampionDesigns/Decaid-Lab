@@ -973,7 +973,10 @@ Content-Type: application/json
 }
 ```
 
-Uploads a complete profile to the machine.
+Uploads a complete profile to the machine. The answer is `200` with body
+`null`. While a shot runs, the answer is `200` with body `{"held": true}`: the
+app sends the profile when the shot ends, so tell the user that it starts with
+the next shot.
 
 #### Update Shot Settings
 ```http
@@ -1263,8 +1266,9 @@ Update just the profile:
 
 **WorkflowContext** (recommended — all fields nullable, except `targetYield` on a PUT):
 - `targetDoseWeight` (number): Input dose in grams (dry coffee)
-- `targetYield` (number): Target output in grams (beverage). Null and `0` both mean
-  stop-at-weight is off, so a PUT refuses an explicit `null` with `400`; send `0` to disable it.
+- `targetYield` (number): Target output in grams (beverage). On a Bengle, a change of only
+  the yield applies to the running shot; the yield of another profile waits with that profile
+  until the shot ends. Null and `0` both mean stop-at-weight is off, so a PUT refuses an explicit `null` with `400`; send `0` to disable it.
   A PUT also refuses a whole `"context": null` and a non-numeric `targetYield` with `400`
 - `grinderId` (string): ID of a managed Grinder entity (see Grinders API)
 - `grinderModel` (string): Grinder model name (display string)
@@ -2467,12 +2471,17 @@ server emits a status frame:
 {
   "timestamp": "2026-02-06T10:30:45.123Z",
   "weight": 18.5,
-  "batteryLevel": 85
+  "batteryLevel": 85,
+  "stale": false
 }
 ```
 
 Client code should branch on the presence of a `status` field vs. a
 `weight` field.
+
+`stale` is true while the built-in scale of a Bengle sends no fresh data. The
+`weight` of such a frame is not a measured weight, so do not show it. The scale
+stays connected. `stale` is always false for other scales.
 
 ### Machine Telemetry Socket Lifecycle
 

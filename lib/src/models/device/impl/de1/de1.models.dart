@@ -77,6 +77,7 @@ enum De1StateEnum {
   pistonPurge(0x17),
   cooldown(0x18),
   waterPathRinse(0x19),
+  cleanRinse(0x1A),
   unknown(-1);
 
   final int hexValue;

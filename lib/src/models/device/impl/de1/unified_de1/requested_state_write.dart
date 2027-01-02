@@ -18,6 +18,7 @@ final Set<int> pumpStartStateBytes = {
     De1StateEnum.steamRinse,
     De1StateEnum.pistonPurge,
     De1StateEnum.clean,
+    De1StateEnum.cleanRinse,
     De1StateEnum.descale,
     De1StateEnum.cooldown,
     De1StateEnum.waterPathRinse,
@@ -101,8 +102,6 @@ final class StopEpoch {
       label ?? _describe(endpoint, data),
     );
   }
-
-  void raise() => _value++;
 
   bool overtook(StateWriteTicket ticket) =>
       ticket.pumpStart && ticket.stopEpoch != _value;

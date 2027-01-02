@@ -7,6 +7,7 @@ import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 
 import '../../helpers/fake_ble_transport.dart';
+import '../../helpers/profile_upload_transport.dart';
 
 ProfileStepFlow _limitedStep(int index, double value, double range) =>
     ProfileStepFlow(
@@ -127,7 +128,9 @@ void main() {
       ) async {
         final transport = FakeBleTransport();
         try {
-          await machine.build(transport).setProfile(_limiterProfile(limiters));
+          final device = machine.build(transport);
+          await connectIfBengle(device, transport);
+          await device.setProfile(_limiterProfile(limiters));
           return {for (final f in _extensionFrames(transport)) f[0] - 32: f};
         } finally {
           transport.dispose();

@@ -440,6 +440,7 @@ void main() {
       await settle();
 
       expect(link.connectCalls - connects, 1);
+      expect(link.subscribeCounts.remove(Endpoint.shotSample.uuid), 1);
       expect(
         link.subscribeCounts.values.where((n) => n != 2).toList(),
         isEmpty,

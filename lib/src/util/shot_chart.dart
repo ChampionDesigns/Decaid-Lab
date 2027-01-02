@@ -77,9 +77,11 @@ class _ShotChartState extends State<ShotChart> {
     );
   }
 
+  bool get _hasScale => widget.shotSnapshots.any((e) => e.scale != null);
+
   List<_LineInfo> get _allLineInfo {
     final info = List<_LineInfo>.from(_lineInfo);
-    if (widget.shotSnapshots.firstOrNull?.scale != null) {
+    if (_hasScale) {
       info.add(const _LineInfo('Weight', 'g'));
       info.add(const _LineInfo('Weight flow', 'g/s'));
     }
@@ -317,15 +319,16 @@ class _ShotChartState extends State<ShotChart> {
   }
 
   List<LineChartBarData> _scaleData() {
-    if (widget.shotSnapshots.firstOrNull?.scale == null) {
+    if (!_hasScale) {
       return [];
     }
+    final snapshots = widget.shotSnapshots.where((e) => e.scale != null);
     return [
       LineChartBarData(
         color: Colors.purpleAccent,
         dashArray: [5, 5],
         dotData: FlDotData(show: false),
-        spots: widget.shotSnapshots
+        spots: snapshots
             .map(
               (e) => FlSpot(
                 _timestamp(e.machine.timestamp),
@@ -337,7 +340,7 @@ class _ShotChartState extends State<ShotChart> {
       LineChartBarData(
         color: Colors.purple,
         dotData: FlDotData(show: false),
-        spots: widget.shotSnapshots.map((e) {
+        spots: snapshots.map((e) {
           return FlSpot(_timestamp(e.machine.timestamp), e.scale!.weightFlow);
         }).toList(),
       ),

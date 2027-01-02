@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reaprime/src/models/data/pump_shaping.dart';
 import 'package:reaprime/src/models/data/profile.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
+import 'package:reaprime/src/models/device/impl/bengle/bengle_mmr.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
 import 'package:reaprime/src/models/device/impl/de1/mmr_address.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
@@ -175,10 +176,14 @@ Future<UnifiedDe1> _connectDe1(ProfileUploadBleTransport transport) async {
   return de1;
 }
 
+bool _isProfileUploadRead(Uint8List data) =>
+    _mmrAddress(data) == BengleMmr.profileUpload.address & 0xFFFFFF;
+
 List<List<int>> _probeReads(FakeBleTransport transport) => [
   for (final write in transport.writes)
     if (write.characteristicUUID == Endpoint.readFromMMR.uuid &&
-        !_isStepShaperRead(write.data))
+        !_isStepShaperRead(write.data) &&
+        !_isProfileUploadRead(write.data))
       write.data.toList(),
 ];
 

@@ -11,6 +11,7 @@ import 'package:reaprime/src/models/device/device.dart';
 import 'package:reaprime/src/models/device/scan_filter.dart';
 import 'package:reaprime/src/models/device/impl/bengle/bengle.dart';
 import 'package:reaprime/src/models/device/impl/de1/de1.models.dart';
+import 'package:reaprime/src/models/device/impl/de1/unified_de1/pending_stops.dart';
 import 'package:reaprime/src/models/device/impl/de1/unified_de1/unified_de1.dart';
 import 'package:reaprime/src/models/device/impl/decent_scale/scale_serial.dart';
 import 'package:reaprime/src/models/device/impl/sensor/bengle_debug_port.dart';
@@ -57,6 +58,7 @@ class SerialServiceDesktop implements DeviceDiscoveryService {
 
   List<Device> _devices = [];
 
+  final PendingStops _pendingStops = PendingStops();
   final Map<String, String> _portPathToDeviceId = {};
 
   final Map<String, _DesktopSerialPort> _portPathToTransport = {};
@@ -1003,13 +1005,16 @@ class SerialServiceDesktop implements DeviceDiscoveryService {
     final port = _createPort(candidate.path);
     final transport = _registerTransport(port, candidate);
     if (productName == "DE1") {
-      final device = UnifiedDe1(transport: transport);
+      final device = UnifiedDe1(
+        transport: transport,
+        pendingStops: _pendingStops,
+      );
       _portPathToDeviceId[candidate.path] = device.deviceId;
       return device;
     }
 
     if (productName == "Bengle") {
-      final device = Bengle(transport: transport);
+      final device = Bengle(transport: transport, pendingStops: _pendingStops);
       _portPathToDeviceId[candidate.path] = device.deviceId;
       return device;
     }
@@ -1023,7 +1028,10 @@ class SerialServiceDesktop implements DeviceDiscoveryService {
 
     final usbModel = matchUsbDevice(usbDeviceTable, vid: vid, pid: pid);
     if (usbModel != null) {
-      final device = UnifiedDe1(transport: transport);
+      final device = UnifiedDe1(
+        transport: transport,
+        pendingStops: _pendingStops,
+      );
       _portPathToDeviceId[candidate.path] = device.deviceId;
       return device;
     }
@@ -1123,8 +1131,8 @@ class SerialServiceDesktop implements DeviceDiscoveryService {
             "Detected: ${isBengle ? 'Bengle' : 'DE1'} (v13Model=$v13Model)",
           );
           final device = isBengle
-              ? Bengle(transport: transport)
-              : UnifiedDe1(transport: transport);
+              ? Bengle(transport: transport, pendingStops: _pendingStops)
+              : UnifiedDe1(transport: transport, pendingStops: _pendingStops);
           _portPathToDeviceId[candidate.path] = device.deviceId;
           return device;
         }
