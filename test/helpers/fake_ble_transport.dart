@@ -247,6 +247,15 @@ class FakeBleTransport extends BLETransport {
   }
 
   @override
+  Future<void> unsubscribe(
+    String serviceUUID,
+    String characteristicUUID,
+  ) async {
+    recordTrace('unsubscribe endpoint=${_endpointName(characteristicUUID)}');
+    subscribers.remove(characteristicUUID);
+  }
+
+  @override
   Future<void> setTransportPriority(bool prioritized) async {}
 
   @override
