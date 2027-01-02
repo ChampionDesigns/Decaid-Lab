@@ -25,6 +25,8 @@ class PresenceController {
   De1Interface? _de1;
   MachineState? _currentMachineState;
   StreamSubscription<De1Interface?>? _de1Subscription;
+  StreamSubscription<int?>? _initSettledSubscription;
+  int? _settledGeneration;
   StreamSubscription<MachineSnapshot>? _snapshotSubscription;
 
   static const Duration _presenceThrottle = Duration(seconds: 5);
@@ -77,6 +79,9 @@ class PresenceController {
 
   void initialize() {
     _de1Subscription = _de1Controller.de1.listen(_onDe1Changed);
+    _initSettledSubscription = _de1Controller.initSettled.listen(
+      _onInitSettled,
+    );
     _settingsController.addListener(_onSettingsChanged);
     _startScheduleChecker();
   }
@@ -84,6 +89,8 @@ class PresenceController {
   void dispose() {
     _de1Subscription?.cancel();
     _de1Subscription = null;
+    _initSettledSubscription?.cancel();
+    _initSettledSubscription = null;
     _snapshotSubscription?.cancel();
     _snapshotSubscription = null;
     _sleepTimer?.cancel();
@@ -138,10 +145,14 @@ class PresenceController {
       _lastPushedSchedulesJson = null;
       _lastPushedMasterEnabled = null;
       _lastPushedDevice = null;
-      _syncFirmwareScheduleAndTimeout();
     } else {
       _log.fine('DE1 disconnected, cancelling sleep timer');
     }
+  }
+
+  void _onInitSettled(int? generation) {
+    _settledGeneration = generation;
+    if (generation != null) _syncFirmwareScheduleAndTimeout();
   }
 
   void _onSnapshot(MachineSnapshot snapshot) {
@@ -384,7 +395,8 @@ class PresenceController {
 
   Future<void> _pushFirmwareDesiredState() async {
     final de1 = _de1;
-    if (de1 is! BengleInterface) {
+    if (de1 is! BengleInterface ||
+        _settledGeneration != _de1Controller.connectionGeneration) {
       return;
     }
     final enabled = _settingsController.userPresenceEnabled;

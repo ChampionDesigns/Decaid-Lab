@@ -13,6 +13,7 @@ import 'package:reaprime/src/models/device/scale.dart';
 import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
 
+import '../helpers/fake_time.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 
@@ -97,8 +98,10 @@ class _RecordingBengle implements BengleInterface {
     ),
   );
 
+  Completer<void>? connectPhase;
+
   @override
-  Future<void> setFanThreshhold(int temp) async {}
+  Future<void> setFanThreshhold(int temp) async => connectPhase?.future;
 
   @override
   Future<double> getSteamFlow() async => 0;
@@ -295,6 +298,28 @@ void main() {
 
     expect(bengle.stopAtTempWrites, contains(58.0));
     await bridge.dispose();
+  });
+
+  test('a connect phase longer than the write limit sends the target one time '
+      'at its end', () async {
+    final time = FakeTime();
+    final bengle = _RecordingBengle();
+    time.run(() {
+      de1Controller = De1Controller(controller: deviceController);
+      setStopAtTemp(58.0);
+      final bridge = BengleSteamStopBridge(
+        workflowController: workflow,
+        de1Controller: de1Controller,
+      );
+      addTearDown(bridge.dispose);
+      bengle.connectPhase = Completer<void>();
+      unawaited(de1Controller.connectToDe1(bengle));
+    });
+    await time.elapse(const Duration(seconds: 6));
+    time.run(() => bengle.connectPhase!.complete());
+    await time.elapse(const Duration(seconds: 1));
+
+    expect(bengle.stopAtTempWrites, [58.0]);
   });
 
   test('dispose stops further writes', () async {

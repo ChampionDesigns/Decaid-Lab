@@ -16,7 +16,7 @@ class BengleSteamStopBridge {
        _de1 = de1Controller {
     _lastPushed = _currentTarget();
     _workflow.addListener(_onWorkflowChange);
-    _de1Sub = _de1.de1.listen(_onDe1Change);
+    _initSettledSub = _de1.initSettled.listen(_onInitSettled);
   }
 
   final WorkflowController _workflow;
@@ -24,7 +24,8 @@ class BengleSteamStopBridge {
   final Duration debounce;
   final Logger _log = Logger('BengleSteamStopBridge');
 
-  StreamSubscription<De1Interface?>? _de1Sub;
+  StreamSubscription<int?>? _initSettledSub;
+  int? _settledGeneration;
   Timer? _debounceTimer;
   Timer? _retryTimer;
   double? _lastPushed;
@@ -60,8 +61,9 @@ class BengleSteamStopBridge {
     });
   }
 
-  void _onDe1Change(De1Interface? device) {
-    if (device is! BengleInterface) {
+  void _onInitSettled(int? generation) {
+    _settledGeneration = generation;
+    if (generation == null || _de1.connectedDe1OrNull is! BengleInterface) {
       if (_pushing) _restartAfterDrain = true;
       return;
     }
@@ -70,7 +72,7 @@ class BengleSteamStopBridge {
     _debounceTimer?.cancel();
     _debounceTimer = null;
     _desired = _currentTarget();
-    _desiredGeneration = _de1.connectionGeneration;
+    _desiredGeneration = generation;
     if (_pushing) _restartAfterDrain = true;
     unawaited(_drain());
   }
@@ -99,6 +101,7 @@ class BengleSteamStopBridge {
           );
           return;
         }
+        if (_settledGeneration != _de1.connectionGeneration) return;
         final generation = _de1.connectionGeneration;
         _inFlight = celsius;
         try {
@@ -180,7 +183,7 @@ class BengleSteamStopBridge {
     _desired = null;
     _desiredGeneration = null;
     _restartAfterDrain = false;
-    await _de1Sub?.cancel();
-    _de1Sub = null;
+    await _initSettledSub?.cancel();
+    _initSettledSub = null;
   }
 }
