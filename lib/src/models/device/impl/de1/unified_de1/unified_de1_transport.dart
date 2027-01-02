@@ -541,7 +541,29 @@ class UnifiedDe1Transport {
       case TransportType.wifi:
         throw StateError('Unsupported transport type: $transportType');
     }
-    if (generation == _linkGeneration) _bengleShotSampleEnabled = true;
+    if (generation != _linkGeneration) return;
+    _bengleShotSampleEnabled = true;
+    await _unsubscribeBleShotSample();
+  }
+
+  Future<void> _unsubscribeBleShotSample() async {
+    try {
+      await (_transport as BLETransport).unsubscribe(
+        de1ServiceUUID,
+        Endpoint.shotSample.uuid,
+      );
+    } catch (e, st) {
+      await _queueRecoverySettled();
+      if (await _transport.connectionState.first !=
+          device.ConnectionState.connected) {
+        rethrow;
+      }
+      _log.warning(
+        'shotSample unsubscribe failed; the machine keeps both sample streams',
+        e,
+        st,
+      );
+    }
   }
 
   Future<void> _serialConnect() async {

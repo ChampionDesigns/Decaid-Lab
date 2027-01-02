@@ -58,7 +58,7 @@ class _TempTransport extends FakeBleTransport {
   ) async {
     unsubscribeCalls++;
     if (!unsubscribeSupported) {
-      return super.unsubscribe(serviceUUID, characteristicUUID);
+      throw UnsupportedError('Transport does not support unsubscribe');
     }
     subscribers.remove(characteristicUUID);
   }

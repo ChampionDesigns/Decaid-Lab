@@ -139,7 +139,7 @@ void main() {
       transport.subscribers[Endpoint.stateInfo.uuid]!(
         Uint8List.fromList([0x04, 0x05]),
       );
-      transport.subscribers[Endpoint.shotSample.uuid]!(Uint8List(19));
+      expect(transport.subscribers, isNot(contains(Endpoint.shotSample.uuid)));
       await pumpEventQueue();
       expect(machineSnapshots, isEmpty);
 
