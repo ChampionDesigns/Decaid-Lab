@@ -35,6 +35,11 @@ class _FakeBengle extends MockDe1 implements BengleInterface {
 
   Completer<void>? pushGate;
 
+  Completer<void>? connectPhase;
+
+  @override
+  Future<void> setFanThreshhold(int temp) async => connectPhase?.future;
+
   int failNextPushes = 0;
 
   int activePushes = 0;
@@ -163,8 +168,15 @@ class _TestDe1Controller extends De1Controller {
   @override
   Stream<De1Interface?> get de1 => _de1Subject.stream;
 
+  final BehaviorSubject<int?> _settledSubject = BehaviorSubject.seeded(null);
+
+  @override
+  Stream<int?> get initSettled => _settledSubject.stream;
+
   void setDe1(De1Interface? de1) {
+    _settledSubject.add(null);
     _de1Subject.add(de1);
+    if (de1 != null) _settledSubject.add(connectionGeneration);
   }
 
   @override
@@ -236,6 +248,34 @@ void main() {
       ]);
 
       controller.dispose();
+    });
+  });
+
+  test('a connect phase longer than the retries sends the sleep timeout, clock '
+      'and wake table one time at its end', () {
+    fakeAsync((async) {
+      final governed = De1Controller(controller: DeviceController([]));
+      settingsController.setSleepTimeoutMinutes(90);
+      final controller = PresenceController(
+        de1Controller: governed,
+        settingsController: settingsController,
+        clock: () => clock.now(),
+      );
+      controller.initialize();
+      bengle.connectPhase = Completer<void>();
+      unawaited(governed.connectToDe1(bengle));
+      async.elapse(const Duration(seconds: 23));
+      expect(bengle.pushedTimeouts, isEmpty);
+
+      bengle.connectPhase!.complete();
+      async.flushMicrotasks();
+
+      expect(bengle.pushedTimeouts, [90]);
+      expect(bengle.pushedClockSeconds, [localSecondsSinceSunday(clock.now())]);
+      expect(bengle.pushedWindows, [isEmpty]);
+      controller.dispose();
+      unawaited(governed.dispose());
+      async.flushMicrotasks();
     });
   });
 

@@ -19,6 +19,7 @@ import 'package:reaprime/src/models/device/device_implementation.dart';
 import 'package:reaprime/src/models/device/transport/data_transport.dart';
 import 'package:rxdart/rxdart.dart';
 
+import '../helpers/fake_time.dart';
 import '../helpers/mock_device_discovery_service.dart';
 import '../helpers/test_de1.dart';
 
@@ -103,8 +104,10 @@ class _RecordingBengle implements BengleInterface {
     ),
   );
 
+  Completer<void>? connectPhase;
+
   @override
-  Future<void> setFanThreshhold(int temp) async {}
+  Future<void> setFanThreshhold(int temp) async => connectPhase?.future;
 
   @override
   Future<double> getSteamFlow() async => 0;
@@ -353,6 +356,73 @@ void main() {
 
     expect(bengle.sawWrites, contains(28.0));
     await bridge.dispose();
+  });
+
+  group('a connect phase longer than the write limit', () {
+    void setYield(double grams) {
+      final context =
+          workflow.currentWorkflow.context ?? const WorkflowContext();
+      workflow.updateWorkflow(context: context.copyWith(targetYield: grams));
+    }
+
+    Future<void> startConnection(FakeTime time, _RecordingBengle bengle) {
+      time.run(() {
+        bengle.connectPhase = Completer<void>();
+        unawaited(de1Controller.connectToDe1(bengle));
+      });
+      return time.elapse(const Duration(seconds: 3));
+    }
+
+    Future<void> endConnectPhase(FakeTime time, _RecordingBengle bengle) async {
+      await time.elapse(const Duration(seconds: 3));
+      time.run(() => bengle.connectPhase!.complete());
+      await time.elapse(const Duration(seconds: 1));
+    }
+
+    FakeTime startBridge() {
+      final time = FakeTime();
+      time.run(() {
+        de1Controller = De1Controller(controller: deviceController);
+        setYield(28);
+        final bridge = BengleSawBridge(
+          workflowController: workflow,
+          de1Controller: de1Controller,
+        );
+        addTearDown(bridge.dispose);
+      });
+      return time;
+    }
+
+    test('sends the target one time at its end', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [28.0]);
+    });
+
+    test('sends only the newest target after a change in the phase', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      time.run(() => setYield(40));
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [40.0]);
+    });
+
+    test('sends the target again at a second connection', () async {
+      final time = startBridge();
+      final bengle = _RecordingBengle();
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+      time.run(() => de1Controller.retireConnectedDevice(bengle));
+      await startConnection(time, bengle);
+      await endConnectPhase(time, bengle);
+
+      expect(bengle.sawWrites, [28.0, 28.0]);
+    });
   });
 
   test('dispose stops further writes', () async {
