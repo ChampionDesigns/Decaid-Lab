@@ -9634,8 +9634,8 @@ components:
             test runs, 103 a profile is being sent, 104 no space in the flash,
             105 not possible now, 106 the profile did not arrive completely,
             107 the heater power is not on yet, in the first 3 to 4 s after a
-            wake (from build 1247), 108 no refusal: the GHC (the touch ring on
-            the group head) waits up to 5 s for a finger; the count does not
+            wake (from build 1247), 108 no refusal: the GHC (grouphead controller)
+            waits up to 5 s for a finger; the count does not
             change, and the reason goes to 0 when the wait ends, or to 109
             (from build 1247), 109 no finger came in 5 s and the drink did not
             start; the count goes up (from build 1247), 204 a heater probe
