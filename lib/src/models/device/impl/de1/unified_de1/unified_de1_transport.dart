@@ -369,7 +369,7 @@ class UnifiedDe1Transport {
     await _sendIdleForLostStop();
   }
 
-  Future<void> _bleConnect({int? generation}) async {
+  Future<void> _bleConnect({int? generation, bool bengle = false}) async {
     if (_transport is! BLETransport) {
       throw "wrong transport type";
     }
@@ -409,7 +409,17 @@ class UnifiedDe1Transport {
 
     await _subscribeNotification(Endpoint.stateInfo, _stateNotification);
     checkGeneration();
-    await _subscribeNotification(Endpoint.shotSample, _shotSampleNotification);
+    if (bengle) {
+      await _subscribeNotification(
+        Endpoint.bengleShotSample,
+        _bengleShotSampleNotification,
+      );
+    } else {
+      await _subscribeNotification(
+        Endpoint.shotSample,
+        _shotSampleNotification,
+      );
+    }
     checkGeneration();
     await _subscribeNotification(
       Endpoint.waterLevels,
@@ -2119,12 +2129,11 @@ class UnifiedDe1Transport {
       }
       await _transport.connect();
       _throwIfCancelled(generation);
-      await _bleConnect(generation: generation);
+      await _bleConnect(
+        generation: generation,
+        bengle: restoreBengleShotSample,
+      );
       _throwIfCancelled(generation);
-      if (restoreBengleShotSample) {
-        await subscribeBengleShotSample();
-        _throwIfCancelled(generation);
-      }
       if (restoreEstimator) {
         final estimatorLive = await _restoreEstimatorAfterRecovery(generation);
         _throwIfCancelled(generation);
