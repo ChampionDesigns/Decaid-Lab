@@ -1158,8 +1158,10 @@ paths:
         Read the last start that the machine refused, for every start and not
         only for the group cleaning. Every call is a new read. Read it one time
         after the machine connects and keep `count`. Read it again after a
-        start: a changed `count` is a new refusal. Do not read it just before
-        a start, because the read delays the start.
+        start: a new `count` is always a start that did not happen. Look for
+        reason 108 apart from `count`, and while it is there read again about
+        one time each second, until the reason changes. Do not read it just
+        before a start, because the read delays the start.
         Firmware without this report gives 0 in every field.
       tags: [Machine]
       responses:
@@ -9614,11 +9616,15 @@ components:
         count:
           type: integer
           description: >-
-            Refusals since the start of the machine, 0 to 255; 0 comes after
-            255. 0 with the other fields 0 means no refusal.
+            Refusals, and starts that nobody touched (reason 109), since the
+            start of the machine, 0 to 255; 0 comes after 255. A new count is
+            always a start that did not happen. Reason 108 and its end do not
+            change it. 0 with the other fields 0 means no refusal.
         requestedState:
           type: integer
-          description: The state request that the machine refused.
+          description: >-
+            The state request that the machine refused, or the drink that waits
+            for a finger (reason 108).
         reason:
           type: integer
           description: >-
@@ -9627,11 +9633,18 @@ components:
             another drink, a clean, an air purge, a valve clear or a factory
             test runs, 103 a profile is being sent, 104 no space in the flash,
             105 not possible now, 106 the profile did not arrive completely,
-            204 a heater probe gives no value, 217 no mains, 218 the pump
-            recovery failed, 219 the pump needs setup,
-            220 the front switch is off, 223 a descale request was refused
-            (the cause is in `GET /api/v1/machine/descale`). Unknown reasons
-            pass through.
+            107 the heater power is not on yet, in the first 3 to 4 s after a
+            wake (from build 1247), 108 no refusal: the GHC (grouphead controller)
+            waits up to 5 s for a finger; the count does not
+            change, and the reason goes to 0 when the wait ends, or to 109
+            (from build 1247), 109 no finger came in 5 s and the drink did not
+            start; the count goes up (from build 1247), 204 a heater probe
+            gives no value, and for some seconds after the probe makes contact
+            again, 217 no mains, 218 the pump recovery failed, 219 the pump
+            needs setup, 220 the front switch is off, 221 the pumps do not
+            answer (from build 1247), 223 a descale request was refused (the
+            cause is in `GET /api/v1/machine/descale`). Unknown reasons pass
+            through.
       example:
         count: 1
         requestedState: 18
