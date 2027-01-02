@@ -1159,8 +1159,9 @@ paths:
         only for the group cleaning. Every call is a new read. Read it one time
         after the machine connects and keep `count`. Read it again after a
         start: a new `count` is always a start that did not happen. Look for
-        reason 108 apart from `count`. Do not read it just before a start,
-        because the read delays the start.
+        reason 108 apart from `count`, and while it is there read again about
+        one time each second, until the reason changes. Do not read it just
+        before a start, because the read delays the start.
         Firmware without this report gives 0 in every field.
       tags: [Machine]
       responses:

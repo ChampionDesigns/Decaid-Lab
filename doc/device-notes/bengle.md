@@ -468,8 +468,10 @@ return 404.
 of any kind. Read it one time after the machine connects and keep `count`. Read
 it again after a start. A new `count` is always a start that did not happen, and
 `reason` tells why. Reason 108 is not a refusal: the machine waits for a finger
-on the GHC, and `count` does not change. Do not read it just before a start,
-because the read delays the start.
+on the GHC, and `count` does not change. While the reason is 108, read again
+about one time each second, until the reason changes: 0 is the end of the wait,
+109 means that no finger came and nothing started. Do not read it just before a
+start, because the read delays the start.
 Firmware without this report gives 0 in every field.
 
 The machine also sends the `StartRefused`, `CleanStatus` and `ProfileUpload`
